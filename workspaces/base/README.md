@@ -41,7 +41,10 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   stands for one segment (`orders.*`).
 - Messages of one subscription are handled one after the other, in the order they came, each in an
   `event` context with the publisher's correlation id and the `messaging` fields of `@leyyo/core`
-  (`system`, `destination`).
+  (`system`, `destination`, `attempt` 1).
+- The context fields marked `propagate` travel in the W3C `baggage` header and are set again in
+  the subscriber's context (`propagation` of `@leyyo/core`); the correlation id travels in
+  `correlation-id` (`correlation.toEvent`).
 - `.pubsub({ prefix: 'dev' })` writes a first segment before every channel on the wire, so several
   environments can share one server.
 - `drain()` waits for the messages received so far; `close()` stops the subscribers, waits for them

@@ -1,7 +1,5 @@
 # Later phases
 
-- **Propagated context fields**: carry the context fields marked `propagate` in headers, like the
-  correlation id (together with leyyo/broker-mono, leyyo/server-mono and leyyo/http-mono).
 - **Instances by token**: `.share(...)` and `.database(...)` take a name or the instance; a DI
   token is the third form of `prv.6.3`.
 - **Reconnecting listeners**: a PostgreSQL listening client that breaks is not taken again, and

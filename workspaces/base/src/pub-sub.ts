@@ -1,4 +1,12 @@
-import { asl, BaseError, DeveloperError, logger, messaging } from '@leyyo/core';
+import {
+  asl,
+  BaseError,
+  correlation,
+  DeveloperError,
+  logger,
+  messaging,
+  propagation,
+} from '@leyyo/core';
 import { PubSubUnavailableError } from './errors/pub-sub-unavailable.error.ts';
 
 /** Leyyo options of a pub/sub connection (`.pubsub(...)`), the same for every driver. */
@@ -82,7 +90,7 @@ export interface WireListener {
 
 /** Headers the connection writes itself. */
 export const RESERVED_HEADERS: readonly string[] = Object.freeze([
-  'correlation-id',
+  correlation.eventHeader,
   'data-version',
   'content-type',
 ]);
@@ -267,16 +275,14 @@ export abstract class PubSub<N = unknown> {
         );
       }
     }
-    const correlationId = asl.correlationId;
-    return {
-      value: JSON.stringify(input.data),
-      headers: {
-        ...own,
-        'content-type': 'application/json',
-        'data-version': String(input.dataVersion ?? 1),
-        ...(correlationId === undefined ? {} : { 'correlation-id': correlationId }),
-      },
+    const headers: Record<string, string> = {
+      ...own,
+      'content-type': 'application/json',
+      'data-version': String(input.dataVersion ?? 1),
     };
+    correlation.toEvent(headers);
+    propagation.toHeaders(headers);
+    return { value: JSON.stringify(input.data), headers };
   }
 
   /** Runs the handler in an `event` context; a failure is logged and the message dropped. */
@@ -297,7 +303,7 @@ export abstract class PubSub<N = unknown> {
       log.error('a pub/sub message is not JSON', e, { channel });
       return;
     }
-    const correlationId = wire.headers['correlation-id'];
+    const correlationId = correlation.fromEvent(wire.headers);
     try {
       await asl.run(
         'event',
@@ -305,8 +311,11 @@ export abstract class PubSub<N = unknown> {
           messaging.setAll({
             system: this.tech,
             destination: channel,
+            // At most once: every message has one attempt.
+            attempt: 1,
             ...(wire.messageId === undefined ? {} : { messageId: wire.messageId }),
           });
+          propagation.fromHeaders(wire.headers);
           wire.writeCallFields?.();
           return handler(message);
         },

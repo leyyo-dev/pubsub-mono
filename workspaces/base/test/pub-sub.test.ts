@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { logger } from '@leyyo/core';
+import { asl, defineAslRules, logger } from '@leyyo/core';
 import { pubSubs } from '@leyyo/pubsub';
 import { MemoryPubSub } from '@leyyo/pubsub/testing';
 
@@ -75,5 +75,30 @@ describe('[5.2] delivery', () => {
     await pubsub.publish('orders.order-created', { data: 1 });
     await pubsub.close();
     expect(done).toEqual([1]);
+  });
+});
+
+describe('[5.3] propagation', () => {
+  it('[5.3.1] the propagated context fields reach the subscriber, in the baggage header', async () => {
+    const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant', {
+      tenantId: { type: 'text', propagate: true },
+    });
+    const pubsub = await open();
+    const seen: (string | undefined)[] = [];
+    await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: () => {
+        seen.push(tenant.tenantId);
+        return Promise.resolve();
+      },
+    });
+    await asl.run('test', async () => {
+      tenant.set('tenantId', 't-7');
+      await pubsub.publish('orders.order-created', { data: 1 });
+    });
+    await pubsub.drain();
+    expect(seen).toEqual(['t-7']);
+    const [sent] = pubsub.native.get('orders.order-created') ?? [];
+    expect(sent?.headers['baggage']).toBe('test.pubsub.Tenant.tenantId=%22t-7%22');
   });
 });

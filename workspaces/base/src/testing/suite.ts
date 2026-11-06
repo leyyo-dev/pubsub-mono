@@ -129,17 +129,21 @@ export function pubSubSuite(file: number, create: PubSubSuiteFactory, waitMs = 5
 
     it(`[${n}.1.4] writes the messaging fields`, async () => {
       const name = channel('order-shipped');
-      const seen: Record<string, string | undefined>[] = [];
+      const seen: Record<string, string | number | undefined>[] = [];
       const sub = await pubsub.subscribe({
         channels: name,
         handler: () => {
-          seen.push({ system: messaging.system, destination: messaging.destination });
+          seen.push({
+            system: messaging.system,
+            destination: messaging.destination,
+            attempt: messaging.attempt,
+          });
           return Promise.resolve();
         },
       });
       await pubsub.publish(name, { data: 1 });
       await until(() => seen.length === 1, waitMs);
-      expect(seen).toEqual([{ system: pubsub.tech, destination: name }]);
+      expect(seen).toEqual([{ system: pubsub.tech, destination: name, attempt: 1 }]);
       await sub.stop();
     });
   });
