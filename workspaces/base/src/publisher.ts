@@ -1,0 +1,153 @@
+import {
+  builtin,
+  defineEndpoint,
+  defineHost,
+  DeveloperError,
+  parseInput,
+  registry,
+  stereotypes,
+  type AnyClass,
+  type IoOptions,
+  type UniversalDecorator,
+} from '@leyyo/core';
+import { pubSubs } from './pool.ts';
+
+/** Options of `@Publisher`. */
+export interface PublisherOptions {
+  /** The pub/sub connection it publishes to; `default` when left out. */
+  readonly pubsub?: string;
+}
+
+/** Options of `@Emit`. */
+export interface EmitSpec {
+  readonly channel: string;
+  /** The version of the payload's shape; 1 by default. */
+  readonly dataVersion?: number;
+}
+
+/** What a caller of a publisher method may add to a message. */
+export interface EmitOptions {
+  /** Own headers; the names of `RESERVED_HEADERS` are written by the connection. */
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+declare module '@leyyo/core' {
+  interface StereotypeMap {
+    publisher: true;
+  }
+}
+
+// The registry is global and tests load the package again, so it is defined once.
+if (!stereotypes.has('publisher')) {
+  stereotypes.define('publisher', {
+    description: 'A class that publishes messages to pub/sub channels',
+    suffix: 'publisher',
+    overrides: ['service', 'host'],
+  });
+}
+
+const publisherDef = builtin('leyyo.pubsub.Publisher', () =>
+  defineHost<PublisherOptions | undefined>({
+    fqn: 'leyyo.pubsub.Publisher',
+    context: 'event-publisher',
+    stereotype: 'publisher',
+  }),
+);
+
+const emitDef = builtin('leyyo.pubsub.Emit', () =>
+  defineEndpoint<EmitSpec>({
+    fqn: 'leyyo.pubsub.Emit',
+    context: 'event-publisher',
+    validate: ({ dataVersion }) => {
+      if (dataVersion !== undefined && (!Number.isSafeInteger(dataVersion) || dataVersion < 1)) {
+        throw new DeveloperError(
+          'leyyo.pubsub.invalid-data-version',
+          'A data version is a positive integer',
+          { dataVersion },
+        );
+      }
+    },
+  }),
+);
+
+/**
+ * Makes the `@Emit` methods of a class publish their data to pub/sub channels: the data goes
+ * through `@Input` first. The class is injectable.
+ * ```ts
+ * @Publisher()
+ * export class LocalCachePublisher {
+ *   @Emit('caches.entry-changed')
+ *   @Input(EntryChangedDto)
+ *   changed(data: EntryChangedDto, options?: EmitOptions): Promise<void> {
+ *     return emitted(data, options);
+ *   }
+ * }
+ * ```
+ */
+export const Publisher = publisherDef.factory(
+  (options?: PublisherOptions): UniversalDecorator =>
+    (value, context) => {
+      publisherDef.decorate(options)(value, context);
+      context.addInitializer(function (this: unknown) {
+        install(this as AnyClass, options ?? {});
+      });
+    },
+);
+
+/**
+ * A method of a `@Publisher` that publishes its first argument to the channel; the second argument
+ * takes the headers (`EmitOptions`). Its body is replaced; write `return emitted(data, options)`.
+ */
+export const Emit = emitDef.factory((channel: string, options: { dataVersion?: number } = {}) =>
+  emitDef.decorate({ ...options, channel }),
+);
+
+/**
+ * The body of an `@Emit` method, replaced by `@Publisher`; it takes the method's arguments, so
+ * none of them is unused.
+ * @throws {DeveloperError} `leyyo.pubsub.not-a-publisher` when it runs: the class has no `@Publisher`.
+ */
+export function emitted(...call: unknown[]): Promise<void> {
+  throw new DeveloperError(
+    'leyyo.pubsub.not-a-publisher',
+    'An @Emit method runs only in a @Publisher class',
+    { args: call.length },
+  );
+}
+
+/**
+ * Writes the publishing method of every `@Emit` member.
+ * @throws {DeveloperError} `leyyo.pubsub.no-emit` when the class has none.
+ */
+function install(cls: AnyClass, options: PublisherOptions): void {
+  const entries = registry.decoratorsOf(cls, { def: emitDef });
+  if (entries.length === 0) {
+    throw new DeveloperError(
+      'leyyo.pubsub.no-emit',
+      `@Publisher ${cls.name} has no @Emit methods`,
+      {
+        target: cls.name,
+      },
+    );
+  }
+  const inputDef = registry.find('leyyo.core.Input');
+  const proto = cls.prototype as Record<string, unknown>;
+  for (const entry of entries) {
+    const member = entry.member ?? '';
+    const spec = entry.options as EmitSpec;
+    const [input] =
+      inputDef === undefined ? [] : registry.decoratorsOf(cls, { def: inputDef, member });
+    const type = (input?.options as IoOptions | undefined)?.type;
+    Object.defineProperty(proto, member, {
+      value: async (data: unknown, emit: EmitOptions = {}): Promise<void> => {
+        await pubSubs.get(options.pubsub).publish(spec.channel, {
+          data: type === undefined ? data : parseInput(data, type),
+          ...(spec.dataVersion === undefined ? {} : { dataVersion: spec.dataVersion }),
+          ...(emit.headers === undefined ? {} : { headers: emit.headers }),
+        });
+      },
+      writable: true,
+      configurable: true,
+    });
+  }
+}

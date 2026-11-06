@@ -1,0 +1,6 @@
+{
+  "leyyo.pubsub.error": {
+    "PubSubMessageTooLargeError": "A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{pubsub}}",
+    "PubSubUnavailableError": "Pub/sub {{pubsub}} is unavailable ({{op}})"
+  }
+}

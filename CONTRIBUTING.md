@@ -1,0 +1,63 @@
+# Contributing
+
+Leyyo monorepo of pub/sub systems (the leyyo `mon` rules). The base package `@leyyo/pubsub` lives
+in `workspaces/base`; every driver is `@leyyo/pubsub-{role}` in `workspaces/{role}`. The root
+`workspaces` field lists them in build order. The developer tools (version, commit, publish,
+banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`); nothing a CI runs needs it.
+`workspaces.md` lists the drivers planned.
+
+## Pub/sub or broker
+
+A pub/sub connection delivers a message to every subscriber listening at that moment, at most
+once: no consumer groups, no acknowledgements, no retries, no dead letters, no history. It is for
+signals every instance must see and that may be lost: clearing a local cache, fanning a WebSocket
+message out to every pod, a changed setting. Work that must not be lost goes through a broker of
+leyyo/broker-mono. MQTT is a monorepo of its own.
+
+## Dependencies
+
+- `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It is a peer dependency
+  of every package, and a dev dependency for its own tests.
+- `@leyyo/pubsub` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
+- The library of a driver is installed by that driver only. A driver on a system another Leyyo
+  package already connects to builds on that package instead, as a peer dependency:
+  `pubsub-redis` on `@leyyo/cache-redis` (its node-redis and `REDIS_URL`), `pubsub-postgres` on
+  `@leyyo/sql-postgres` (a database of its pool).
+- There is no `pubsub-contracts` and no `pubsub-types`.
+- Inside this repository packages resolve to their source through the `@leyyo/pubsub-mono`
+  condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
+
+## Code
+
+The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: English, JSDoc on
+every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
+standard TC39 decorators, `@leyyo/core` imported first.
+
+- Pub/sub connections are not providers (`prv.6.1`): a driver extends `PubSub` and its setup
+  `PubSubSetup`; `.attach()` adds the connection to the pool (`pubSubs.get(name)`), and
+  `PubSubHost` opens and closes them with the lifecycle.
+- Channels follow the topic names of `nam.9`: `<domain>.<event-name>`, kebab-case segments, no
+  version in the name (`dataVersion` travels in a header). A subscriber may give patterns where
+  `*` stands for one segment; a driver whose system matches wider (Redis) leaves the rest to the
+  base.
+- The `prefix` of a connection is a first segment on the wire only; handlers never see it.
+- A driver says what it cannot do (`hasPatterns`), and the base refuses it when it is asked for.
+- `@Subscriber` / `@OnChannel` and `@Publisher` / `@Emit` are stereotypes (`subscriber`,
+  `publisher`), the pub/sub side of the broker's `@Listener` and `@Producer`.
+- When the application has imported `@leyyo/app-infra`, `PubSubHost` registers a non-critical
+  health check per connection (`pubsub-<name>`); the package never loads it itself.
+- Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
+  `index.ts`.
+
+## Tests
+
+- Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
+- Every driver runs the shared suite of `@leyyo/pubsub/testing` (`pubSubSuite`) against a real
+  server when its address is set (`REDIS_URL`, `PUBSUB_NATS_SERVERS`, `PUBSUB_PG_URL`), and is skipped
+  otherwise. The channels of a run start with a prefix of its own, so a shared server is fine.
+
+## Before committing
+
+`npm run check` must pass. Every commit raises the version, the same in every workspace:
+`leyyo commit "<message>"` raises the build number when needed. The pre-commit hook
+(`leyyo guard`) refuses a commit whose version is not greater than the one in `HEAD`.

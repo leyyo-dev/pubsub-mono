@@ -1,0 +1,51 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                    ░██                           ░██
+                    ░██                           ░██
+░████████ ░██    ░██░████████  ░███████ ░██    ░██░████████
+░██    ░██░██    ░██░██    ░██░██       ░██    ░██░██    ░██
+░██    ░██░██    ░██░██    ░██ ░███████ ░██    ░██░██    ░██
+░███   ░██░██   ░███░███   ░██       ░██░██   ░███░███   ░██
+░██░█████  ░█████░██░██░█████  ░███████  ░█████░██░██░█████
+░██
+░██
+
+░█████████████  ░███████ ░████████  ░███████
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██ ░███████ ░██    ░██ ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+# @leyyo/pubsub-mono
+
+Pub/sub of the Leyyo platform for Node.js: the pub/sub base and its drivers. A pub/sub connection
+is named, opens at bootstrap and closes at shutdown. Every subscriber receives every message
+published while it listens, at most once; nothing is kept for later. Publishing writes the
+correlation id and the data version as headers; every received message runs in a context of its
+own. Work that must not be lost goes through a broker (leyyo/broker-mono) instead. All workspaces
+share one version.
+
+| Workspace | Folder                | Package                  | What it is                                                     |
+| --------- | --------------------- | ------------------------ | -------------------------------------------------------------- |
+| base      | `workspaces/base`     | `@leyyo/pubsub`          | the pub/sub base, a memory pub/sub and the shared driver tests |
+| redis     | `workspaces/redis`    | `@leyyo/pubsub-redis`    | the Redis driver, on the node-redis of `@leyyo/cache-redis`    |
+| nats      | `workspaces/nats`     | `@leyyo/pubsub-nats`     | the NATS driver (core NATS), through the official client       |
+| postgres  | `workspaces/postgres` | `@leyyo/pubsub-postgres` | LISTEN / NOTIFY on a database of `@leyyo/sql-postgres`         |
+
+## Commands
+
+| Command                    | What it does                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `npm run check`            | typecheck, lint, format check, knip and the tests                               |
+| `npm run build`            | builds every workspace into its `dist/`                                         |
+| `npm test`                 | runs the tests; a driver's suite runs only when its server is given (see below) |
+| `npm run fix`              | formats and fixes lint problems                                                 |
+| `leyyo commit "<message>"` | commits everything, raising the version of every workspace when needed          |
+| `leyyo publish`            | pushes, tests, builds and publishes every workspace the registry lacks          |
+
+The Redis suite runs when `REDIS_URL` is set, the NATS suite when `PUBSUB_NATS_SERVERS` is, the
+PostgreSQL suite when `PUBSUB_PG_URL` is.

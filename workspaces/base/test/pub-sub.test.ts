@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { logger } from '@leyyo/core';
+import { pubSubs } from '@leyyo/pubsub';
+import { MemoryPubSub } from '@leyyo/pubsub/testing';
+
+afterEach(() => {
+  pubSubs.$testReset();
+  logger.$testReset();
+});
+
+/** A connected memory pub/sub. */
+async function open(prefix?: string): Promise<MemoryPubSub> {
+  const setup = MemoryPubSub.create();
+  const pubsub = (prefix === undefined ? setup : setup.pubsub({ prefix })).attach();
+  await pubsub.connect();
+  return pubsub;
+}
+
+describe('[5.1] prefix', () => {
+  it('[5.1.1] the prefix is on the wire, never in the received channel', async () => {
+    const pubsub = await open('dev');
+    const got: string[] = [];
+    await pubsub.subscribe({
+      channels: 'orders.*',
+      handler: (m) => {
+        got.push(m.channel);
+        return Promise.resolve();
+      },
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.drain();
+    expect([...pubsub.native.keys()]).toEqual(['dev.orders.order-created']);
+    expect(got).toEqual(['orders.order-created']);
+  });
+});
+
+describe('[5.2] delivery', () => {
+  it('[5.2.1] a channel matched by two entries of one subscription comes twice', async () => {
+    const pubsub = await open();
+    let count = 0;
+    await pubsub.subscribe({
+      channels: ['orders.order-created', 'orders.*'],
+      handler: () => {
+        count++;
+        return Promise.resolve();
+      },
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.drain();
+    expect(count).toBe(2);
+  });
+
+  it('[5.2.2] a failing handler is logged with its channel', async () => {
+    const pubsub = await open();
+    const lines = logger.$testCapture();
+    await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: () => Promise.reject(new Error('broken')),
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.drain();
+    expect(lines.map((l) => l.message)).toContain('a pub/sub message could not be handled');
+  });
+
+  it('[5.2.3] close waits for the messages already received', async () => {
+    const pubsub = await open();
+    const done: number[] = [];
+    await pubsub.subscribe<number>({
+      channels: 'orders.order-created',
+      handler: async (m) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        done.push(m.data);
+      },
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.close();
+    expect(done).toEqual([1]);
+  });
+});
