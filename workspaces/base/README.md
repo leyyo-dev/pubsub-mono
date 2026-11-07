@@ -50,8 +50,22 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
 - `drain()` waits for the messages received so far; `close()` stops the subscribers, waits for them
   and closes the connection. `ping()` asks the server for an answer.
 - A message over the limit of the system fails with `PubSubMessageTooLargeError` (413).
-- When the application has imported `@leyyo/app-infra`, every connection gets a non-critical
-  health check, `pubsub-<name>`.
+
+## Health and metrics
+
+When the application has imported `@leyyo/app-infra`, `PubSubHost` gives every connection a
+non-critical health check, `pubsub-<name>` (`PubSub.ping`), and `pubSubMetrics` measures the
+messages on the metrics endpoint:
+
+| Metric                            | Labels                            |
+| --------------------------------- | --------------------------------- |
+| `pubsub_messages_published_total` | `connection`, `channel`           |
+| `pubsub_messages_received_total`  | `connection`, `channel`, `result` |
+| `pubsub_message_duration_seconds` | `connection`, `channel`           |
+
+`channel` is the channel the message was published to, also for a subscriber with a pattern.
+`result` is `ok`, `failed` (the handler threw, `@Input` included) or `invalid` (not JSON; it has
+no duration). Without `@leyyo/app-infra` nothing is measured.
 
 ## Subscribers and publishers
 

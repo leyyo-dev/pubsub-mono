@@ -1,4 +1,5 @@
 import { Injectable, OnBootstrap, OnShutdown, packageGuard } from '@leyyo/core';
+import { pubSubMetrics } from './metrics.ts';
 import { pubSubs, type PubSubPoolImpl } from './pool.ts';
 import { subscribers } from './subscriber.ts';
 
@@ -11,7 +12,7 @@ const checked = new Set<string>();
 /**
  * Puts the pub/sub connections into the lifecycle: they open at bootstrap and close at shutdown.
  * When the application has imported `@leyyo/app-infra`, every connection gets a non-critical
- * health check, `pubsub-<name>`. Joins the application when the package is imported; never call it yourself.
+ * health check, `pubsub-<name>`, and `pubSubMetrics` measures the messages. Joins the application when the package is imported; never call it yourself.
  */
 @Injectable()
 export class PubSubHost {
@@ -25,7 +26,7 @@ export class PubSubHost {
   async connect(): Promise<void> {
     pubSubPool.verify();
     await Promise.all(pubSubPool.list().map((c) => c.connect()));
-    await this._registerChecks();
+    await this._attachInfra();
     await subscribers.mount();
   }
 
@@ -37,14 +38,15 @@ export class PubSubHost {
   }
 
   /**
-   * A check per connection, when the application has imported `@leyyo/app-infra`; it is never
-   * loaded from here, so an application without it gets no infra endpoints.
+   * A check per connection and the metrics of `pubSubMetrics`, when the application has imported
+   * `@leyyo/app-infra`; it is never loaded from here, so an application without it gets no infra endpoints.
    */
-  private async _registerChecks(): Promise<void> {
+  private async _attachInfra(): Promise<void> {
     if (!packageGuard.has('@leyyo/app-infra')) {
       return;
     }
     const infra = await import('@leyyo/app-infra');
+    pubSubMetrics.attach(infra.metrics);
     for (const connection of pubSubPool.list()) {
       const name = `pubsub-${connection.name}`;
       if (!checked.has(name)) {

@@ -3,6 +3,12 @@ import './guard.ts';
 export { PubSubMessageTooLargeError } from './errors/pub-sub-message-too-large.error.ts';
 export { PubSubUnavailableError } from './errors/pub-sub-unavailable.error.ts';
 export { PubSubHost } from './host.ts';
+export {
+  pubSubMetrics,
+  type MetricFactory,
+  type PubSubMetrics,
+  type ReceiveResult,
+} from './metrics.ts';
 export { pubSubs, type PubSubPool } from './pool.ts';
 export {
   PubSub,

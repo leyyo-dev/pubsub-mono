@@ -8,6 +8,7 @@ import {
   propagation,
 } from '@leyyo/core';
 import { PubSubUnavailableError } from './errors/pub-sub-unavailable.error.ts';
+import { pubSubMetrics, type ReceiveResult } from './metrics.ts';
 
 /** Leyyo options of a pub/sub connection (`.pubsub(...)`), the same for every driver. */
 export interface PubSubOptions {
@@ -189,6 +190,7 @@ export abstract class PubSub<N = unknown> {
     this._checkChannel(channel, false);
     const message = this._wire(input);
     await this._run('publish', () => this.send(this._wirePrefix + channel, message));
+    pubSubMetrics.published(this.name, channel);
   }
 
   /**
@@ -301,8 +303,11 @@ export abstract class PubSub<N = unknown> {
       };
     } catch (e) {
       log.error('a pub/sub message is not JSON', e, { channel });
+      pubSubMetrics.received(this.name, channel, 'invalid');
       return;
     }
+    const startedAt = performance.now();
+    let result: ReceiveResult = 'ok';
     const correlationId = correlation.fromEvent(wire.headers);
     try {
       await asl.run(
@@ -322,8 +327,10 @@ export abstract class PubSub<N = unknown> {
         correlationId === undefined ? {} : { correlationId },
       );
     } catch (e) {
+      result = 'failed';
       log.error('a pub/sub message could not be handled', e, { channel });
     }
+    pubSubMetrics.received(this.name, channel, result, (performance.now() - startedAt) / 1000);
   }
 
   private _checkChannel(channel: string, isPatternAllowed: boolean): void {
