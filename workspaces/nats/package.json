@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-nats",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "The NATS driver of the Leyyo pub/sub, through the official NATS client",
   "keywords": [
     "leyyo",

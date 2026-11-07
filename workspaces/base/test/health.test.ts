@@ -7,6 +7,7 @@ import { MemoryPubSub } from '@leyyo/pubsub/testing';
 
 afterEach(() => {
   pubSubs.$testReset();
+  health.$testReset();
   config.$testReset();
 });
 
