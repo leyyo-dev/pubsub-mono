@@ -41,7 +41,8 @@ RedisPubSub.create('shared').share('main').attach(); // the server of the Redis 
 ```
 
 - The URL comes from `.redis({ url })`, else from `.share(cache)`, else from `REDIS_URL` when the
-  connection opens. `.share` duplicates the cache's client (same URL, credentials and TLS) and opens
+  connection opens. `.share` takes the cache by its name, a DI token or itself (`prv.6.3`),
+  duplicates its client (same URL, credentials and TLS) and opens
   the cache first when it is not; `.redis` and `.share` together are refused.
 - Two connections: one publishes, one listens (a connection in subscriber mode takes no other
   commands). Commands fail at once while the connection is down (no offline queue).

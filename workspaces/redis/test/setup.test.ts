@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { config, DeveloperError, stereotypes } from '@leyyo/core';
+import { config, container, DeveloperError, stereotypes, token } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
 import { RedisCache } from '@leyyo/cache-redis';
@@ -53,6 +53,16 @@ describe('[3.1] setup without a server', () => {
     );
     expect(await codeOf(RedisPubSub.create('missing').share('missing').attach().connect())).toBe(
       'leyyo.cache.not-found',
+    );
+  });
+});
+
+describe('[3.3] token', () => {
+  it('[3.3.1] a DI token of something else than a Redis cache is refused at connect', async () => {
+    const key = token<RedisCache>('test.pubsub.redis.NotACache');
+    container.provide(key, { useValue: {} as RedisCache });
+    expect(await codeOf(RedisPubSub.create('by-token').share(key).attach().connect())).toBe(
+      'leyyo.pubsub.redis.not-a-redis-cache',
     );
   });
 });

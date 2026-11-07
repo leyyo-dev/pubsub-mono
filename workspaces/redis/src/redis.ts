@@ -1,4 +1,4 @@
-import { config, DeveloperError, logger } from '@leyyo/core';
+import { config, container, DeveloperError, logger, Token } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   createClient,
@@ -22,7 +22,7 @@ export type RedisClientOptions = NonNullable<RedisSetupOptions['redis']>;
 /** Options a Redis pub/sub setup collects, by setup method. */
 export interface RedisPubSubSetupOptions extends PubSubSetupOptions {
   readonly redis?: RedisClientOptions;
-  readonly share?: string | RedisCache;
+  readonly share?: string | Token<RedisCache> | RedisCache;
 }
 
 /** The setup of `RedisPubSub`: `.redis(...)` or `.share(...)`, `.pubsub(...)`, `.attach()`. */
@@ -33,10 +33,11 @@ export class RedisPubSubSetup extends PubSubSetup<RedisPubSub, RedisPubSubSetupO
   }
 
   /**
-   * Uses the server of a Redis cache of `@leyyo/cache-redis`, by its name or itself: its client is
-   * duplicated with the same URL, credentials and TLS. The cache is opened first when it is not.
+   * Uses the server of a Redis cache of `@leyyo/cache-redis`, by its name, a DI token or itself
+   * (`prv.6.3`): its client is duplicated with the same URL, credentials and TLS. The cache is
+   * opened first when it is not.
    */
-  share(redisCache: string | RedisCache): this {
+  share(redisCache: string | Token<RedisCache> | RedisCache): this {
     return this.set('share', redisCache);
   }
 }
@@ -77,7 +78,7 @@ function open(text: string): Envelope | undefined {
  */
 export class RedisPubSub extends PubSub<RedisClient> {
   private readonly _options: RedisClientOptions | undefined;
-  private readonly _share: string | RedisCache | undefined;
+  private readonly _share: string | Token<RedisCache> | RedisCache | undefined;
   private _connected: Connected | undefined;
 
   /** The setup of a Redis pub/sub connection. */
@@ -198,12 +199,18 @@ export class RedisPubSub extends PubSub<RedisClient> {
   /** A new client: a duplicate of the shared cache's, or one of the own options or `REDIS_URL`. */
   private async _client(): Promise<RedisClient> {
     if (this._share !== undefined) {
-      const shared = typeof this._share === 'string' ? cache.get(this._share) : this._share;
+      const given = this._share;
+      const shared: unknown =
+        typeof given === 'string'
+          ? cache.get(given)
+          : given instanceof Token
+            ? container.get(given)
+            : given;
       if (!(shared instanceof RedisCache)) {
         throw new DeveloperError(
           'leyyo.pubsub.redis.not-a-redis-cache',
           'Only a Redis cache of @leyyo/cache-redis can be shared',
-          { pubsub: this.name, cache: shared.name, tech: shared.tech },
+          { pubsub: this.name, ...(given instanceof Token ? { token: given.toString() } : {}) },
         );
       }
       await shared.connect();

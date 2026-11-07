@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeveloperError, stereotypes } from '@leyyo/core';
+import { container, DeveloperError, stereotypes, token } from '@leyyo/core';
 import { pubSubs } from '@leyyo/pubsub';
 import { PostgresPubSub } from '@leyyo/pubsub-postgres';
 import { sqls } from '@leyyo/sql';
+import type { PostgresDatabase } from '@leyyo/sql-postgres';
 
 afterEach(() => {
   pubSubs.$testReset();
@@ -31,6 +32,22 @@ describe('[3.1] setup without a server', () => {
 
   it('[3.1.3] closing a connection that never opened does nothing', async () => {
     await expect(PostgresPubSub.create('idle').attach().close()).resolves.toBeUndefined();
+  });
+});
+
+describe('[3.3] token', () => {
+  it('[3.3.1] a DI token of something else than a PostgreSQL database is refused at connect', async () => {
+    const key = token<PostgresDatabase>('test.pubsub.postgres.NotADatabase');
+    container.provide(key, { useValue: {} as PostgresDatabase });
+    const error = await PostgresPubSub.create('by-token')
+      .database(key)
+      .attach()
+      .connect()
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect((error as DeveloperError).code).toBe('leyyo.pubsub.postgres.not-a-postgres-database');
   });
 });
 
