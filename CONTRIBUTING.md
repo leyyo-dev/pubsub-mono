@@ -53,7 +53,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
 - Every driver runs the shared suite of `@leyyo/pubsub/testing` (`pubSubSuite`) against a real
-  server when its address is set (`REDIS_URL`, `PUBSUB_NATS_SERVERS`, `PUBSUB_PG_URL`), and is skipped
+  server when its address is set (`REDIS_URL`, `REDIS_CLUSTER_URL`, `PUBSUB_NATS_SERVERS`, `PUBSUB_PG_URL`), and is skipped
   otherwise. The channels of a run start with a prefix of its own, so a shared server is fine.
 
 ## Before committing

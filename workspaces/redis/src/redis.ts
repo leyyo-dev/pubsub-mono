@@ -15,6 +15,7 @@ import {
   type WireListenOptions,
   type WireMessage,
 } from '@leyyo/pubsub';
+import { redisEnvelope } from './redis-envelope.ts';
 
 /** The options of node-redis's `createClient`. */
 export type RedisClientOptions = NonNullable<RedisSetupOptions['redis']>;
@@ -49,32 +50,14 @@ interface Connected {
   readonly subscriber: RedisClient;
 }
 
-/** The envelope on the wire: Redis pub/sub has no headers. */
-interface Envelope {
-  readonly h: Record<string, string>;
-  readonly v: string;
-}
-
 const log = logger.named('leyyo.pubsub.redis');
-
-/** The envelope of a received message, or `undefined` when it is not one. */
-function open(text: string): Envelope | undefined {
-  try {
-    const parsed = JSON.parse(text) as { h?: unknown; v?: unknown } | null;
-    return typeof parsed?.v === 'string' && typeof parsed.h === 'object' && parsed.h !== null
-      ? { h: parsed.h as Record<string, string>, v: parsed.v }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * A pub/sub connection to Redis, on the node-redis of `@leyyo/cache-redis`:
  * `RedisPubSub.create().attach()` reads `REDIS_URL` (the `RedisConfig` of the cache) when it
  * connects; `.redis({ url })` gives another server, `.share('main')` the server of a Redis cache.
  * It keeps two connections, one to publish and one to listen. A message travels as a JSON envelope
- * with its headers. Redis Cluster's sharded channels are not supported yet.
+ * with its headers. For Redis Cluster, use `RedisClusterPubSub` (sharded channels).
  */
 export class RedisPubSub extends PubSub<RedisClient> {
   private readonly _options: RedisClientOptions | undefined;
@@ -158,19 +141,18 @@ export class RedisPubSub extends PubSub<RedisClient> {
   }
 
   protected async send(channel: string, message: WireMessage): Promise<void> {
-    const envelope: Envelope = { h: { ...message.headers }, v: message.value };
-    await this._ready().client.publish(channel, JSON.stringify(envelope));
+    await this._ready().client.publish(channel, redisEnvelope.pack(message));
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
     const { subscriber } = this._ready();
     const listener = (text: string, channel: string): void => {
-      const envelope = open(text);
-      if (envelope === undefined) {
+      const message = redisEnvelope.unpack(text);
+      if (message === undefined) {
         log.warn('a redis message is not a leyyo envelope', undefined, { channel });
         return;
       }
-      options.onMessage(channel, { value: envelope.v, headers: envelope.h });
+      options.onMessage(channel, message);
     };
     const channels = [...options.channels];
     // Redis's * matches dots too; the base keeps only the channels of one segment.
