@@ -1,5 +1,10 @@
 import { config, DeveloperError, logger } from '@leyyo/core';
-import { createCluster, RedisConfig, type RedisClusterOptions } from '@leyyo/cache-redis';
+import {
+  createCluster,
+  RedisConfig,
+  type RedisClusterClient,
+  type RedisClusterOptions,
+} from '@leyyo/cache-redis';
 import {
   PubSub,
   PubSubSetup,
@@ -9,12 +14,6 @@ import {
   type WireMessage,
 } from '@leyyo/pubsub';
 import { redisEnvelope } from './redis-envelope.ts';
-
-/** Creates the cluster client; its return type names the client's type. */
-const newCluster = (options: RedisClusterOptions) => createCluster(options);
-
-/** The cluster client of node-redis. */
-export type RedisClusterClient = ReturnType<typeof newCluster>;
 
 /** Options a Redis Cluster pub/sub setup collects, by setup method. */
 export interface RedisClusterPubSubSetupOptions extends PubSubSetupOptions {
@@ -86,7 +85,7 @@ export class RedisClusterPubSub extends PubSub<RedisClusterClient> {
     if (this._cluster !== undefined) {
       return;
     }
-    const cluster = newCluster(this._clusterOptions());
+    const cluster: RedisClusterClient = createCluster(this._clusterOptions());
     cluster.on('error', (e: unknown) => {
       log.warn('redis cluster connection failed', e instanceof Error ? e : undefined, {
         pubsub: this.name,
