@@ -70,6 +70,21 @@ pubsubs.hook({ opened: (e) => registry.add(e), closed: (e) => registry.remove(e)
 pubsubs.hook(httpHookTransport(client), { digestKey: { id: 'k1', secret } }); // or a transport
 ```
 
+A hook is attached at three levels (`docs/hooks.md` of leyyo/common-mono, section 1.1):
+
+| Level             | Call                                                          |
+| ----------------- | ------------------------------------------------------------- |
+| every data source | `sourceHooks.hook(h, { override? })` of `@leyyo/core`         |
+| the pub/sub area  | `pubsubs.hook(h, { override? })`                              |
+| one connection    | `PubsubNats.create('events').configure(...).hook(h).attach()` |
+
+- A connection without hooks of its own sends to every default: every data source, then
+  `pubsubs.hook(...)`.
+- A connection with hooks of its own (`.hook(...)` of its setup, which may be called several
+  times) sends only to them; the defaults are skipped.
+- A default attached with `override: true` wins: it takes the events also of connections with
+  hooks of their own, and their own hooks are skipped then.
+
 - `opened` (channel `pubsub.opened`), after a connection opened: `area` (`pubsub`), `tech`, `name`,
   the driver class, how `.configure(...)` was given (and the config's FQN, prefix and key sources),
   the resolved options in `fields`, `omitted`, `hasNative` and `openedAt`. A `@Secret()` field of

@@ -1,21 +1,29 @@
 import {
   attachGuard,
   DeveloperError,
+  HookSet,
   sourceSettings,
   type ConfigClass,
   type ConfigRef,
+  type HookTransport,
+  type TransportHookOptions,
 } from '@leyyo/core';
 import { PUBSUB_DEFAULT_NAME, type PubsubBase, type PubsubSettings } from './base.ts';
+import type { PubsubHook } from './hooks.ts';
 import { pubsubs, type PubsubPoolImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const pubsubPool = pubsubs as PubsubPoolImpl;
 
-/** Creates a pub/sub connection from where its settings come from, its name and `.native(...)`. */
+/**
+ * Creates a pub/sub connection from where its settings come from, its name, `.native(...)` and
+ * its own hooks (`.hook(...)`).
+ */
 export type PubsubFactory<D extends PubsubBase, O extends object, C extends object, L> = (
   settings: PubsubSettings<O, C>,
   name: string,
   native: L | undefined,
+  hooks: HookSet<PubsubHook> | undefined,
 ) => D;
 
 /**
@@ -33,9 +41,10 @@ export interface PubsubSetupLeyyo<D extends PubsubBase> {
 }
 
 /**
- * The setup of a pub/sub connection: `.configure(...)` (required), `.native(...)` (optional), `.attach()`.
- * Each method is called at most once; a setup is attached once, and one never attached stops the
- * start. `L` is the type of the library's own options.
+ * The setup of a pub/sub connection: `.configure(...)` (required), `.native(...)` and `.hook(...)`
+ * (optional), `.attach()`. Each method but `.hook(...)` is called at most once; a setup is
+ * attached once, and one never attached stops the start. `L` is the type of the library's own
+ * options.
  */
 export class PubsubSetup<D extends PubsubBase, O extends object, C extends object = O, L = never> {
   private readonly _name: string;
@@ -43,6 +52,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
   private readonly _own: ConfigClass<C> | undefined;
   private _given: { readonly value: O | ConfigRef<C> } | undefined;
   private _native: { readonly value: L } | undefined;
+  private _hooks: HookSet<PubsubHook> | undefined;
   private _isUsed = false;
   private _leyyo: PubsubSetupLeyyo<D> | undefined;
 
@@ -84,6 +94,22 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
     this._assertOpen();
     this._assertOnce(this._native, 'native');
     this._native = { value: options };
+    return this;
+  }
+
+  /**
+   * Attaches a hook of this connection only (`docs/hooks.md` of leyyo/common-mono, section 1.1): a
+   * `PubsubHook`, or a transport that sends its events on `pubsub.opened` and `pubsub.closed`. The
+   * one setup method that may be called several times; each call adds a hook. A connection with
+   * hooks of its own sends only to them, not to those of `pubsubs.hook(...)` or of every data
+   * source, unless one of those was attached with `override: true`. Only the application attaches.
+   * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
+   * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.pubsub.attached`.
+   */
+  hook(value: PubsubHook | HookTransport, options?: TransportHookOptions): this {
+    this._assertOpen();
+    this._hooks ??= new HookSet<PubsubHook>('pubsub', '@leyyo/pubsub');
+    this._hooks.add(value, options);
     return this;
   }
 
@@ -134,7 +160,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
       { area: 'pubsub', name: this._name },
       PUBSUB_DEFAULT_NAME,
     );
-    return this._create(settings, this._name, this._native?.value);
+    return this._create(settings, this._name, this._native?.value, this._hooks);
   }
 
   private _assertOnce(value: unknown, method: string): void {

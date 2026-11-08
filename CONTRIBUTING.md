@@ -53,7 +53,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (`SourceHook` of `@leyyo/core`) or a transport to `pubsubHooks` (`src/hooks.ts`, not exported).
   `PubsubBase.connect()` calls `sourceHookTool.opened(...)` after a successful open and `close()`
   calls `sourceHookTool.closed(...)`, so every driver and the memory implementation report;
-  `pubsubs.$testReset()` forgets the hooks too.
+  `pubsubs.$testReset()` forgets the hooks too. A connection's own hooks (`.hook(...)` of
+  `PubsubSetup`, a `HookSet` per setup) travel like `.native(...)`: the factory and every driver's
+  constructor pass them on to `PubsubBase`, which gives them as `own` to `sourceHookTool`. The pool's
+  `hook(...)` takes `HookAddOptions` (`override`). A driver that builds a root connection of another
+  repo (`SqlPostgres`, `CacheRedis`) does not pass its own hooks to that root.
   A driver built on another repo's driver passes the root's area to `shareOf(own, attached, area)`
   (`sql` for postgres, `cache` for redis); the shared connection goes out as `sharedWith`.
   A driver implements `open()` (does nothing when open) and `disconnect()`; `connect()` is the

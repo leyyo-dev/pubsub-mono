@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HookSet, type HookTransport, type SourceClosed, type SourceOpened } from '@leyyo/core';
+import {
+  DeveloperError,
+  HookSet,
+  sourceHooks,
+  type HookTransport,
+  type SourceClosed,
+  type SourceOpened,
+} from '@leyyo/core';
 import {
   pubsubs,
   PubsubSetup,
@@ -21,6 +28,24 @@ function recordingTransport(sent: { channel: string; data: object }[]): HookTran
     },
     request: () => Promise.reject(new Error('not used')),
     consume: () => Promise.resolve(() => Promise.resolve()),
+  };
+}
+
+/** The `code` of the developer error `call` throws. */
+function codeOf(call: () => unknown): string | undefined {
+  try {
+    call();
+  } catch (e) {
+    return e instanceof DeveloperError ? e.code : undefined;
+  }
+  return undefined;
+}
+
+/** A hook that keeps the names of the connections it was told about, per event. */
+function recordingHook(events: string[]): PubsubHook {
+  return {
+    opened: (e) => void events.push(`opened:${e.name}`),
+    closed: (e) => void events.push(`closed:${e.name}`),
   };
 }
 
@@ -60,6 +85,7 @@ class SharingMemory extends PubsubMemory {
 
 afterEach(() => {
   pubsubs.$testReset();
+  sourceHooks.$testReset();
   vi.restoreAllMocks();
 });
 
@@ -113,12 +139,25 @@ describe('[10.1] hooks of the pub/sub connections', () => {
   });
 
   it('[10.1.3] without a hook nothing is built', async () => {
-    const view = vi.spyOn(HookSet.prototype, '$leyyo', 'get');
+    const real = Object.getOwnPropertyDescriptor(HookSet.prototype, '$leyyo');
+    const emitted: string[] = [];
+    vi.spyOn(HookSet.prototype, '$leyyo', 'get').mockImplementation(function (
+      this: HookSet<object>,
+    ) {
+      const view = real?.get?.call(this) as HookSet<object>['$leyyo'];
+      return {
+        ...view,
+        emit: (...args: Parameters<typeof view.emit>) => {
+          emitted.push(args[0]);
+          view.emit(...args);
+        },
+      };
+    });
     const db = PubsubMemory.create().configure({}).attach();
     await db.connect();
     await db.close();
     await flush();
-    expect(view).not.toHaveBeenCalled();
+    expect(emitted).toEqual([]);
   });
 
   it('[10.1.4] a failing hook or transport fails neither connect nor close', async () => {
@@ -183,5 +222,77 @@ describe('[10.1] hooks of the pub/sub connections', () => {
     await db.close();
     await flush();
     expect(opened).toHaveLength(1);
+  });
+
+  it('[10.1.8] a connection with hooks of its own sends only to them, not to the area', async () => {
+    const own: string[] = [];
+    const area: string[] = [];
+    pubsubs.hook(recordingHook(area));
+    const db = PubsubMemory.create('reports').configure({}).hook(recordingHook(own)).attach();
+    await db.connect();
+    await db.close();
+    await flush();
+    expect(own).toEqual(['opened:reports', 'closed:reports']);
+    expect(area).toEqual([]);
+  });
+
+  it('[10.1.9] .hook(...) may be called several times; each hook gets the events', async () => {
+    const first: string[] = [];
+    const sent: { channel: string; data: object }[] = [];
+    const db = PubsubMemory.create()
+      .configure({})
+      .hook(recordingHook(first))
+      .hook(recordingTransport(sent))
+      .attach();
+    await db.connect();
+    await flush();
+    expect(first).toEqual(['opened:main']);
+    expect(sent.map((s) => s.channel)).toEqual(['pubsub.opened']);
+  });
+
+  it('[10.1.10] another connection without hooks of its own still goes to the area', async () => {
+    const own: string[] = [];
+    const area: string[] = [];
+    pubsubs.hook(recordingHook(area));
+    const mine = PubsubMemory.create('mine').configure({}).hook(recordingHook(own)).attach();
+    const plain = PubsubMemory.create('plain').configure({}).attach();
+    await mine.connect();
+    await plain.connect();
+    await flush();
+    expect(own).toEqual(['opened:mine']);
+    expect(area).toEqual(['opened:plain']);
+  });
+
+  it('[10.1.11] an area hook with override takes the events of a connection with its own hooks', async () => {
+    const own: string[] = [];
+    const area: string[] = [];
+    const overriding: string[] = [];
+    pubsubs.hook(recordingHook(area));
+    pubsubs.hook(recordingHook(overriding), { override: true });
+    const db = PubsubMemory.create('reports').configure({}).hook(recordingHook(own)).attach();
+    await db.connect();
+    await db.close();
+    await flush();
+    expect(overriding).toEqual(['opened:reports', 'closed:reports']);
+    expect(own).toEqual([]);
+    expect(area).toEqual([]);
+  });
+
+  it('[10.1.12] a hook of every data source reaches a pub/sub connection', async () => {
+    const every: string[] = [];
+    const sent: { channel: string; data: object }[] = [];
+    sourceHooks.hook(recordingHook(every));
+    sourceHooks.hook(recordingTransport(sent));
+    const db = PubsubMemory.create('reports').configure({}).attach();
+    await db.connect();
+    await flush();
+    expect(every).toEqual(['opened:reports']);
+    expect(sent.map((s) => s.channel)).toEqual(['pubsub.opened']);
+  });
+
+  it('[10.1.13] .hook(...) after attach is refused', () => {
+    const setup = PubsubMemory.create().configure({});
+    setup.attach();
+    expect(codeOf(() => setup.hook(recordingHook([])))).toBe('leyyo.pubsub.attached');
   });
 });

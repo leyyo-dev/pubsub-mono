@@ -1,4 +1,4 @@
-import { DeveloperError, logger } from '@leyyo/core';
+import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   CacheRedis,
@@ -11,6 +11,7 @@ import {
 import {
   PubsubBase,
   PubsubSetup,
+  type PubsubHook,
   type PubsubSettings,
   type WireListener,
   type WireListenOptions,
@@ -78,7 +79,7 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
   static create(name?: string): PubsubRedisSetup {
     return new PubsubRedisSetup(
       name,
-      (settings, n, library) => new PubsubRedis(n, settings, library),
+      (settings, n, library, hooks) => new PubsubRedis(n, settings, library, hooks),
       PubsubRedisConfig,
     );
   }
@@ -87,8 +88,9 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
     name: string,
     settings: PubsubSettings<PubsubRedisOptions, PubsubRedisOptions>,
     library: PubsubRedisNative | undefined,
+    hooks?: HookSet<PubsubHook>,
   ) {
-    super('redis', name, settings, library);
+    super('redis', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

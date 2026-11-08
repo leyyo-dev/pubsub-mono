@@ -9,10 +9,11 @@ import {
   propagation,
   sourceHookTool,
   sourceSettings,
+  type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
-import { pubsubHooks } from './hooks.ts';
+import { pubsubHooks, type PubsubHook } from './hooks.ts';
 import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
 
 /** The options every pub/sub driver's options extend. */
@@ -179,6 +180,7 @@ export abstract class PubsubBase<
   readonly tech: string;
   private readonly _pubsubSettings: PubsubSettings<O, C>;
   private readonly _pubsubLibrary: unknown;
+  private readonly _pubsubHooks: HookSet<PubsubHook> | undefined;
   private _pubsubResolved: O | undefined;
   private _pubsubLeyyo: PubsubBaseLeyyo<O> | undefined;
   private readonly _running = new Set<Running>();
@@ -186,8 +188,9 @@ export abstract class PubsubBase<
   private _pubsubShared: { readonly area: string; readonly name: string } | undefined;
 
   /**
-   * Takes the driver, the name, where the settings come from and what `.native(...)` gave. Options
-   * given in code are checked here; a config when it is read.
+   * Takes the driver, the name, where the settings come from, what `.native(...)` gave and the
+   * connection's own hooks (`.hook(...)` of its setup). Options given in code are checked here; a
+   * config when it is read.
    * @throws {DeveloperError} `leyyo.pubsub.invalid-name`, `leyyo.pubsub.invalid-prefix`.
    */
   protected constructor(
@@ -195,6 +198,7 @@ export abstract class PubsubBase<
     name: string | undefined,
     settings: PubsubSettings<O, C>,
     library?: unknown,
+    hooks?: HookSet<PubsubHook>,
   ) {
     const given = name ?? PUBSUB_DEFAULT_NAME;
     if (!NAME.test(given)) {
@@ -206,6 +210,7 @@ export abstract class PubsubBase<
     this.name = given;
     this._pubsubSettings = settings;
     this._pubsubLibrary = library;
+    this._pubsubHooks = hooks;
     if ('options' in settings) {
       this._checkOptions(settings.options);
     }
@@ -303,7 +308,8 @@ export abstract class PubsubBase<
 
   /**
    * Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. Does
-   * nothing when it is open. Once open, the hooks of `pubsubs.hook(...)` are told (`opened`).
+   * nothing when it is open. Once open, the hooks are told (`opened`): the connection's own, else
+   * those of every data source and of `pubsubs.hook(...)`.
    */
   async connect(): Promise<void> {
     await this.open();
@@ -320,6 +326,7 @@ export abstract class PubsubBase<
       options: this.resolved(),
       library: this._pubsubLibrary,
       ...(this._pubsubShared === undefined ? {} : { sharedWith: this._pubsubShared }),
+      own: this._pubsubHooks,
     });
   }
 
@@ -342,6 +349,7 @@ export abstract class PubsubBase<
           tech: this.tech,
           name: this.name,
           openedAt,
+          own: this._pubsubHooks,
         });
       }
     }

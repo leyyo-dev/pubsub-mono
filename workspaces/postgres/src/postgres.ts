@@ -1,8 +1,9 @@
-import { DeveloperError, logger } from '@leyyo/core';
+import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   PubsubBase,
   PubsubMessageTooLargeError,
   PubsubSetup,
+  type PubsubHook,
   type PubsubSettings,
   type WireListener,
   type WireListenOptions,
@@ -77,7 +78,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   static create(name?: string): PubsubPostgresSetup {
     return new PubsubPostgresSetup(
       name,
-      (settings, n) => new PubsubPostgres(n, settings),
+      (settings, n, _library, hooks) => new PubsubPostgres(n, settings, hooks),
       PubsubPostgresConfig,
     );
   }
@@ -85,8 +86,9 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   protected constructor(
     name: string,
     settings: PubsubSettings<PubsubPostgresOptions, PubsubPostgresOptions>,
+    hooks?: HookSet<PubsubHook>,
   ) {
-    super('postgres', name, settings);
+    super('postgres', name, settings, undefined, hooks);
   }
 
   /**

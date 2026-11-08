@@ -1,3 +1,5 @@
+import { testResets } from '@leyyo/core';
+
 /** A counter of `@leyyo/app-infra`, as far as the pub/sub uses it. */
 interface MetricCounter {
   inc(labels: Readonly<Record<string, string>>, value?: number): void;
@@ -89,3 +91,8 @@ class PubsubMetricsImpl implements PubsubMetrics {
 
 /** The metrics of the pub/sub connections of the process. */
 export const pubsubMetrics: PubsubMetrics = new PubsubMetricsImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.pubsub.metrics', () => {
+  pubsubMetrics.$testReset();
+});

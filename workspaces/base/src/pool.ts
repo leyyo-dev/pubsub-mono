@@ -2,7 +2,8 @@ import {
   DeveloperError,
   stereotypes,
   type HookTransport,
-  type TransportHookOptions,
+  type HookAddOptions,
+  testResets,
 } from '@leyyo/core';
 import { PUBSUB_DEFAULT_NAME, type PubsubBase } from './base.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
@@ -34,12 +35,14 @@ export interface PubsubPool {
   /**
    * Attaches a hook that is told when a connection opens and closes (`docs/hooks.md` of
    * leyyo/common-mono): a `PubsubHook`, or a transport that sends its events on `pubsub.opened` and
-   * `pubsub.closed`. `options.digestKey` digests the secrets of the options; without it they are
-   * left out. Only the application attaches.
+   * `pubsub.closed`. It takes the events of every connection without hooks of its own (`.hook(...)`
+   * of its setup); with `options.override` also of those, whose own hooks are skipped then.
+   * `options.digestKey` digests the secrets of the options; without it they are left out. Only the
+   * application attaches.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package`.
    */
-  hook(hookOrTransport: PubsubHook | HookTransport, options?: TransportHookOptions): void;
+  hook(hookOrTransport: PubsubHook | HookTransport, options?: HookAddOptions): void;
   /** Only for tests: forgets every connection, setup and hook without closing them. */
   $testReset(): void;
 }
@@ -67,7 +70,7 @@ export class PubsubPoolImpl implements PubsubPool {
     return [...this._connections.values()];
   }
 
-  hook(hookOrTransport: PubsubHook | HookTransport, options?: TransportHookOptions): void {
+  hook(hookOrTransport: PubsubHook | HookTransport, options?: HookAddOptions): void {
     pubsubHooks.add(hookOrTransport, options);
   }
 
@@ -121,3 +124,8 @@ export class PubsubPoolImpl implements PubsubPool {
 
 /** The pub/sub connections of the process: `pubsubs.get('main')`. */
 export const pubsubs: PubsubPool = new PubsubPoolImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.pubsub.pubsubs', () => {
+  pubsubs.$testReset();
+});

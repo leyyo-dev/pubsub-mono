@@ -10,6 +10,7 @@ import {
   type AnyClass,
   type CompileOptions,
   type HandlerPlan,
+  testResets,
 } from '@leyyo/core';
 import type { PubsubMessage, Subscription } from './base.ts';
 import { pubsubs } from './pool.ts';
@@ -182,3 +183,8 @@ class SubscriberPoolImpl implements SubscriberPool {
 
 /** The subscribers of the process. */
 export const subscribers: SubscriberPool = new SubscriberPoolImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.pubsub.subscribers', () => {
+  subscribers.$testReset();
+});

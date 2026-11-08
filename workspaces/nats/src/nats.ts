@@ -1,8 +1,9 @@
-import { DeveloperError, logger, systemInfo } from '@leyyo/core';
+import { DeveloperError, logger, systemInfo, type HookSet } from '@leyyo/core';
 import {
   PubsubBase,
   PubsubMessageTooLargeError,
   PubsubSetup,
+  type PubsubHook,
   type PubsubSettings,
   type WireListener,
   type WireListenOptions,
@@ -47,7 +48,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   static create(name?: string): PubsubNatsSetup {
     return new PubsubNatsSetup(
       name,
-      (settings, n, library) => new PubsubNats(n, settings, library),
+      (settings, n, library, hooks) => new PubsubNats(n, settings, library, hooks),
       PubsubNatsConfig,
     );
   }
@@ -56,8 +57,9 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     name: string,
     settings: PubsubSettings<PubsubNatsOptions, PubsubNatsOptions>,
     library: PubsubNatsNative | undefined,
+    hooks?: HookSet<PubsubHook>,
   ) {
-    super('nats', name, settings, library);
+    super('nats', name, settings, library, hooks);
     this._library = library ?? {};
   }
 

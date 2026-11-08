@@ -1,7 +1,9 @@
+import type { HookSet } from '@leyyo/core';
 import {
   PubsubBase,
   PubsubSetup,
   type PubsubOptions,
+  type PubsubHook,
   type PubsubSettings,
   type WireListener,
   type WireListenOptions,
@@ -36,7 +38,7 @@ export class PubsubMemory extends PubsubBase<MemoryChannels> {
   static create(name?: string): PubsubSetup<PubsubMemory, PubsubMemoryOptions> {
     return new PubsubSetup<PubsubMemory, PubsubMemoryOptions>(
       name,
-      (settings, n) => new PubsubMemory(n, settings),
+      (settings, n, _library, hooks) => new PubsubMemory(n, settings, hooks),
       undefined,
     );
   }
@@ -44,8 +46,9 @@ export class PubsubMemory extends PubsubBase<MemoryChannels> {
   protected constructor(
     name: string,
     settings: PubsubSettings<PubsubMemoryOptions, PubsubMemoryOptions>,
+    hooks?: HookSet<PubsubHook>,
   ) {
-    super('memory', name, settings);
+    super('memory', name, settings, undefined, hooks);
   }
 
   /** The messages published to each channel. */
