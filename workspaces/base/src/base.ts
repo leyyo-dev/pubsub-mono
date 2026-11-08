@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   asl,
   BaseError,
@@ -6,17 +7,45 @@ import {
   logger,
   messaging,
   propagation,
+  sourceSettings,
+  type SourceSettings,
 } from '@leyyo/core';
-import { PubSubUnavailableError } from './errors/pub-sub-unavailable.error.ts';
-import { pubSubMetrics, type ReceiveResult } from './metrics.ts';
+import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
+import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
 
-/** Leyyo options of a pub/sub connection (`.pubsub(...)`), the same for every driver. */
-export interface PubSubOptions {
+/** The options every pub/sub driver's options extend. */
+export interface PubsubOptions {
   /**
    * A first segment written before every channel on the wire (`prod` → `prod.orders.order-created`),
    * so several environments or applications can share one server. Kebab-case; none by default.
    */
-  readonly prefix?: string;
+  readonly channelPrefix?: string | undefined;
+}
+
+/** A connection of another repo's driver that a pub/sub driver builds on (`dsr.5`). */
+export interface PubsubRoot {
+  readonly name: string;
+  readonly $leyyo: { options(): object; readonly library: unknown };
+}
+
+/** The name of a pub/sub connection created without one. */
+export const PUBSUB_DEFAULT_NAME = 'main';
+
+/**
+ * Where a connection takes its settings from, given by its setup: the options themselves, or the
+ * config section to read them from at bootstrap (`SourceSettings` of `@leyyo/core`).
+ */
+export type PubsubSettings<O extends object, C extends object> = SourceSettings<O, C>;
+
+/**
+ * What only the packages of leyyo use of a connection (`nam.1.6`).
+ * @internal
+ */
+export interface PubsubBaseLeyyo<O> {
+  /** The options of the connection, read from its config on the first call (after the load). */
+  options(): O;
+  /** What `.native(...)` gave the driver; `undefined` without it. */
+  readonly library: unknown;
 }
 
 /** A message to publish. */
@@ -30,7 +59,7 @@ export interface PublishInput<D = unknown> {
 }
 
 /** A received message. */
-export interface PubSubMessage<D = unknown> {
+export interface PubsubMessage<D = unknown> {
   /** The channel it was published to, without the prefix of the connection. */
   readonly channel: string;
   readonly data: D;
@@ -50,7 +79,7 @@ export interface SubscribeOptions<D = unknown> {
    * one subscription are handled one after the other, in the order they came; a failure is logged
    * and the message is dropped.
    */
-  readonly handler: (message: PubSubMessage<D>) => Promise<void>;
+  readonly handler: (message: PubsubMessage<D>) => Promise<void>;
 }
 
 /** A running subscriber. */
@@ -103,6 +132,28 @@ const PATTERN = new RegExp(`^(${SEGMENT}|\\*)(\\.(${SEGMENT}|\\*))+$`);
 
 const log = logger.named('leyyo.pubsub');
 
+/**
+ * The values of options as plain data, to compare them: no class, no `undefined` field and no
+ * empty object, so options given in code and a config with the same values are equal.
+ */
+const plain = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(plain);
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(value)) {
+    const inner = plain(field);
+    const isEmpty = typeof inner === 'object' && inner !== null && Object.keys(inner).length === 0;
+    if (inner !== undefined && !isEmpty) {
+      out[key] = inner;
+    }
+  }
+  return out;
+};
+
 interface Running {
   /** Set once the driver listens; messages may come before. */
   listener: WireListener | undefined;
@@ -115,36 +166,117 @@ interface Running {
  * protected methods; the base checks channels, writes the headers and runs every message in a
  * context of its own. For work that must not be lost, use a broker.
  */
-export abstract class PubSub<N = unknown> {
+export abstract class PubsubBase<
+  N = unknown,
+  O extends PubsubOptions = PubsubOptions,
+  C extends object = O,
+> {
   /** The name of the connection, unique among the pub/sub connections of the process. */
   readonly name: string;
   /** The driver, e.g. `redis`. */
   readonly tech: string;
-  private readonly _wirePrefix: string;
+  private readonly _pubsubSettings: PubsubSettings<O, C>;
+  private readonly _pubsubLibrary: unknown;
+  private _pubsubResolved: O | undefined;
+  private _pubsubLeyyo: PubsubBaseLeyyo<O> | undefined;
   private readonly _running = new Set<Running>();
 
   /**
-   * Takes the driver, the name and the Leyyo options.
+   * Takes the driver, the name, where the settings come from and what `.native(...)` gave. Options
+   * given in code are checked here; a config when it is read.
    * @throws {DeveloperError} `leyyo.pubsub.invalid-name`, `leyyo.pubsub.invalid-prefix`.
    */
-  protected constructor(tech: string, name: string | undefined, options: PubSubOptions = {}) {
-    const given = name ?? 'default';
+  protected constructor(
+    tech: string,
+    name: string | undefined,
+    settings: PubsubSettings<O, C>,
+    library?: unknown,
+  ) {
+    const given = name ?? PUBSUB_DEFAULT_NAME;
     if (!NAME.test(given)) {
       throw new DeveloperError('leyyo.pubsub.invalid-name', 'A pub/sub name is kebab-case', {
         name: given,
       });
     }
-    if (options.prefix !== undefined && !NAME.test(options.prefix)) {
-      throw new DeveloperError('leyyo.pubsub.invalid-prefix', 'A channel prefix is kebab-case', {
-        prefix: options.prefix,
-      });
-    }
     this.tech = tech;
     this.name = given;
-    this._wirePrefix = options.prefix === undefined ? '' : `${options.prefix}.`;
+    this._pubsubSettings = settings;
+    this._pubsubLibrary = library;
+    if ('options' in settings) {
+      this._checkOptions(settings.options);
+    }
   }
 
-  /** The client of the driver's library, for what Leyyo does not offer. */
+  /**
+   * The view of the connection for the packages of leyyo.
+   * @internal
+   */
+  get $leyyo(): PubsubBaseLeyyo<O> {
+    this._pubsubLeyyo ??= { options: () => this.resolved(), library: this._pubsubLibrary };
+    return this._pubsubLeyyo;
+  }
+
+  /**
+   * The options, resolved once: those given in code, or the values of the config, read after the
+   * config is loaded. Drivers read them when they connect.
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.pubsub.wrong-config`,
+   * `leyyo.pubsub.invalid-prefix`.
+   */
+  protected resolved(): O {
+    if (this._pubsubResolved === undefined) {
+      const read = sourceSettings.read(this._pubsubSettings, { area: 'pubsub', name: this.name });
+      const options = 'options' in read ? read.options : this.toOptions(read.config);
+      this._checkOptions(options);
+      this._pubsubResolved = options;
+    }
+    return this._pubsubResolved;
+  }
+
+  /**
+   * The options of a config: the config itself by default, since the config class implements the
+   * options interface (`C` = `O`). A driver whose config differs (`dsr.3.5`) turns it here.
+   */
+  protected toOptions(values: C): O {
+    return values as unknown as O;
+  }
+
+  /**
+   * The attached connection of the root driver a driver built on it shares (`dsr.5.5`): of the same
+   * class as `own` (the connection the driver would open), without `.native(...)`, and with the
+   * same connection parameters, compared after the config is resolved. `undefined` when none
+   * matches; the driver then opens `own`.
+   * @throws {DeveloperError} `leyyo.pubsub.ambiguous-share` when several match.
+   */
+  protected shareOf<R extends PubsubRoot>(own: R, attached: readonly R[]): R | undefined {
+    const wanted = plain(own.$leyyo.options());
+    const matches = attached.filter(
+      (r) =>
+        r.constructor === own.constructor &&
+        r.$leyyo.library === undefined &&
+        own.$leyyo.library === undefined &&
+        isDeepStrictEqual(plain(r.$leyyo.options()), wanted),
+    );
+    if (matches.length > 1) {
+      throw new DeveloperError(
+        'leyyo.pubsub.ambiguous-share',
+        'Several connections have the parameters of this pub/sub connection',
+        { pubsub: this.name, connections: matches.map((r) => r.name) },
+      );
+    }
+    const shared = matches[0];
+    if (shared !== undefined) {
+      log.info('a pub/sub connection shares a connection', {
+        pubsub: this.name,
+        connection: shared.name,
+      });
+    }
+    return shared;
+  }
+
+  /**
+   * The client of the driver's library, for what Leyyo does not offer.
+   * @throws {DeveloperError} `leyyo.pubsub.not-open` before the connection is open.
+   */
   abstract get native(): N;
 
   /** Whether the connection is open. */
@@ -154,9 +286,12 @@ export abstract class PubSub<N = unknown> {
    * Whether subscribers may give patterns (`orders.*`); a driver whose system has none says
    * `false`, and a pattern is refused when it subscribes.
    */
-  readonly hasPatterns: boolean = true;
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- an accessor, so a driver can decide it from its options (Redis Cluster)
+  get hasPatterns(): boolean {
+    return true;
+  }
 
-  /** Opens the connection; the lifecycle calls it at bootstrap. */
+  /** Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. */
   abstract connect(): Promise<void>;
 
   /** Stops the subscribers, waits for their messages, then closes the connection. */
@@ -169,7 +304,7 @@ export abstract class PubSub<N = unknown> {
 
   /**
    * Asks the server for an answer; the health check of the connection.
-   * @throws {PubSubUnavailableError} When it does not answer.
+   * @throws {PubsubUnavailableError} When it does not answer.
    */
   async ping(): Promise<void> {
     await this._run('ping', () => this.sendPing());
@@ -183,21 +318,21 @@ export abstract class PubSub<N = unknown> {
   /**
    * Publishes one message to whoever listens on the channel now.
    * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.reserved-header`.
-   * @throws {PubSubMessageTooLargeError} When the message is over the limit of the system.
-   * @throws {PubSubUnavailableError} When the server does not take it.
+   * @throws {PubsubMessageTooLargeError} When the message is over the limit of the system.
+   * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async publish<D>(channel: string, input: PublishInput<D>): Promise<void> {
     this._checkChannel(channel, false);
     const message = this._wire(input);
-    await this._run('publish', () => this.send(this._wirePrefix + channel, message));
-    pubSubMetrics.published(this.name, channel);
+    await this._run('publish', () => this.send(this._wirePrefix() + channel, message));
+    pubsubMetrics.published(this.name, channel);
   }
 
   /**
    * Starts a subscriber of channels and patterns.
    * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.no-channels`,
    * `leyyo.pubsub.no-patterns` for a pattern on a driver without them.
-   * @throws {PubSubUnavailableError} When the server does not take it.
+   * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async subscribe<D>(options: SubscribeOptions<D>): Promise<Subscription> {
     const given = typeof options.channels === 'string' ? [options.channels] : [...options.channels];
@@ -224,13 +359,13 @@ export abstract class PubSub<N = unknown> {
     const running: Running = { listener: undefined, chain: Promise.resolve() };
     running.listener = await this._run('subscribe', () =>
       this.listen({
-        channels: exact.map((c) => this._wirePrefix + c),
-        patterns: patterns.map((p) => this._wirePrefix + p),
+        channels: exact.map((c) => this._wirePrefix() + c),
+        patterns: patterns.map((p) => this._wirePrefix() + p),
         onMessage: (wireChannel, wire) => {
-          if (!wireChannel.startsWith(this._wirePrefix)) {
+          if (!wireChannel.startsWith(this._wirePrefix())) {
             return;
           }
-          const channel = wireChannel.slice(this._wirePrefix.length);
+          const channel = wireChannel.slice(this._wirePrefix().length);
           if (!isMatch(channel)) {
             return;
           }
@@ -251,7 +386,7 @@ export abstract class PubSub<N = unknown> {
 
   /** Asks the server for an answer. */
   protected abstract sendPing(): Promise<void>;
-  /** Sends a message to a channel; a message over the system's limit is a `PubSubMessageTooLargeError`. */
+  /** Sends a message to a channel; a message over the system's limit is a `PubsubMessageTooLargeError`. */
   protected abstract send(channel: string, message: WireMessage): Promise<void>;
   /** Starts listening on channels and patterns. */
   protected abstract listen(options: WireListenOptions): Promise<WireListener>;
@@ -291,9 +426,9 @@ export abstract class PubSub<N = unknown> {
   private async _handle<D>(
     channel: string,
     wire: WireMessage,
-    handler: (message: PubSubMessage<D>) => Promise<void>,
+    handler: (message: PubsubMessage<D>) => Promise<void>,
   ): Promise<void> {
-    let message: PubSubMessage<D>;
+    let message: PubsubMessage<D>;
     try {
       message = {
         channel,
@@ -303,7 +438,7 @@ export abstract class PubSub<N = unknown> {
       };
     } catch (e) {
       log.error('a pub/sub message is not JSON', e, { channel });
-      pubSubMetrics.received(this.name, channel, 'invalid');
+      pubsubMetrics.received(this.name, channel, 'invalid');
       return;
     }
     const startedAt = performance.now();
@@ -330,7 +465,24 @@ export abstract class PubSub<N = unknown> {
       result = 'failed';
       log.error('a pub/sub message could not be handled', e, { channel });
     }
-    pubSubMetrics.received(this.name, channel, result, (performance.now() - startedAt) / 1000);
+    pubsubMetrics.received(this.name, channel, result, (performance.now() - startedAt) / 1000);
+  }
+
+  /** The channel prefix on the wire, with its dot; empty without one. */
+  private _wirePrefix(): string {
+    const prefix = this.resolved().channelPrefix;
+    return prefix === undefined ? '' : `${prefix}.`;
+  }
+
+  /** @throws {DeveloperError} `leyyo.pubsub.invalid-prefix` for a prefix that is not kebab-case. */
+  private _checkOptions(options: O): void {
+    const prefix = options.channelPrefix;
+    if (prefix !== undefined && !NAME.test(prefix)) {
+      throw new DeveloperError('leyyo.pubsub.invalid-prefix', 'A channel prefix is kebab-case', {
+        pubsub: this.name,
+        prefix,
+      });
+    }
   }
 
   private _checkChannel(channel: string, isPatternAllowed: boolean): void {
@@ -347,7 +499,7 @@ export abstract class PubSub<N = unknown> {
 
   private async _run<T>(op: string, call: () => Promise<T>): Promise<T> {
     if (!this.isConnected) {
-      throw new PubSubUnavailableError({ pubsub: this.name, op });
+      throw new PubsubUnavailableError({ pubsub: this.name, op });
     }
     try {
       return await call();
@@ -355,7 +507,7 @@ export abstract class PubSub<N = unknown> {
       if (e instanceof BaseError) {
         throw e;
       }
-      throw PubSubUnavailableError.from(e, { pubsub: this.name, op });
+      throw PubsubUnavailableError.from(e, { pubsub: this.name, op });
     }
   }
 }

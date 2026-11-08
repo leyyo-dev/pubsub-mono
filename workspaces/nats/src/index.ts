@@ -1,4 +1,8 @@
 import './guard.ts';
 
-export { NatsPubSubConfig } from './config/nats-pub-sub.config.ts';
-export { NatsPubSub, NatsPubSubSetup, type NatsPubSubSetupOptions } from './nats.ts';
+export {
+  PUBSUB_NATS_CONFIG,
+  PubsubNatsConfig,
+  type PubsubNatsOptions,
+} from './config/nats.config.ts';
+export { PubsubNats, PubsubNatsSetup, type PubsubNatsNative } from './nats.ts';

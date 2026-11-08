@@ -21,8 +21,9 @@ leyyo/broker-mono. MQTT is a monorepo of its own.
 - `@leyyo/pubsub` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
 - The library of a driver is installed by that driver only. A driver on a system another Leyyo
   package already connects to builds on that package instead, as a peer dependency:
-  `pubsub-redis` on `@leyyo/cache-redis` (its node-redis and `REDIS_URL`), `pubsub-postgres` on
-  `@leyyo/sql-postgres` (a database of its pool).
+  `pubsub-redis` on `@leyyo/cache-redis`, `pubsub-postgres` on `@leyyo/sql-postgres` (`dsr.5`):
+  their configs extend the root's under their own prefix with a `fallback`, and
+  `PubsubBase.shareOf` finds an attached root connection with the same parameters to share.
 - There is no `pubsub-contracts` and no `pubsub-types`.
 - Inside this repository packages resolve to their source through the `@leyyo/pubsub-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
@@ -33,9 +34,11 @@ The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: 
 every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
 standard TC39 decorators, `@leyyo/core` imported first.
 
-- Pub/sub connections are not providers (`prv.6.1`): a driver extends `PubSub` and its setup
-  `PubSubSetup`; `.attach()` adds the connection to the pool (`pubSubs.get(name)`), and
-  `PubSubHost` opens and closes them with the lifecycle.
+- Pub/sub connections are data sources (the leyyo `dsr` rule), not providers (`prv.6.1`): a
+  driver `Pubsub{Driver}` extends `PubsubBase` and its setup `PubsubSetup` (`.configure(...)`,
+  `.native(...)`, `.attach()`); its config `Pubsub{Driver}Config` (`PUBSUB_{DRIVER}_*`) is on
+  demand. `.attach()` adds the connection to the pool (`pubsubs.get(name)`, `main` by default), and
+  `PubsubHost` opens and closes them with the lifecycle.
 - Channels follow the topic names of `nam.9`: `<domain>.<event-name>`, kebab-case segments, no
   version in the name (`dataVersion` travels in a header). A subscriber may give patterns where
   `*` stands for one segment; a driver whose system matches wider (Redis) leaves the rest to the
@@ -44,7 +47,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - A driver says what it cannot do (`hasPatterns`), and the base refuses it when it is asked for.
 - `@Subscriber` / `@OnChannel` and `@Publisher` / `@Emit` are stereotypes (`subscriber`,
   `publisher`), the pub/sub side of the broker's `@Listener` and `@Producer`.
-- When the application has imported `@leyyo/app-infra`, `PubSubHost` registers a non-critical
+- When the application has imported `@leyyo/app-infra`, `PubsubHost` registers a non-critical
   health check per connection (`pubsub-<name>`); the package never loads it itself.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
@@ -52,9 +55,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
 ## Tests
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
-- Every driver runs the shared suite of `@leyyo/pubsub/testing` (`pubSubSuite`) against a real
-  server when its address is set (`REDIS_URL`, `REDIS_CLUSTER_URL`, `PUBSUB_NATS_SERVERS`, `PUBSUB_PG_URL`), and is skipped
-  otherwise. The channels of a run start with a prefix of its own, so a shared server is fine.
+- Every driver runs the shared suite of `@leyyo/pubsub/testing` (`pubsubSuite`) against a real
+  server when its own keys are set (`dsr.7.1`): `PUBSUB_REDIS_URL` (`my-redis`),
+  `PUBSUB_REDIS_CLUSTER_URL` (`my-redis-cluster`), `PUBSUB_NATS_SERVERS` (`my-nats`),
+  `PUBSUB_POSTGRES_HOST` (or `SQL_POSTGRES_HOST`) with `PUBSUB_POSTGRES_PASSWORD` (`my-postgres`);
+  it is skipped otherwise. The channels of a run start with a prefix of its own, so a shared server is fine.
 
 ## Before committing
 

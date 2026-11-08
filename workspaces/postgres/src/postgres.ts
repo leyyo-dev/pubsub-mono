@@ -1,39 +1,29 @@
-import { container, DeveloperError, logger, Token } from '@leyyo/core';
+import { DeveloperError, logger } from '@leyyo/core';
 import {
-  PubSub,
-  PubSubMessageTooLargeError,
-  PubSubSetup,
-  type PubSubSetupOptions,
+  PubsubBase,
+  PubsubMessageTooLargeError,
+  PubsubSetup,
+  type PubsubSettings,
   type WireListener,
   type WireListenOptions,
   type WireMessage,
 } from '@leyyo/pubsub';
 import { sqls } from '@leyyo/sql';
-import { PostgresDatabase } from '@leyyo/sql-postgres';
+import { SqlPostgres, type SqlPostgresOptions } from '@leyyo/sql-postgres';
+import { PubsubPostgresConfig, type PubsubPostgresOptions } from './config/postgres.config.ts';
 
 /** The pg pool of a PostgreSQL database. */
-type PgPool = PostgresDatabase['native'];
+type PgPool = SqlPostgres['native'];
 
 /** A pg client taken from the pool: the promise form of `Pool.connect`. */
 type ListenClient = PgPool['connect'] extends { (): Promise<infer C>; (callback: never): void }
   ? C
   : never;
 
-/** Options a PostgreSQL pub/sub setup collects, by setup method. */
-export interface PostgresPubSubSetupOptions extends PubSubSetupOptions {
-  readonly database?: string | Token<PostgresDatabase> | PostgresDatabase;
-}
-
-/** The setup of `PostgresPubSub`: `.database(...)`, `.pubsub(...)`, `.attach()`. */
-export class PostgresPubSubSetup extends PubSubSetup<PostgresPubSub, PostgresPubSubSetupOptions> {
-  /**
-   * The database of `@leyyo/sql-postgres` it uses, by its name, a DI token or itself (`prv.6.3`);
-   * `default` when left out.
-   */
-  database(database: string | Token<PostgresDatabase> | PostgresDatabase): this {
-    return this.set('database', database);
-  }
-}
+/**
+ * The setup of `PubsubPostgres`: `.configure(...)` and `.attach()`; it takes no `.native(...)`.
+ */
+export class PubsubPostgresSetup extends PubsubSetup<PubsubPostgres, PubsubPostgresOptions> {}
 
 /** The envelope on the wire: NOTIFY has no headers. */
 interface Envelope {
@@ -64,35 +54,44 @@ function open(text: string): Envelope | undefined {
 }
 
 /**
- * A pub/sub connection on PostgreSQL's LISTEN / NOTIFY, over a database of `@leyyo/sql-postgres`:
- * `PostgresPubSub.create().database('main').attach()`, for services that have PostgreSQL and no
- * Redis. It publishes through the database's pool and listens on one client taken from it; when
+ * A pub/sub connection on PostgreSQL's LISTEN / NOTIFY, over a connection of `@leyyo/sql-postgres`:
+ * `PubsubPostgres.create().configure(PUBSUB_POSTGRES_CONFIG).attach()` reads `PUBSUB_POSTGRES_*`,
+ * `.configure({ host, database, user, password })` takes the options; for services that have
+ * PostgreSQL and no Redis. At bootstrap it shares an attached `SqlPostgres` with the same
+ * connection parameters (and no `.native(...)`), or opens one of its own. It publishes through the
+ * pool and listens on one client taken from it; when
  * that client breaks, another is taken (waits from 0.5 s doubling up to 30 s) and listens on the
  * same channels again; what was sent meanwhile is lost, as pub/sub allows. Channels are exact (no
  * patterns), at most 63 bytes; a message with its headers stays under 8000 bytes. A notification
  * is delivered when its transaction commits.
  */
-export class PostgresPubSub extends PubSub<PgPool> {
-  private readonly _database: string | Token<PostgresDatabase> | PostgresDatabase | undefined;
-  private _resolved: PostgresDatabase | undefined;
+export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
+  private _database: SqlPostgres | undefined;
+  private _isOwned = false;
   private _client: ListenClient | undefined;
   private readonly _channels = new Map<string, Set<WireListenOptions>>();
   private _retry: NodeJS.Timeout | undefined;
   private _isClosing = false;
 
   /** The setup of a PostgreSQL pub/sub connection. */
-  static create(name?: string): PostgresPubSubSetup {
-    return new PostgresPubSubSetup(name, (o, n) => new PostgresPubSub(n, o));
+  static create(name?: string): PubsubPostgresSetup {
+    return new PubsubPostgresSetup(
+      name,
+      (settings, n) => new PubsubPostgres(n, settings),
+      PubsubPostgresConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<PostgresPubSubSetupOptions>) {
-    super('postgres', name, options.pubsub);
-    this._database = options.database;
+  protected constructor(
+    name: string,
+    settings: PubsubSettings<PubsubPostgresOptions, PubsubPostgresOptions>,
+  ) {
+    super('postgres', name, settings);
   }
 
   /**
    * The pg pool of the database.
-   * @throws {DeveloperError} `leyyo.pubsub.postgres.not-connected` before `connect`.
+   * @throws {DeveloperError} `leyyo.pubsub.not-open` before `connect`.
    */
   get native(): PgPool {
     return this._ready().database.native;
@@ -100,41 +99,56 @@ export class PostgresPubSub extends PubSub<PgPool> {
 
   /** Whether the database is open and a client listens; `false` while a broken one is replaced. */
   get isConnected(): boolean {
-    return this._client !== undefined && this._resolved?.isConnected === true;
+    return this._client !== undefined && this._database?.isConnected === true;
   }
 
   /** PostgreSQL has no pattern channels. */
-  override readonly hasPatterns: boolean = false;
+  override get hasPatterns(): boolean {
+    return false;
+  }
 
   /**
-   * Opens the database when it is not, then takes a client to listen on.
-   * @throws {DeveloperError} `leyyo.sql.not-found` and the other checks of `sqls.get`,
-   * `leyyo.pubsub.postgres.not-a-postgres-database` for a token of something else.
+   * Shares an attached PostgreSQL connection with the same parameters, or opens one of its own,
+   * then takes a client to listen on.
+   * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
+   * {DeveloperError} `leyyo.pubsub.ambiguous-share` when several attached connections match.
    */
   async connect(): Promise<void> {
     if (this._client !== undefined) {
       return;
     }
-    const database = this._resolve();
+    const own = SqlPostgres.create(this.name).configure(this._serverOf()).$leyyo.build();
+    const attached = sqls.list().filter((d): d is SqlPostgres => d instanceof SqlPostgres);
+    const shared = this.shareOf(own, attached);
+    const database = shared ?? own;
+    // A shared connection may not be open yet when this host starts first; opening it again is
+    // nothing, and its own host closes it.
     await database.connect();
     this._isClosing = false;
-    this._resolved = database;
+    this._database = database;
+    this._isOwned = shared === undefined;
     this._client = await this._take(database);
   }
 
-  protected disconnect(): Promise<void> {
+  protected async disconnect(): Promise<void> {
     this._isClosing = true;
     clearTimeout(this._retry);
     this._retry = undefined;
     const client = this._client;
     this._client = undefined;
     this._channels.clear();
-    // The database belongs to its own host; only the listening client goes back to the pool,
-    // destroyed, so its LISTENs end with it.
+    const database = this._database;
+    const isOwned = this._isOwned;
+    this._database = undefined;
+    this._isOwned = false;
+    // The listening client goes back to the pool destroyed, so its LISTENs end with it; a shared
+    // connection belongs to its own host, only the one this connection opened is closed.
     if (client !== undefined) {
       this._release(client);
     }
-    return Promise.resolve();
+    if (isOwned) {
+      await database?.close();
+    }
   }
 
   protected async sendPing(): Promise<void> {
@@ -147,7 +161,7 @@ export class PostgresPubSub extends PubSub<PgPool> {
     const payload = JSON.stringify(envelope);
     const bytes = Buffer.byteLength(payload);
     if (bytes > MAX_PAYLOAD_BYTES) {
-      throw new PubSubMessageTooLargeError({
+      throw new PubsubMessageTooLargeError({
         pubsub: this.name,
         bytes,
         limitBytes: MAX_PAYLOAD_BYTES,
@@ -184,25 +198,24 @@ export class PostgresPubSub extends PubSub<PgPool> {
     };
   }
 
-  /** The database given by its name, a DI token or itself. */
-  private _resolve(): PostgresDatabase {
-    const given = this._database;
-    if (given === undefined || typeof given === 'string') {
-      return sqls.get(PostgresDatabase, given);
-    }
-    const value: unknown = given instanceof Token ? container.get(given) : given;
-    if (!(value instanceof PostgresDatabase)) {
-      throw new DeveloperError(
-        'leyyo.pubsub.postgres.not-a-postgres-database',
-        'Only a database of @leyyo/sql-postgres can carry the pub/sub',
-        { pubsub: this.name, ...(given instanceof Token ? { token: given.toString() } : {}) },
-      );
-    }
-    return value;
+  /** The connection parameters of the options: those of `@leyyo/sql-postgres` (`dsr.5.5`). */
+  private _serverOf(): SqlPostgresOptions {
+    const o = this.resolved();
+    return {
+      host: o.host,
+      port: o.port,
+      database: o.database,
+      user: o.user,
+      password: o.password,
+      pool: o.pool,
+      connectTimeoutMs: o.connectTimeoutMs,
+      statementTimeoutMs: o.statementTimeoutMs,
+      ssl: o.ssl,
+    };
   }
 
   /** Takes a client from the pool that listens on the channels known so far. */
-  private async _take(database: PostgresDatabase): Promise<ListenClient> {
+  private async _take(database: SqlPostgres): Promise<ListenClient> {
     const client: ListenClient = await database.native.connect();
     client.on('notification', (n) => {
       this._deliver(n.channel, n.payload ?? '');
@@ -243,7 +256,7 @@ export class PostgresPubSub extends PubSub<PgPool> {
 
   /** Tries to take a listening client again after `delayMs`, waiting longer after each failure. */
   private _retake(delayMs: number): void {
-    const database = this._resolved;
+    const database = this._database;
     if (this._isClosing || database === undefined) {
       return;
     }
@@ -311,12 +324,12 @@ export class PostgresPubSub extends PubSub<PgPool> {
     }
   }
 
-  private _ready(): { database: PostgresDatabase; client: ListenClient } {
-    const database = this._resolved;
+  private _ready(): { database: SqlPostgres; client: ListenClient } {
+    const database = this._database;
     const client = this._client;
     if (database === undefined || client === undefined) {
       throw new DeveloperError(
-        'leyyo.pubsub.postgres.not-connected',
+        'leyyo.pubsub.not-open',
         'The PostgreSQL pub/sub works once it is connected',
         { pubsub: this.name },
       );

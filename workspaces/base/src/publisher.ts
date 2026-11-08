@@ -10,11 +10,11 @@ import {
   type IoOptions,
   type UniversalDecorator,
 } from '@leyyo/core';
-import { pubSubs } from './pool.ts';
+import { pubsubs } from './pool.ts';
 
 /** Options of `@Publisher`. */
 export interface PublisherOptions {
-  /** The pub/sub connection it publishes to; `default` when left out. */
+  /** The pub/sub connection it publishes to; `main` when left out. */
   readonly pubsub?: string;
 }
 
@@ -140,7 +140,7 @@ function install(cls: AnyClass, options: PublisherOptions): void {
     const type = (input?.options as IoOptions | undefined)?.type;
     Object.defineProperty(proto, member, {
       value: async (data: unknown, emit: EmitOptions = {}): Promise<void> => {
-        await pubSubs.get(options.pubsub).publish(spec.channel, {
+        await pubsubs.get(options.pubsub).publish(spec.channel, {
           data: type === undefined ? data : parseInput(data, type),
           ...(spec.dataVersion === undefined ? {} : { dataVersion: spec.dataVersion }),
           ...(emit.headers === undefined ? {} : { headers: emit.headers }),

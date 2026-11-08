@@ -1,9 +1,9 @@
-import { config, DeveloperError, logger, systemInfo } from '@leyyo/core';
+import { DeveloperError, logger, systemInfo } from '@leyyo/core';
 import {
-  PubSub,
-  PubSubMessageTooLargeError,
-  PubSubSetup,
-  type PubSubSetupOptions,
+  PubsubBase,
+  PubsubMessageTooLargeError,
+  PubsubSetup,
+  type PubsubSettings,
   type WireListener,
   type WireListenOptions,
   type WireMessage,
@@ -15,46 +15,55 @@ import {
   type NodeConnectionOptions,
   type Subscription as NatsSubscription,
 } from '@nats-io/transport-node';
-import { NatsPubSubConfig } from './config/nats-pub-sub.config.ts';
+import { PubsubNatsConfig, type PubsubNatsOptions } from './config/nats.config.ts';
 
-/** Options a NATS setup collects, by setup method. */
-export interface NatsPubSubSetupOptions extends PubSubSetupOptions {
-  readonly nats?: NodeConnectionOptions;
-}
+/** The library's own options of `.native(...)`: TLS, credentials files, timeouts, reconnects. */
+export type PubsubNatsNative = NodeConnectionOptions;
 
-/** The setup of `NatsPubSub`: `.nats(...)`, `.pubsub(...)`, `.attach()`. */
-export class NatsPubSubSetup extends PubSubSetup<NatsPubSub, NatsPubSubSetupOptions> {
-  /** The options of the client's `connect` (servers, user, tls, reconnects), passed through. */
-  nats(options: NodeConnectionOptions): this {
-    return this.set('nats', options);
-  }
-}
+/**
+ * The setup of `PubsubNats`: `.configure(...)`, `.native(...)` with the options of the connection
+ * (the servers and the credentials of the options win), `.attach()`.
+ */
+export class PubsubNatsSetup extends PubsubSetup<
+  PubsubNats,
+  PubsubNatsOptions,
+  PubsubNatsOptions,
+  PubsubNatsNative
+> {}
 
 const log = logger.named('leyyo.pubsub.nats');
 
 /**
  * A pub/sub connection to NATS (core NATS, without JetStream) through the official client:
- * `NatsPubSub.create('main').nats({ servers: ['localhost:4222'] }).attach()`. Without servers in
- * code it reads `PUBSUB_NATS_SERVERS` when it connects. Channels are subjects; headers travel as
+ * `PubsubNats.create().configure(PUBSUB_NATS_CONFIG).attach()` reads `PUBSUB_NATS_*`,
+ * `.configure({ servers: ['localhost:4222'] })` takes the options. Channels are subjects; headers travel as
  * NATS headers.
  */
-export class NatsPubSub extends PubSub<NatsConnection> {
-  private readonly _options: NodeConnectionOptions;
+export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
+  private readonly _library: PubsubNatsNative;
   private _connection: NatsConnection | undefined;
 
   /** The setup of a NATS pub/sub connection. */
-  static create(name?: string): NatsPubSubSetup {
-    return new NatsPubSubSetup(name, (o, n) => new NatsPubSub(n, o));
+  static create(name?: string): PubsubNatsSetup {
+    return new PubsubNatsSetup(
+      name,
+      (settings, n, library) => new PubsubNats(n, settings, library),
+      PubsubNatsConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<NatsPubSubSetupOptions>) {
-    super('nats', name, options.pubsub);
-    this._options = options.nats ?? {};
+  protected constructor(
+    name: string,
+    settings: PubsubSettings<PubsubNatsOptions, PubsubNatsOptions>,
+    library: PubsubNatsNative | undefined,
+  ) {
+    super('nats', name, settings, library);
+    this._library = library ?? {};
   }
 
   /**
    * The connection of the client.
-   * @throws {DeveloperError} `leyyo.pubsub.nats.not-connected` before `connect`.
+   * @throws {DeveloperError} `leyyo.pubsub.not-open` before `connect`.
    */
   get native(): NatsConnection {
     return this._ready();
@@ -66,26 +75,34 @@ export class NatsPubSub extends PubSub<NatsConnection> {
   }
 
   /**
-   * Opens the connection.
-   * @throws {DeveloperError} `leyyo.pubsub.nats.missing-servers` when neither the code nor
-   * `PUBSUB_NATS_SERVERS` gives servers.
+   * Opens the connection. The servers and the credentials of the options win over those of
+   * `.native(...)`.
+   * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
+   * {DeveloperError} `leyyo.pubsub.nats.missing-servers` for an empty list of servers.
    */
   async connect(): Promise<void> {
     if (this.isConnected) {
       return;
     }
-    const servers = this._options.servers ?? config.get(NatsPubSubConfig).servers;
-    if (servers === undefined || servers.length === 0) {
-      throw new DeveloperError(
-        'leyyo.pubsub.nats.missing-servers',
-        'Give the NATS servers in .nats({ servers }) or PUBSUB_NATS_SERVERS',
-        { pubsub: this.name },
-      );
+    const { servers, user, password, token } = this.resolved();
+    if (servers.length === 0) {
+      throw new DeveloperError('leyyo.pubsub.nats.missing-servers', 'Give at least one server', {
+        pubsub: this.name,
+      });
+    }
+    const own = { servers, user, pass: password, token };
+    for (const key of ['servers', 'user', 'pass', 'token'] as const) {
+      if (own[key] !== undefined && this._library[key] !== undefined) {
+        log.warn(`${key} of .native(...) is overridden by the options`, { pubsub: this.name });
+      }
     }
     this._connection = await connect({
       name: systemInfo.serviceName ?? 'leyyo',
-      ...this._options,
-      servers,
+      ...this._library,
+      servers: [...servers],
+      ...(user === undefined ? {} : { user }),
+      ...(password === undefined ? {} : { pass: password }),
+      ...(token === undefined ? {} : { token }),
     });
   }
 
@@ -106,7 +123,7 @@ export class NatsPubSub extends PubSub<NatsConnection> {
     const limitBytes = connection.info?.max_payload;
     const bytes = Buffer.byteLength(message.value);
     if (limitBytes !== undefined && bytes > limitBytes) {
-      throw new PubSubMessageTooLargeError({ pubsub: this.name, bytes, limitBytes });
+      throw new PubsubMessageTooLargeError({ pubsub: this.name, bytes, limitBytes });
     }
     const headers = natsHeaders();
     for (const [key, value] of Object.entries(message.headers)) {
@@ -154,7 +171,7 @@ export class NatsPubSub extends PubSub<NatsConnection> {
   private _ready(): NatsConnection {
     if (this._connection === undefined) {
       throw new DeveloperError(
-        'leyyo.pubsub.nats.not-connected',
+        'leyyo.pubsub.not-open',
         'The NATS connection exists once it is opened',
         { pubsub: this.name },
       );

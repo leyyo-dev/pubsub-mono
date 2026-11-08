@@ -1,5 +1,5 @@
 import { DeveloperError, stereotypes } from '@leyyo/core';
-import type { PubSub } from './pub-sub.ts';
+import { PUBSUB_DEFAULT_NAME, type PubsubBase } from './base.ts';
 
 declare module '@leyyo/core' {
   interface StereotypeMap {
@@ -15,26 +15,26 @@ if (!stereotypes.has('pubsub')) {
 }
 
 /** The pub/sub connections of the process, by name. */
-export interface PubSubPool {
+export interface PubsubPool {
   /**
-   * The connection of the name (`default` when none is given).
+   * The connection of the name (`main` when none is given).
    * @throws {DeveloperError} `leyyo.pubsub.not-found` when there is none.
    */
-  get(name?: string): PubSub;
+  get(name?: string): PubsubBase;
   /** The connection of the name, or `undefined`. */
-  find(name?: string): PubSub | undefined;
+  find(name?: string): PubsubBase | undefined;
   /** Every connection, in the order they were attached. */
-  list(): PubSub[];
+  list(): PubsubBase[];
   /** Only for tests: forgets every connection and setup without closing them. */
   $testReset(): void;
 }
 
 /** The pool with the methods the package uses itself; not exported from the package. */
-export class PubSubPoolImpl implements PubSubPool {
-  private readonly _connections = new Map<string, PubSub>();
+export class PubsubPoolImpl implements PubsubPool {
+  private readonly _connections = new Map<string, PubsubBase>();
   private readonly _pending = new Set<object>();
 
-  get(name = 'default'): PubSub {
+  get(name = PUBSUB_DEFAULT_NAME): PubsubBase {
     const found = this._connections.get(name);
     if (found === undefined) {
       throw new DeveloperError('leyyo.pubsub.not-found', 'No pub/sub connection of this name', {
@@ -44,11 +44,11 @@ export class PubSubPoolImpl implements PubSubPool {
     return found;
   }
 
-  find(name = 'default'): PubSub | undefined {
+  find(name = PUBSUB_DEFAULT_NAME): PubsubBase | undefined {
     return this._connections.get(name);
   }
 
-  list(): PubSub[] {
+  list(): PubsubBase[] {
     return [...this._connections.values()];
   }
 
@@ -62,11 +62,16 @@ export class PubSubPoolImpl implements PubSubPool {
     this._pending.add(setup);
   }
 
+  /** Forgets a setup that was built outside the pool (`PubsubSetup.$leyyo.build()`). */
+  untrack(setup: object): void {
+    this._pending.delete(setup);
+  }
+
   /**
    * Adds an attached connection.
    * @throws {DeveloperError} `leyyo.pubsub.duplicate-name`.
    */
-  add(setup: object, connection: PubSub): void {
+  add(setup: object, connection: PubsubBase): void {
     this._pending.delete(setup);
     if (this._connections.has(connection.name)) {
       throw new DeveloperError(
@@ -94,5 +99,5 @@ export class PubSubPoolImpl implements PubSubPool {
   }
 }
 
-/** The pub/sub connections of the process: `pubSubs.get('main')`. */
-export const pubSubs: PubSubPool = new PubSubPoolImpl();
+/** The pub/sub connections of the process: `pubsubs.get('main')`. */
+export const pubsubs: PubsubPool = new PubsubPoolImpl();

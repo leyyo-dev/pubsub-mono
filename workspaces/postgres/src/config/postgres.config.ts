@@ -1,0 +1,28 @@
+import { Config, Field } from '@leyyo/core';
+import type { PubsubOptions } from '@leyyo/pubsub';
+import { SqlPostgresConfig, type SqlPostgresOptions } from '@leyyo/sql-postgres';
+
+/** The FQN of `PubsubPostgresConfig`, its token in `.configure(...)`. */
+export const PUBSUB_POSTGRES_CONFIG = 'leyyo.pubsub.postgres.PubsubPostgresConfig';
+
+/**
+ * The options of a PostgreSQL pub/sub connection: those of the connection of `@leyyo/sql-postgres`
+ * it runs on, and the channel prefix.
+ */
+export interface PubsubPostgresOptions extends SqlPostgresOptions, PubsubOptions {}
+
+/**
+ * The config of a PostgreSQL pub/sub connection, `PUBSUB_POSTGRES_*`, read only when a connection
+ * uses it (`.configure(PUBSUB_POSTGRES_CONFIG)`). It is `SqlPostgresConfig` under its own prefix: a
+ * key that is not set falls back to `SQL_POSTGRES_*` (after pg's own aliases), except the password,
+ * which is a secret (`PUBSUB_POSTGRES_PASSWORD` is set on its own).
+ */
+@Config(PUBSUB_POSTGRES_CONFIG, {
+  prefix: 'PUBSUB_POSTGRES',
+  onDemand: true,
+  fallback: 'SQL_POSTGRES',
+})
+export class PubsubPostgresConfig extends SqlPostgresConfig implements PubsubPostgresOptions {
+  /** `PUBSUB_POSTGRES_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
+  @Field('text | undefined') channelPrefix: string | undefined;
+}

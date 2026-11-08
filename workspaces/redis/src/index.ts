@@ -1,13 +1,13 @@
 import './guard.ts';
 
 export {
-  RedisClusterPubSub,
-  RedisClusterPubSubSetup,
-  type RedisClusterPubSubSetupOptions,
-} from './redis-cluster.ts';
+  PUBSUB_REDIS_CONFIG,
+  PubsubRedisConfig,
+  type PubsubRedisOptions,
+} from './config/redis.config.ts';
 export {
-  RedisPubSub,
-  RedisPubSubSetup,
+  PubsubRedis,
+  PubsubRedisSetup,
+  type PubsubRedisNative,
   type RedisClientOptions,
-  type RedisPubSubSetupOptions,
 } from './redis.ts';

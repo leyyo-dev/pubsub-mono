@@ -1,13 +1,17 @@
 import {
-  PubSub,
-  PubSubSetup,
-  type PubSubSetupOptions,
+  PubsubBase,
+  PubsubSetup,
+  type PubsubOptions,
+  type PubsubSettings,
   type WireListener,
   type WireListenOptions,
   type WireMessage,
 } from '@leyyo/pubsub';
 
-/** What `MemoryPubSub` keeps: the messages published to each channel, with the prefix. */
+/** The options of a memory pub/sub: only the channel prefix. */
+export type PubsubMemoryOptions = PubsubOptions;
+
+/** What `PubsubMemory` keeps: the messages published to each channel, with the prefix. */
 export type MemoryChannels = Map<string, WireMessage[]>;
 
 /** Whether a channel matches a pattern where `*` stands for one segment. */
@@ -19,21 +23,29 @@ function matches(pattern: string, channel: string): boolean {
 
 /**
  * A pub/sub in the process's memory, for tests of code that publishes or subscribes:
- * `MemoryPubSub.create().attach()`. A message reaches the listeners of the moment, as on a server;
- * `native` keeps every published message for assertions.
+ * `PubsubMemory.create().configure({}).attach()`. A message reaches the listeners of the moment, as
+ * on a server; `native` keeps every published message for assertions. It has no config:
+ * `.configure(...)` takes only options.
  */
-export class MemoryPubSub extends PubSub<MemoryChannels> {
+export class PubsubMemory extends PubsubBase<MemoryChannels> {
   private readonly _channels: MemoryChannels = new Map();
   private readonly _listeners = new Set<WireListenOptions>();
   private _isConnected = false;
 
   /** The setup of a memory pub/sub. */
-  static create(name?: string): PubSubSetup<MemoryPubSub> {
-    return new PubSubSetup<MemoryPubSub>(name, (o, n) => new MemoryPubSub(n, o));
+  static create(name?: string): PubsubSetup<PubsubMemory, PubsubMemoryOptions> {
+    return new PubsubSetup<PubsubMemory, PubsubMemoryOptions>(
+      name,
+      (settings, n) => new PubsubMemory(n, settings),
+      undefined,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<PubSubSetupOptions> = {}) {
-    super('memory', name, options.pubsub);
+  protected constructor(
+    name: string,
+    settings: PubsubSettings<PubsubMemoryOptions, PubsubMemoryOptions>,
+  ) {
+    super('memory', name, settings);
   }
 
   /** The messages published to each channel. */

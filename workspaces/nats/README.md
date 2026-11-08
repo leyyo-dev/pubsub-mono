@@ -32,13 +32,46 @@ npm install @leyyo/core @leyyo/pubsub @leyyo/pubsub-nats
 ```
 
 ```ts
-NatsPubSub.create().attach(); // PUBSUB_NATS_SERVERS=nats-1:4222;nats-2:4222
-NatsPubSub.create('events').nats({ servers, user, pass, tls: {} }).attach();
+PubsubNats.create().configure(PUBSUB_NATS_CONFIG).attach(); // PUBSUB_NATS_SERVERS=n1:4222;n2:4222
+PubsubNats.create('events').configure({ servers, user, password }).native({ tls: {} }).attach();
 ```
 
-- `PUBSUB_NATS_SERVERS` (`NatsPubSubConfig`) is read when the connection opens, unless
-  `.nats({ servers })` gives them.
+- `PUBSUB_NATS_*` (`PubsubNatsConfig`) is read at bootstrap when the connection is configured with
+  it; TLS, credentials files and the timeouts of the connection go to `.native(...)`.
 - Channels are NATS subjects, and a NATS `*` is one token as in the base. Headers travel as NATS
   headers.
 - A message over the server's `max_payload` (1 MB by default) fails with
-  `PubSubMessageTooLargeError`.
+  `PubsubMessageTooLargeError`.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                          | Type              | Default    | Secret | Aliases |
+| ---------------------------- | ----------------- | ---------- | ------ | ------- |
+| `PUBSUB_NATS_SERVERS`        | List<text>        | (required) |        |         |
+| `PUBSUB_NATS_USER`           | text \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_PASSWORD`       | text \| undefined | (optional) | secret |         |
+| `PUBSUB_NATS_TOKEN`          | text \| undefined | (optional) | secret |         |
+| `PUBSUB_NATS_CHANNEL_PREFIX` | text \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                                | Message                                      |
+| ----------------------------------- | -------------------------------------------- |
+| `leyyo.pubsub.nats.missing-servers` | Give at least one server                     |
+| `leyyo.pubsub.not-open`             | The NATS connection exists once it is opened |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

@@ -1,50 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { pubSubSuite } from '@leyyo/pubsub/testing';
-import { PostgresPubSub } from '@leyyo/pubsub-postgres';
-import { PostgresDatabase } from '@leyyo/sql-postgres';
+import { pubsubSuite } from '@leyyo/pubsub/testing';
+import { PubsubPostgres } from '@leyyo/pubsub-postgres';
+import { sqls } from '@leyyo/sql';
+import { SqlPostgres } from '@leyyo/sql-postgres';
+import { server } from './server.ts';
 
-// Runs against a real server when PUBSUB_PG_URL is set (`postgres://user:password@host:5432/db`);
-// skipped otherwise. Channels of a run carry a prefix of their own.
-const url = process.env['PUBSUB_PG_URL'];
+// Runs against a real server when PUBSUB_POSTGRES_HOST (or SQL_POSTGRES_HOST) is set, with
+// PUBSUB_POSTGRES_PASSWORD; skipped otherwise. Channels of a run carry a prefix of their own.
+const options = server ?? { host: '', database: '', user: '' };
 
-describe.skipIf(url === undefined)('[2] postgres', () => {
-  pubSubSuite(2, async (prefix) => {
-    const { hostname, port, pathname, username, password } = new URL(url ?? '');
-    const database = PostgresDatabase.create(`${prefix}-db`)
-      .sql({
-        host: hostname,
-        port: Number(port || '5432'),
-        database: pathname.slice(1),
-        user: decodeURIComponent(username),
-        password: decodeURIComponent(password),
-      })
-      .attach();
-    const pubsub = PostgresPubSub.create(prefix).database(database).attach();
+describe.skipIf(server === undefined)('[2] postgres', () => {
+  pubsubSuite(2, async (prefix) => {
+    const database = SqlPostgres.create(`${prefix}-db`).configure(options).attach();
+    await database.connect();
+    const pubsub = PubsubPostgres.create(prefix).configure(options).attach();
     await pubsub.connect();
     return {
       pubsub,
       dispose: async () => {
         await database.close();
+        // The next test attaches a database of the same parameters; only one may match.
+        sqls.$testReset();
       },
     };
   });
 });
 
-describe.skipIf(url === undefined)('[4.1] postgres listener', () => {
+describe.skipIf(server === undefined)('[4.1] postgres listener', () => {
   it('[4.1.1] a broken listener is taken again and listens on the same channels', async () => {
     const prefix = `r${String(process.pid)}x${String(Date.now())}`;
     const channel = `${prefix}.order-created`;
-    const { hostname, port, pathname, username, password } = new URL(url ?? '');
-    const database = PostgresDatabase.create(`${prefix}-db`)
-      .sql({
-        host: hostname,
-        port: Number(port || '5432'),
-        database: pathname.slice(1),
-        user: decodeURIComponent(username),
-        password: decodeURIComponent(password),
-      })
-      .attach();
-    const pubsub = PostgresPubSub.create(prefix).database(database).attach();
+    const database = SqlPostgres.create(`${prefix}-db`).configure(options).attach();
+    await database.connect();
+    const pubsub = PubsubPostgres.create(prefix).configure(options).attach();
     await pubsub.connect();
     const got: number[] = [];
     try {

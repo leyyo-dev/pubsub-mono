@@ -1,15 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asl, DeveloperError, messaging } from '@leyyo/core';
-import { PubSubUnavailableError, type PubSub, type PubSubMessage } from '@leyyo/pubsub';
+import { PubsubUnavailableError, type PubsubBase, type PubsubMessage } from '@leyyo/pubsub';
 
 /** A connected pub/sub for the suite, with how to clean up afterwards. */
-export interface PubSubSuiteTarget {
-  readonly pubsub: PubSub;
+export interface PubsubSuiteTarget {
+  readonly pubsub: PubsubBase;
   readonly dispose?: () => Promise<void>;
 }
 
 /** Opens a pub/sub connection; `prefix` is unique per call, so suites never share channels. */
-export type PubSubSuiteFactory = (prefix: string) => Promise<PubSubSuiteTarget>;
+export type PubsubSuiteFactory = (prefix: string) => Promise<PubsubSuiteTarget>;
 
 /** Waits until the check passes or the time is up. */
 async function until(check: () => boolean, timeoutMs: number): Promise<void> {
@@ -24,15 +24,15 @@ async function until(check: () => boolean, timeoutMs: number): Promise<void> {
 
 /**
  * The behaviour every pub/sub driver must have:
- * `pubSubSuite(2, async (prefix) => ({ pubsub: ..., dispose: ... }), 10_000)`. The suite closes the
+ * `pubsubSuite(2, async (prefix) => ({ pubsub: ..., dispose: ... }), 10_000)`. The suite closes the
  * connection at the end, before `dispose`.
  */
-export function pubSubSuite(file: number, create: PubSubSuiteFactory, waitMs = 5000): void {
+export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5000): void {
   const n = String(file);
   const prefix = `t${String(process.pid)}x${String(Date.now())}`;
   const channel = (name: string): string => `${prefix}.${name}`;
-  let target: PubSubSuiteTarget | undefined;
-  let pubsub: PubSub;
+  let target: PubsubSuiteTarget | undefined;
+  let pubsub: PubsubBase;
 
   beforeAll(async () => {
     target = await create(prefix);
@@ -50,7 +50,7 @@ export function pubSubSuite(file: number, create: PubSubSuiteFactory, waitMs = 5
   describe(`[${n}.1] publish and subscribe`, () => {
     it(`[${n}.1.1] delivers the data, version, headers and correlation id`, async () => {
       const name = channel('order-created');
-      const got: PubSubMessage<{ orderId: number }>[] = [];
+      const got: PubsubMessage<{ orderId: number }>[] = [];
       const correlations: (string | undefined)[] = [];
       const sub = await pubsub.subscribe<{ orderId: number }>({
         channels: name,
@@ -210,12 +210,12 @@ export function pubSubSuite(file: number, create: PubSubSuiteFactory, waitMs = 5
       ).rejects.toThrow(DeveloperError);
     });
 
-    it(`[${n}.3.2] answers a ping, and fails with PubSubUnavailableError once closed`, async () => {
+    it(`[${n}.3.2] answers a ping, and fails with PubsubUnavailableError once closed`, async () => {
       await pubsub.ping();
       await pubsub.close();
-      await expect(pubsub.ping()).rejects.toThrow(PubSubUnavailableError);
+      await expect(pubsub.ping()).rejects.toThrow(PubsubUnavailableError);
       await expect(pubsub.publish(channel('late'), { data: 1 })).rejects.toThrow(
-        PubSubUnavailableError,
+        PubsubUnavailableError,
       );
       await pubsub.connect();
       expect(pubsub.isConnected).toBe(true);

@@ -24,9 +24,9 @@ npm install @leyyo/core @leyyo/cache @leyyo/cache-redis @leyyo/pubsub @leyyo/pub
 ```
 
 ```ts
-RedisPubSub.create().attach(); // REDIS_URL; opens at bootstrap, closes at shutdown
+PubsubRedis.create().configure(PUBSUB_REDIS_CONFIG).attach(); // PUBSUB_REDIS_*, at bootstrap
 
-const pubsub = pubSubs.get();
+const pubsub = pubsubs.get();
 await pubsub.subscribe<{ key: string }>({
   channels: 'caches.entry-changed',
   handler: async (m) => localCache.delete(m.data.key),
@@ -45,16 +45,25 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
 - The context fields marked `propagate` travel in the W3C `baggage` header and are set again in
   the subscriber's context (`propagation` of `@leyyo/core`); the correlation id travels in
   `correlation-id` (`correlation.toEvent`).
-- `.pubsub({ prefix: 'dev' })` writes a first segment before every channel on the wire, so several
-  environments can share one server.
+- Every driver is `Pubsub{Driver}` (`PubsubRedis`, `PubsubPostgres`, `PubsubNats`) and extends
+  `PubsubBase`; its setup takes one `.configure(...)` (the options, or the config's token, class or
+  an arrow returning it), an optional `.native(...)` with the library's own options, and
+  `.attach()`. The name is `main` without one; another name reads `PUBSUB_{DRIVER}_{NAME}_*`.
+- `channelPrefix: 'dev'` (`PUBSUB_{DRIVER}_CHANNEL_PREFIX`) writes a first segment before every
+  channel on the wire, so several environments can share one server.
+- Redis and PostgreSQL run on a connection of `@leyyo/cache-redis` and `@leyyo/sql-postgres`
+  (`dsr.5`): their configs fall back to `CACHE_REDIS_*` and `SQL_POSTGRES_*` (secrets excepted),
+  and an attached connection with the same parameters is shared instead of opening another.
+- `@leyyo/pubsub/testing` has `PubsubMemory` (`PubsubMemory.create().configure({}).attach()`) and
+  `pubsubSuite`, the tests every driver passes.
 - `drain()` waits for the messages received so far; `close()` stops the subscribers, waits for them
   and closes the connection. `ping()` asks the server for an answer.
-- A message over the limit of the system fails with `PubSubMessageTooLargeError` (413).
+- A message over the limit of the system fails with `PubsubMessageTooLargeError` (413).
 
 ## Health and metrics
 
-When the application has imported `@leyyo/app-infra`, `PubSubHost` gives every connection a
-non-critical health check, `pubsub-<name>` (`PubSub.ping`), and `pubSubMetrics` measures the
+When the application has imported `@leyyo/app-infra`, `PubsubHost` gives every connection a
+non-critical health check, `pubsub-<name>` (`PubsubBase.ping`), and `pubsubMetrics` measures the
 messages on the metrics endpoint:
 
 | Metric                            | Labels                            |
@@ -96,5 +105,50 @@ export class LocalCachePublisher {
 
 ## Tests
 
-`@leyyo/pubsub/testing` has `MemoryPubSub` for tests of code that publishes or subscribes
-(`native` keeps every published message) and `pubSubSuite`, the tests every driver passes.
+`@leyyo/pubsub/testing` has `PubsubMemory` for tests of code that publishes or subscribes
+(`native` keeps every published message) and `pubsubSuite`, the tests every driver passes.
+
+<!-- lists:start -->
+
+## Environment variables
+
+None: the package reads no environment variable.
+
+## Errors
+
+The error classes the package defines.
+
+| Error                        | Extends                   | Message                                                                              |
+| ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
+| `PubsubMessageTooLargeError` | `ContentTooLargeError`    | A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{pubsub}} |
+| `PubsubUnavailableError`     | `ServiceUnavailableError` | Pub/sub {{pubsub}} is unavailable ({{op}})                                           |
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                                | Message                                                                      |
+| ----------------------------------- | ---------------------------------------------------------------------------- |
+| `leyyo.pubsub.ambiguous-share`      | Several connections have the parameters of this pub/sub connection           |
+| `leyyo.pubsub.attached`             | This pubsub setup is already attached; create a new one                      |
+| `leyyo.pubsub.duplicate-channel`    | ${channel} is handled by both ${cls.name}.${other} and ${cls.name}.${member} |
+| `leyyo.pubsub.duplicate-name`       | A pub/sub connection of this name is already attached                        |
+| `leyyo.pubsub.invalid-channel`      |                                                                              |
+| `leyyo.pubsub.invalid-data-version` | A data version is a positive integer                                         |
+| `leyyo.pubsub.invalid-name`         | A pub/sub name is kebab-case                                                 |
+| `leyyo.pubsub.invalid-prefix`       | A channel prefix is kebab-case                                               |
+| `leyyo.pubsub.missing-options`      | A pubsub setup needs .configure(...) before .attach()                        |
+| `leyyo.pubsub.no-channels`          | A subscriber takes at least a channel                                        |
+| `leyyo.pubsub.no-emit`              | @Publisher ${cls.name} has no @Emit methods                                  |
+| `leyyo.pubsub.no-patterns`          | The ${this.tech} driver takes exact channels only                            |
+| `leyyo.pubsub.not-a-publisher`      | An @Emit method runs only in a @Publisher class                              |
+| `leyyo.pubsub.not-attached`         | A pub/sub setup was created but never attached                               |
+| `leyyo.pubsub.not-found`            | No pub/sub connection of this name                                           |
+| `leyyo.pubsub.repeated-option`      | .${method}() can be called once on a pubsub setup                            |
+| `leyyo.pubsub.reserved-header`      | The connection writes this header                                            |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

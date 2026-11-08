@@ -3,6 +3,6 @@ import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
 /** The pub/sub server could not be reached or refused a call; retrying later may help. */
 @ErrorDef({
   message: 'Pub/sub {{pubsub}} is unavailable ({{op}})',
-  fqn: 'leyyo.pubsub.PubSubUnavailableError',
+  fqn: 'leyyo.pubsub.PubsubUnavailableError',
 })
-export class PubSubUnavailableError extends ServiceUnavailableError {}
+export class PubsubUnavailableError extends ServiceUnavailableError {}

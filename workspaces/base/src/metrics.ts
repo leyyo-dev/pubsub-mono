@@ -29,7 +29,7 @@ export type ReceiveResult = 'ok' | 'failed' | 'invalid';
  * The Prometheus metrics of the pub/sub connections. Nothing is measured until the host attaches
  * them, which it does only when the application has imported `@leyyo/app-infra`.
  */
-export interface PubSubMetrics {
+export interface PubsubMetrics {
   /** Creates the metrics once; later calls do nothing. */
   attach(factory: MetricFactory): void;
   /** Counts a message published to a channel. */
@@ -43,7 +43,7 @@ export interface PubSubMetrics {
   $testReset(): void;
 }
 
-class PubSubMetricsImpl implements PubSubMetrics {
+class PubsubMetricsImpl implements PubsubMetrics {
   private _published: MetricCounter | undefined;
   private _received: MetricCounter | undefined;
   private _duration: MetricHistogram | undefined;
@@ -88,4 +88,4 @@ class PubSubMetricsImpl implements PubSubMetrics {
 }
 
 /** The metrics of the pub/sub connections of the process. */
-export const pubSubMetrics: PubSubMetrics = new PubSubMetricsImpl();
+export const pubsubMetrics: PubsubMetrics = new PubsubMetricsImpl();

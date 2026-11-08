@@ -17,13 +17,13 @@ import {
   emitted,
   OnChannel,
   Publisher,
-  pubSubs,
+  pubsubs,
   Subscriber,
   subscribers,
   type EmitOptions,
-  type PubSubMessage,
+  type PubsubMessage,
 } from '@leyyo/pubsub';
-import { MemoryPubSub } from '@leyyo/pubsub/testing';
+import { PubsubMemory } from '@leyyo/pubsub/testing';
 
 class EntryChanged {
   @Field('text')
@@ -33,7 +33,7 @@ class EntryChanged {
   revision!: number;
 }
 
-const got: { data: unknown; message: PubSubMessage; correlationId: string | undefined }[] = [];
+const got: { data: unknown; message: PubsubMessage; correlationId: string | undefined }[] = [];
 const seen: Record<string, unknown>[] = [];
 
 @Subscriber()
@@ -87,9 +87,9 @@ class LocalCachePublisher {
   }
 }
 
-/** A connected memory pub/sub named `default`. */
-async function open(): Promise<MemoryPubSub> {
-  const pubsub = MemoryPubSub.create().attach();
+/** A connected memory pub/sub named `main`. */
+async function open(): Promise<PubsubMemory> {
+  const pubsub = PubsubMemory.create().configure({}).attach();
   await pubsub.connect();
   return pubsub;
 }
@@ -97,7 +97,7 @@ async function open(): Promise<MemoryPubSub> {
 afterEach(async () => {
   await subscribers.stop();
   subscribers.$testReset();
-  pubSubs.$testReset();
+  pubsubs.$testReset();
   logger.$testReset();
   got.length = 0;
   seen.length = 0;

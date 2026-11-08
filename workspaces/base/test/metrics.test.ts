@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { config } from '@leyyo/core';
 import { MetricsService } from '@leyyo/app-infra';
-import { pubSubMetrics, pubSubs } from '@leyyo/pubsub';
-import { MemoryPubSub } from '@leyyo/pubsub/testing';
+import { pubsubMetrics, pubsubs } from '@leyyo/pubsub';
+import { PubsubMemory } from '@leyyo/pubsub/testing';
 
 afterEach(() => {
-  pubSubMetrics.$testReset();
-  pubSubs.$testReset();
+  pubsubMetrics.$testReset();
+  pubsubs.$testReset();
   config.$testReset();
 });
 
@@ -14,9 +14,9 @@ describe('[9.1] metrics', () => {
   it('[9.1.1] published and received messages are counted by how their handling ended', async () => {
     config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
     const service = new MetricsService();
-    pubSubMetrics.attach(service);
-    pubSubMetrics.attach(service);
-    const pubsub = MemoryPubSub.create('main').attach();
+    pubsubMetrics.attach(service);
+    pubsubMetrics.attach(service);
+    const pubsub = PubsubMemory.create('main').configure({}).attach();
     await pubsub.connect();
     let calls = 0;
     await pubsub.subscribe({

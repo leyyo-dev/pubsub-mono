@@ -1,28 +1,32 @@
 import './guard.ts';
 
-export { PubSubMessageTooLargeError } from './errors/pub-sub-message-too-large.error.ts';
-export { PubSubUnavailableError } from './errors/pub-sub-unavailable.error.ts';
-export { PubSubHost } from './host.ts';
+export { PubsubMessageTooLargeError } from './errors/pubsub-message-too-large.error.ts';
+export { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
+export { PubsubHost } from './host.ts';
 export {
-  pubSubMetrics,
+  pubsubMetrics,
   type MetricFactory,
-  type PubSubMetrics,
+  type PubsubMetrics,
   type ReceiveResult,
 } from './metrics.ts';
-export { pubSubs, type PubSubPool } from './pool.ts';
+export { pubsubs, type PubsubPool } from './pool.ts';
 export {
-  PubSub,
+  PUBSUB_DEFAULT_NAME,
+  PubsubBase,
   RESERVED_HEADERS,
+  type PubsubBaseLeyyo,
+  type PubsubRoot,
+  type PubsubSettings,
   type PublishInput,
-  type PubSubMessage,
-  type PubSubOptions,
+  type PubsubMessage,
+  type PubsubOptions,
   type SubscribeOptions,
   type Subscription,
   type WireListener,
   type WireListenOptions,
   type WireMessage,
-} from './pub-sub.ts';
-export { PubSubSetup, type PubSubFactory, type PubSubSetupOptions } from './setup.ts';
+} from './base.ts';
+export { PubsubSetup, type PubsubFactory, type PubsubSetupLeyyo } from './setup.ts';
 export {
   Emit,
   emitted,

@@ -11,17 +11,17 @@ import {
   type CompileOptions,
   type HandlerPlan,
 } from '@leyyo/core';
-import type { PubSubMessage, Subscription } from './pub-sub.ts';
-import { pubSubs } from './pool.ts';
+import type { PubsubMessage, Subscription } from './base.ts';
+import { pubsubs } from './pool.ts';
 
 /** Options of `@Subscriber`; they hold for every channel of the class. */
 export interface SubscriberOptions {
-  /** The pub/sub connection it listens on; `default` when left out. */
+  /** The pub/sub connection it listens on; `main` when left out. */
   readonly pubsub?: string;
 }
 
 /** The message a subscriber method handles: `ctx.get(CHANNEL_MESSAGE)` for its channel and headers. */
-export const CHANNEL_MESSAGE = token<PubSubMessage>('leyyo.pubsub.ChannelMessage');
+export const CHANNEL_MESSAGE = token<PubsubMessage>('leyyo.pubsub.ChannelMessage');
 
 declare module '@leyyo/core' {
   interface StereotypeMap {
@@ -91,13 +91,13 @@ export interface SubscriberMountOptions extends CompileOptions {
 /** The subscribers of the process: subscribed once, after the connections are open. */
 export interface SubscriberPool {
   /**
-   * Compiles the subscriber methods and subscribes each with its channels. `PubSubHost` calls it
+   * Compiles the subscriber methods and subscribes each with its channels. `PubsubHost` calls it
    * at bootstrap.
    * @throws {DeveloperError} `leyyo.pubsub.duplicate-channel`, `leyyo.pubsub.not-found`, the checks
    * of `subscribe` and of `compileHandler`.
    */
   mount(options?: SubscriberMountOptions): Promise<void>;
-  /** Stops every subscription; `PubSubHost` calls it at shutdown, before the connections close. */
+  /** Stops every subscription; `PubsubHost` calls it at shutdown, before the connections close. */
   stop(): Promise<void>;
   /** The running subscriptions, one per `@OnChannel` method. */
   list(): Subscription[];
@@ -131,7 +131,7 @@ class SubscriberPoolImpl implements SubscriberPool {
   private async _subscribe(cls: AnyClass, compile: CompileOptions): Promise<Subscription[]> {
     const [host] = registry.decoratorsOf(cls, { def: subscriberDef });
     const options = (host?.options as SubscriberOptions | undefined) ?? {};
-    const pubsub = pubSubs.get(options.pubsub);
+    const pubsub = pubsubs.get(options.pubsub);
     const owners = new Map<string, string>();
     const methods: { plan: HandlerPlan; channels: readonly string[] }[] = [];
     for (const entry of registry.decoratorsOf(cls, { def: onChannelDef })) {
@@ -168,7 +168,7 @@ class SubscriberPoolImpl implements SubscriberPool {
   }
 
   /** Runs the method; an error result is thrown, so the connection logs it. */
-  private async _handle(plan: HandlerPlan, message: PubSubMessage): Promise<void> {
+  private async _handle(plan: HandlerPlan, message: PubsubMessage): Promise<void> {
     // The plan joins the event context the connection opened, with its correlation id and
     // messaging fields; the message itself stays in the handler context (ctx.6.2).
     const result = await plan.invoke(message.data, (ctx) => {

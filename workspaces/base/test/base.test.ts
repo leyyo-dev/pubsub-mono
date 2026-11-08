@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { asl, defineAslRules, logger } from '@leyyo/core';
-import { pubSubs } from '@leyyo/pubsub';
-import { MemoryPubSub } from '@leyyo/pubsub/testing';
+import { pubsubs } from '@leyyo/pubsub';
+import { PubsubMemory } from '@leyyo/pubsub/testing';
 
 afterEach(() => {
-  pubSubs.$testReset();
+  pubsubs.$testReset();
   logger.$testReset();
 });
 
 /** A connected memory pub/sub. */
-async function open(prefix?: string): Promise<MemoryPubSub> {
-  const setup = MemoryPubSub.create();
-  const pubsub = (prefix === undefined ? setup : setup.pubsub({ prefix })).attach();
+async function open(prefix?: string): Promise<PubsubMemory> {
+  const setup = PubsubMemory.create();
+  const pubsub = setup.configure(prefix === undefined ? {} : { channelPrefix: prefix }).attach();
   await pubsub.connect();
   return pubsub;
 }

@@ -1,0 +1,39 @@
+import { Config, Field, Secret } from '@leyyo/core';
+import type { PubsubOptions } from '@leyyo/pubsub';
+
+/** The FQN of `PubsubNatsConfig`, its token in `.configure(...)`. */
+export const PUBSUB_NATS_CONFIG = 'leyyo.pubsub.nats.PubsubNatsConfig';
+
+/**
+ * The options of a NATS pub/sub connection. TLS, credentials files and the timeouts of the
+ * connection go to `.native(...)`.
+ */
+export interface PubsubNatsOptions extends PubsubOptions {
+  /** `host:port` of the servers. */
+  readonly servers: readonly string[];
+  /** The user, with `password`. */
+  readonly user?: string | undefined;
+  /** The password of `user`. */
+  readonly password?: string | undefined;
+  /** A token, instead of a user and a password. */
+  readonly token?: string | undefined;
+}
+
+/**
+ * The config of a NATS pub/sub connection, `PUBSUB_NATS_*`, read only when a connection uses it
+ * (`.configure(PUBSUB_NATS_CONFIG)`). nats.js reads no environment variable of its own, so there
+ * are no aliases.
+ */
+@Config(PUBSUB_NATS_CONFIG, { prefix: 'PUBSUB_NATS', onDemand: true })
+export class PubsubNatsConfig implements PubsubNatsOptions {
+  /** `PUBSUB_NATS_SERVERS`: `host:port` of the servers, separated by `;`. */
+  @Field('List<text>') servers!: string[];
+  /** `PUBSUB_NATS_USER`: the user, with `PUBSUB_NATS_PASSWORD`. */
+  @Field('text | undefined') user: string | undefined;
+  /** `PUBSUB_NATS_PASSWORD`: the password of the user. */
+  @Field('text | undefined') @Secret() password: string | undefined;
+  /** `PUBSUB_NATS_TOKEN`: a token, instead of a user and a password. */
+  @Field('text | undefined') @Secret() token: string | undefined;
+  /** `PUBSUB_NATS_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
+  @Field('text | undefined') channelPrefix: string | undefined;
+}
