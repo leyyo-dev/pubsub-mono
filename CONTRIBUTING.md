@@ -49,6 +49,15 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `publisher`), the pub/sub side of the broker's `@Listener` and `@Producer`.
 - When the application has imported `@leyyo/app-infra`, `PubsubHost` registers a non-critical
   health check per connection (`pubsub-<name>`); the package never loads it itself.
+- Hooks (`docs/hooks.md` of leyyo/common-mono): `pubsubs.hook(...)` attaches a `PubsubHook`
+  (`SourceHook` of `@leyyo/core`) or a transport to `pubsubHooks` (`src/hooks.ts`, not exported).
+  `PubsubBase.connect()` calls `sourceHookTool.opened(...)` after a successful open and `close()`
+  calls `sourceHookTool.closed(...)`, so every driver and the memory implementation report;
+  `pubsubs.$testReset()` forgets the hooks too.
+  A driver built on another repo's driver passes the root's area to `shareOf(own, attached, area)`
+  (`sql` for postgres, `cache` for redis); the shared connection goes out as `sharedWith`.
+  A driver implements `open()` (does nothing when open) and `disconnect()`; `connect()` is the
+  base's.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 

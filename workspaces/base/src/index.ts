@@ -44,3 +44,5 @@ export {
   type SubscriberOptions,
   type SubscriberPool,
 } from './subscriber.ts';
+export type { PubsubHook } from './hooks.ts';
+export type { SecretDigest, SourceClosed, SourceOpened } from '@leyyo/core';

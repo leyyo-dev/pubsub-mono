@@ -80,7 +80,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
    * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
    * {DeveloperError} `leyyo.pubsub.nats.missing-servers` for an empty list of servers.
    */
-  async connect(): Promise<void> {
+  protected async open(): Promise<void> {
     if (this.isConnected) {
       return;
     }

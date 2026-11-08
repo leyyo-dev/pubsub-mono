@@ -124,7 +124,7 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
    * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
    * {DeveloperError} `leyyo.pubsub.ambiguous-share` when several cache connections match.
    */
-  async connect(): Promise<void> {
+  protected async open(): Promise<void> {
     if (this._connected !== undefined) {
       return;
     }
@@ -137,7 +137,7 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
     const given = this._library.client;
     const own = (given === undefined ? setup : setup.native(given)).$leyyo.build();
     const attached = cache.list().filter((c): c is CacheRedis => c instanceof CacheRedis);
-    const shared = this.shareOf(own, attached);
+    const shared = this.shareOf(own, attached, 'cache');
     const root = shared ?? own;
     // A shared connection may not be open yet when this host starts first; opening it again is
     // nothing, and its own host closes it.

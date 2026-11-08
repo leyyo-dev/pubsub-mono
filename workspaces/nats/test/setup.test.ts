@@ -1,6 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeveloperError } from '@leyyo/core';
-import { config, ConfigLoadError, envSource, stereotypes } from '@leyyo/core';
+import {
+  config,
+  ConfigLoadError,
+  envSource,
+  stereotypes,
+  sourceHookTool,
+  type SourceOpened,
+} from '@leyyo/core';
 import { pubsubs } from '@leyyo/pubsub';
 import { PUBSUB_NATS_CONFIG, PubsubNats } from '@leyyo/pubsub-nats';
 
@@ -62,5 +69,68 @@ describe('[3.3] config', () => {
     config.load({ sources: [envSource()] });
     expect(main.$leyyo.options().servers).toEqual(['a:1', 'b:2']);
     expect(events.$leyyo.options()).toMatchObject({ servers: ['c:3'], channelPrefix: 'dev' });
+  });
+});
+
+describe('[3.4] hooks', () => {
+  const key = { id: 'k1', secret: 'hook-key' };
+  /** Lets the hooks, which run after the work without being awaited, finish. */
+  const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+  beforeEach(() => {
+    // No server: the driver's own open and close are replaced.
+    const proto = PubsubNats.prototype as unknown as {
+      open(): Promise<void>;
+      disconnect(): Promise<void>;
+    };
+    vi.spyOn(proto, 'open').mockResolvedValue(undefined);
+    vi.spyOn(proto, 'disconnect').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    pubsubs.$testReset();
+
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it('[3.4.1] the password given in options reaches a hook as a digest, never in clear', async () => {
+    const events: SourceOpened[] = [];
+    pubsubs.hook({ opened: (e) => void events.push(e) }, { digestKey: key });
+    const db = PubsubNats.create()
+      .configure({ servers: ['nats:4222'], user: 'app', password: 'the-password' })
+      .attach();
+    await db.connect();
+    await flush();
+    expect(events[0]).toMatchObject({
+      area: 'pubsub',
+      tech: 'nats',
+      name: 'main',
+      given: 'options',
+      fields: { servers: ['nats:4222'], user: 'app' },
+    });
+    expect(events[0]?.fields['password']).toEqual(sourceHookTool.digest('the-password', key));
+    expect(JSON.stringify(events)).not.toContain('the-password');
+    await db.close();
+  });
+
+  it('[3.4.2] a hook without a key leaves the secret out and names it in omitted', async () => {
+    const sent: object[] = [];
+    pubsubs.hook({
+      send: (_channel, data) => {
+        sent.push(data);
+        return Promise.resolve();
+      },
+      request: () => Promise.reject(new Error('not used')),
+      consume: () => Promise.resolve(() => Promise.resolve()),
+    });
+    const db = PubsubNats.create()
+      .configure({ servers: ['nats:4222'], user: 'app', password: 'the-password' })
+      .attach();
+    await db.connect();
+    await flush();
+    expect(sent[0]).toMatchObject({ omitted: ['password'] });
+    expect(JSON.stringify(sent)).not.toContain('the-password');
+    await db.close();
   });
 });

@@ -113,13 +113,13 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
    * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
    * {DeveloperError} `leyyo.pubsub.ambiguous-share` when several attached connections match.
    */
-  async connect(): Promise<void> {
+  protected async open(): Promise<void> {
     if (this._client !== undefined) {
       return;
     }
     const own = SqlPostgres.create(this.name).configure(this._serverOf()).$leyyo.build();
     const attached = sqls.list().filter((d): d is SqlPostgres => d instanceof SqlPostgres);
-    const shared = this.shareOf(own, attached);
+    const shared = this.shareOf(own, attached, 'sql');
     const database = shared ?? own;
     // A shared connection may not be open yet when this host starts first; opening it again is
     // nothing, and its own host closes it.

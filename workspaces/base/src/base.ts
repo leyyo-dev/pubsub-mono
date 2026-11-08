@@ -7,10 +7,12 @@ import {
   logger,
   messaging,
   propagation,
+  sourceHookTool,
   sourceSettings,
   type SourceSettings,
 } from '@leyyo/core';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
+import { pubsubHooks } from './hooks.ts';
 import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
 
 /** The options every pub/sub driver's options extend. */
@@ -180,6 +182,8 @@ export abstract class PubsubBase<
   private _pubsubResolved: O | undefined;
   private _pubsubLeyyo: PubsubBaseLeyyo<O> | undefined;
   private readonly _running = new Set<Running>();
+  private _pubsubOpenedAt: number | undefined;
+  private _pubsubShared: { readonly area: string; readonly name: string } | undefined;
 
   /**
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave. Options
@@ -244,10 +248,15 @@ export abstract class PubsubBase<
    * The attached connection of the root driver a driver built on it shares (`dsr.5.5`): of the same
    * class as `own` (the connection the driver would open), without `.native(...)`, and with the
    * same connection parameters, compared after the config is resolved. `undefined` when none
-   * matches; the driver then opens `own`.
+   * matches; the driver then opens `own`. `area` is the root's area (`sql`, `cache`); the hooks'
+   * `opened` names the shared connection with it (`sharedWith`).
    * @throws {DeveloperError} `leyyo.pubsub.ambiguous-share` when several match.
    */
-  protected shareOf<R extends PubsubRoot>(own: R, attached: readonly R[]): R | undefined {
+  protected shareOf<R extends PubsubRoot>(
+    own: R,
+    attached: readonly R[],
+    area: string,
+  ): R | undefined {
     const wanted = plain(own.$leyyo.options());
     const matches = attached.filter(
       (r) =>
@@ -264,6 +273,7 @@ export abstract class PubsubBase<
       );
     }
     const shared = matches[0];
+    this._pubsubShared = shared === undefined ? undefined : { area, name: shared.name };
     if (shared !== undefined) {
       log.info('a pub/sub connection shares a connection', {
         pubsub: this.name,
@@ -291,15 +301,50 @@ export abstract class PubsubBase<
     return true;
   }
 
-  /** Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. */
-  abstract connect(): Promise<void>;
+  /**
+   * Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. Does
+   * nothing when it is open. Once open, the hooks of `pubsubs.hook(...)` are told (`opened`).
+   */
+  async connect(): Promise<void> {
+    await this.open();
+    if (this._pubsubOpenedAt !== undefined) {
+      return;
+    }
+    this._pubsubOpenedAt = Date.now();
+    sourceHookTool.opened(pubsubHooks, {
+      area: 'pubsub',
+      tech: this.tech,
+      name: this.name,
+      driver: this,
+      settings: this._pubsubSettings,
+      options: this.resolved(),
+      library: this._pubsubLibrary,
+      ...(this._pubsubShared === undefined ? {} : { sharedWith: this._pubsubShared }),
+    });
+  }
 
-  /** Stops the subscribers, waits for their messages, then closes the connection. */
+  /**
+   * Stops the subscribers, waits for their messages, then closes the connection. The hooks are
+   * told (`closed`) when it was open, also when the driver fails to close it.
+   */
   async close(): Promise<void> {
     const running = [...this._running];
     this._running.clear();
     await Promise.allSettled(running.map((r) => this._stop(r)));
-    await this.disconnect();
+    try {
+      await this.disconnect();
+    } finally {
+      const openedAt = this._pubsubOpenedAt;
+      if (openedAt !== undefined) {
+        this._pubsubOpenedAt = undefined;
+        sourceHookTool.closed(pubsubHooks, {
+          area: 'pubsub',
+          tech: this.tech,
+          name: this.name,
+          openedAt,
+        });
+      }
+    }
   }
 
   /**
@@ -384,6 +429,8 @@ export abstract class PubsubBase<
     };
   }
 
+  /** Opens the connection of the driver; does nothing when it is open. `connect` calls it. */
+  protected abstract open(): Promise<void>;
   /** Asks the server for an answer. */
   protected abstract sendPing(): Promise<void>;
   /** Sends a message to a channel; a message over the system's limit is a `PubsubMessageTooLargeError`. */

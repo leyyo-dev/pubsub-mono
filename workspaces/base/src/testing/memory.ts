@@ -59,7 +59,7 @@ export class PubsubMemory extends PubsubBase<MemoryChannels> {
   }
 
   /** Opens the connection. */
-  connect(): Promise<void> {
+  protected open(): Promise<void> {
     this._isConnected = true;
     return Promise.resolve();
   }
