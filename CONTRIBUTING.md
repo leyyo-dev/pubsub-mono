@@ -14,6 +14,9 @@ signals every instance must see and that may be lost: clearing a local cache, fa
 message out to every pod, a changed setting. Work that must not be lost goes through a broker of
 leyyo/broker-mono. MQTT is a monorepo of its own.
 
+Not here: the cloud systems, JetStream and NATS queue groups keep or share out messages, which is
+broker work; leyyo/broker-mono plans them (`workspaces.md`).
+
 ## Dependencies
 
 - `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It is a peer dependency
