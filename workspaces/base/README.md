@@ -24,7 +24,7 @@ npm install @leyyo/core @leyyo/cache @leyyo/cache-redis @leyyo/pubsub @leyyo/pub
 ```
 
 ```ts
-PubsubRedis.create().configure(PUBSUB_REDIS_CONFIG).attach(); // PUBSUB_REDIS_*, at bootstrap
+PubsubRedis.configure(PUBSUB_REDIS_CONFIG); // PUBSUB_REDIS_*, at bootstrap
 
 const pubsub = pubsubs.get();
 await pubsub.subscribe<{ key: string }>({

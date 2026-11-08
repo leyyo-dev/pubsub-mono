@@ -34,8 +34,8 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-postgres @leyyo/pubsub @leyyo/pubs
 ```
 
 ```ts
-PubsubPostgres.create().configure(PUBSUB_POSTGRES_CONFIG).attach(); // PUBSUB_POSTGRES_*, or SQL_POSTGRES_*
-PubsubPostgres.create('events').configure({ host, database, user, password }).attach();
+PubsubPostgres.configure(PUBSUB_POSTGRES_CONFIG); // PUBSUB_POSTGRES_*, or SQL_POSTGRES_*
+PubsubPostgres.named('events').configure({ host, database, user, password });
 ```
 
 - `PUBSUB_POSTGRES_*` (`PubsubPostgresConfig`) is the config of `@leyyo/sql-postgres` under its

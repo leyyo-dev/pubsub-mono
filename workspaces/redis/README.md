@@ -32,7 +32,7 @@ npm install @leyyo/core @leyyo/cache @leyyo/cache-redis @leyyo/pubsub @leyyo/pub
 ```
 
 ```ts
-PubsubRedis.create().configure(PUBSUB_REDIS_CONFIG).attach(); // PUBSUB_REDIS_*, or CACHE_REDIS_*
+PubsubRedis.configure(PUBSUB_REDIS_CONFIG); // PUBSUB_REDIS_*, or CACHE_REDIS_*
 PubsubRedis.create('events')
   .configure({ url, channelPrefix: 'prod' })
   .native({ client: { socket: { tls: true } } })

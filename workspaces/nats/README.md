@@ -32,8 +32,8 @@ npm install @leyyo/core @leyyo/pubsub @leyyo/pubsub-nats
 ```
 
 ```ts
-PubsubNats.create().configure(PUBSUB_NATS_CONFIG).attach(); // PUBSUB_NATS_SERVERS=n1:4222;n2:4222
-PubsubNats.create('events').configure({ servers, user, password }).native({ tls: {} }).attach();
+PubsubNats.configure(PUBSUB_NATS_CONFIG); // PUBSUB_NATS_SERVERS=n1:4222;n2:4222
+PubsubNats.named('events').configure({ servers, user, password }).native({ tls: {} });
 ```
 
 - `PUBSUB_NATS_*` (`PubsubNatsConfig`) is read at bootstrap when the connection is configured with
