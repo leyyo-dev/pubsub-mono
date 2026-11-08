@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-postgres",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "The PostgreSQL driver of the Leyyo pub/sub: LISTEN / NOTIFY on a database of @leyyo/sql-postgres",
   "keywords": [
     "leyyo",
@@ -54,13 +54,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.92",
+    "@leyyo/core": "^4.1.108",
     "@leyyo/pubsub": "^0.1.0",
     "@leyyo/sql": "^4.1.19",
     "@leyyo/sql-postgres": "^4.1.19"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.92",
+    "@leyyo/core": "^4.1.108",
     "@leyyo/pubsub": "*",
     "@leyyo/sql": "^4.1.19",
     "@leyyo/sql-postgres": "^4.1.19"

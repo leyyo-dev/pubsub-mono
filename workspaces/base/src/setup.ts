@@ -68,6 +68,12 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
     this._name = name ?? PUBSUB_DEFAULT_NAME;
     this._create = create;
     this._own = own;
+    attachGuard.check({
+      kind: 'pub/sub connection',
+      name: this._name,
+      owner: '@leyyo/pubsub',
+      skipCreator: true,
+    });
     pubsubPool.track(this);
   }
 
