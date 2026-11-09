@@ -63,7 +63,11 @@ const emitDef = builtin('leyyo.pubsub.Emit', () =>
         throw new DeveloperError(
           'leyyo.pubsub.invalid-data-version',
           'A data version is a positive integer',
-          { dataVersion },
+          {
+            dataVersion,
+            hint: 'The data version tells consumers the shape of the payload; it starts at 1 and grows with each breaking change.',
+            fix: "Give a positive integer: @Emit('orders.order-created', { dataVersion: 2 }), or leave it out for 1.",
+          },
         );
       }
     },
@@ -111,7 +115,11 @@ export function emitted(...call: unknown[]): Promise<void> {
   throw new DeveloperError(
     'leyyo.pubsub.not-a-publisher',
     'An @Emit method runs only in a @Publisher class',
-    { args: call.length },
+    {
+      args: call.length,
+      hint: '@Publisher replaces the body of every @Emit method; without it the placeholder body runs.',
+      fix: "Put @Publisher() on the class of the @Emit method:\n@Publisher()\nexport class OrderPublisher {\n  @Emit('orders.order-created')\n  created(data: OrderDto, options?: EmitOptions): Promise<void> {\n    return emitted(data, options);\n  }\n}",
+    },
   );
 }
 
@@ -127,6 +135,8 @@ function install(cls: AnyClass, options: PublisherOptions): void {
       `@Publisher ${cls.name} has no @Emit methods`,
       {
         target: cls.name,
+        hint: 'A @Publisher publishes through its @Emit methods; a class without them publishes nothing.',
+        fix: `Add an @Emit method to ${cls.name}:\n@Emit('orders.order-created')\ncreated(data: OrderDto, options?: EmitOptions): Promise<void> {\n  return emitted(data, options);\n}\nOr remove @Publisher() from ${cls.name}.`,
       },
     );
   }

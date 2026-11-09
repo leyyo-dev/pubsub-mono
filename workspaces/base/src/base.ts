@@ -225,6 +225,8 @@ export abstract class PubsubBase<
     if (!NAME.test(given)) {
       throw new DeveloperError('leyyo.pubsub.invalid-name', 'A pub/sub name is kebab-case', {
         name: given,
+        hint: 'A pub/sub name is a lookup key (pubsubs.get(name)), a config prefix part and a metric label; kebab-case keeps it one form everywhere.',
+        fix: `Give the setup a kebab-case name: ${this.constructor.name}.named('cache-events').configure(...), or ${this.constructor.name}.configure(...) for main.`,
       });
     }
     this.tech = tech;
@@ -295,7 +297,12 @@ export abstract class PubsubBase<
       throw new DeveloperError(
         'leyyo.pubsub.ambiguous-share',
         'Several connections have the parameters of this pub/sub connection',
-        { pubsub: this.name, connections: matches.map((r) => r.name) },
+        {
+          pubsub: this.name,
+          connections: matches.map((r) => r.name),
+          hint: `A pub/sub connection shares the ${area} connection with the same parameters; with several such connections it cannot tell which one to use.`,
+          fix: `Keep one ${area} connection with these parameters (remove the duplicate setup), or give the pub/sub connection parameters of its own.\nOr give the pub/sub setup .native(...): a connection with library options opens a connection of its own.`,
+        },
       );
     }
     const shared = matches[0];
@@ -411,7 +418,15 @@ export abstract class PubsubBase<
   async subscribe<D>(options: SubscribeOptions<D>): Promise<Subscription> {
     const given = typeof options.channels === 'string' ? [options.channels] : [...options.channels];
     if (given.length === 0) {
-      throw new DeveloperError('leyyo.pubsub.no-channels', 'A subscriber takes at least a channel');
+      throw new DeveloperError(
+        'leyyo.pubsub.no-channels',
+        'A subscriber takes at least a channel',
+        {
+          pubsub: this.name,
+          hint: 'A subscriber listens on the channels it is given; with none it would never receive a message.',
+          fix: "Give at least one channel or pattern: pubsub.subscribe({ channels: 'caches.entry-changed', handler }).",
+        },
+      );
     }
     given.forEach((c) => {
       this._checkChannel(c, true);
@@ -420,7 +435,12 @@ export abstract class PubsubBase<
       throw new DeveloperError(
         'leyyo.pubsub.no-patterns',
         `The ${this.tech} driver takes exact channels only`,
-        { pubsub: this.name, channels: given },
+        {
+          pubsub: this.name,
+          channels: given,
+          hint: `The ${this.tech} driver cannot listen on patterns; a channel with * would never match.`,
+          fix: "Subscribe to the exact channels instead: channels: ['orders.order-created', 'orders.order-paid'].\nOr use a driver that takes patterns (Redis, NATS) for this connection.",
+        },
       );
     }
     const exact = given.filter((c) => !c.includes('*'));
@@ -484,7 +504,11 @@ export abstract class PubsubBase<
         throw new DeveloperError(
           'leyyo.pubsub.reserved-header',
           'The connection writes this header',
-          { header: name },
+          {
+            header: name,
+            hint: `The connection writes ${RESERVED_HEADERS.join(', ')} itself; a header of the same name would be overwritten or clash with it.`,
+            fix: `Remove "${name}" from headers of publish(...), or give it another name; the data version goes into dataVersion: publish(channel, { data, dataVersion: 2 }).`,
+          },
         );
       }
     }
@@ -557,6 +581,8 @@ export abstract class PubsubBase<
       throw new DeveloperError('leyyo.pubsub.invalid-prefix', 'A channel prefix is kebab-case', {
         pubsub: this.name,
         prefix,
+        hint: 'The channel prefix is the first segment of every channel on the wire; channel segments are kebab-case.',
+        fix: `Give a kebab-case channel prefix: .configure({ ..., channelPrefix: 'orders-test' }), or the config key PUBSUB_${this.tech.toUpperCase()}_CHANNEL_PREFIX (PUBSUB_${this.tech.toUpperCase()}_<NAME>_CHANNEL_PREFIX for a named connection).`,
       });
     }
   }
@@ -568,7 +594,15 @@ export abstract class PubsubBase<
         isPatternAllowed
           ? 'A channel is <domain>.<event-name> in kebab-case; * stands for one segment'
           : 'A channel is <domain>.<event-name> in kebab-case, without *',
-        { channel },
+        {
+          channel,
+          hint: isPatternAllowed
+            ? 'Channels are named <domain>.<event-name>: at least two dot-separated kebab-case segments; a pattern puts * for a whole segment.'
+            : 'Channels are named <domain>.<event-name>: at least two dot-separated kebab-case segments; publishing goes to one exact channel.',
+          fix: isPatternAllowed
+            ? "Name the channel like 'caches.entry-changed', or the pattern like 'caches.*'."
+            : "Publish to an exact channel like 'caches.entry-changed'; patterns ('caches.*') are only for subscribe(...).",
+        },
       );
     }
   }

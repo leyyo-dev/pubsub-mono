@@ -53,7 +53,14 @@ const onChannelDef = builtin('leyyo.pubsub.OnChannel', () =>
     context: 'event',
     validate: (channels) => {
       if (channels.length === 0) {
-        throw new DeveloperError('leyyo.pubsub.no-channels', '@OnChannel takes at least a channel');
+        throw new DeveloperError(
+          'leyyo.pubsub.no-channels',
+          '@OnChannel takes at least a channel',
+          {
+            hint: 'An @OnChannel method handles the messages of the channels it is given; with none it would never run.',
+            fix: "Give at least one channel or pattern: @OnChannel('caches.entry-changed') or @OnChannel('caches.*').",
+          },
+        );
       }
     },
   }),
@@ -144,7 +151,12 @@ class SubscriberPoolImpl implements SubscriberPool {
           throw new DeveloperError(
             'leyyo.pubsub.duplicate-channel',
             `${channel} is handled by both ${cls.name}.${other} and ${cls.name}.${member}`,
-            { channel, targets: [other, member] },
+            {
+              channel,
+              targets: [other, member],
+              hint: 'Each channel of a subscriber has one handler; two would handle every message twice.',
+              fix: `Keep "${channel}" on one of ${cls.name}.${other} and ${cls.name}.${member}, or move one method to another @Subscriber class.`,
+            },
           );
         }
         owners.set(channel, member);

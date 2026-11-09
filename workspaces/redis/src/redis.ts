@@ -286,7 +286,11 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
       throw new DeveloperError(
         'leyyo.pubsub.not-open',
         'The Redis clients exist once the connection is opened',
-        { pubsub: this.name },
+        {
+          pubsub: this.name,
+          hint: 'The connection opens at bootstrap; before that it has no Redis clients.',
+          fix: 'Use the connection after the application has started (in a handler or an @OnReady method), not while modules load or in a constructor; check isConnected when unsure.',
+        },
       );
     }
     return this._connected;

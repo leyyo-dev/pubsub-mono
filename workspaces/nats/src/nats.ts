@@ -90,6 +90,8 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     if (servers.length === 0) {
       throw new DeveloperError('leyyo.pubsub.nats.missing-servers', 'Give at least one server', {
         pubsub: this.name,
+        hint: 'A NATS connection connects to one of its servers; with none it has nowhere to go.',
+        fix: "Give at least one server: .configure({ servers: ['localhost:4222'] }), or set PUBSUB_NATS_SERVERS (PUBSUB_NATS_<NAME>_SERVERS for a named connection).",
       });
     }
     const own = { servers, user, pass: password, token };
@@ -175,7 +177,11 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
       throw new DeveloperError(
         'leyyo.pubsub.not-open',
         'The NATS connection exists once it is opened',
-        { pubsub: this.name },
+        {
+          pubsub: this.name,
+          hint: 'The connection opens at bootstrap; before that it has no NATS client.',
+          fix: 'Use the connection after the application has started (in a handler or an @OnReady method), not while modules load or in a constructor; check isConnected when unsure.',
+        },
       );
     }
     return this._connection;

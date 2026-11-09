@@ -57,6 +57,8 @@ export class PubsubPoolImpl implements PubsubPool {
     if (found === undefined) {
       throw new DeveloperError('leyyo.pubsub.not-found', 'No pub/sub connection of this name', {
         name,
+        hint: 'pubsubs.get(name) returns only a connection whose setup was created; none has this name.',
+        fix: `Set up the connection at startup, e.g. PubsubRedis.named('${name}').configure(...) (PubsubRedis.configure(...) for main), check the name, or use pubsubs.find(name) when it is optional.`,
       });
     }
     return found;
@@ -100,7 +102,11 @@ export class PubsubPoolImpl implements PubsubPool {
       throw new DeveloperError(
         'leyyo.pubsub.duplicate-name',
         'A pub/sub connection of this name is already attached',
-        { name: connection.name },
+        {
+          name: connection.name,
+          hint: 'Connections are found by their names; two with the same name could not be told apart.',
+          fix: `Set up "${connection.name}" once, or give the second setup another name: PubsubRedis.named('other-name').configure(...).`,
+        },
       );
     }
     this._connections.set(connection.name, connection);

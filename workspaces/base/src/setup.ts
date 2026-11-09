@@ -42,9 +42,9 @@ export interface PubsubSetupLeyyo<D extends PubsubBase> {
 
 /**
  * The setup of a pub/sub connection: `.configure(...)` (required), `.native(...)` and `.hook(...)`
- * (optional), `.attach()`. Each method but `.hook(...)` is called at most once; a setup is
- * attached once, and one never attached stops the start. `L` is the type of the library's own
- * options.
+ * (optional), `.attach()` (optional). Each method but `.hook(...)` is called at most once; a setup
+ * is attached once, and one left without `.attach()` is attached at the start. `L` is the type of
+ * the library's own options.
  */
 export class PubsubSetup<D extends PubsubBase, O extends object, C extends object = O, L = never> {
   private readonly _name: string;
@@ -156,7 +156,12 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
       throw new DeveloperError(
         'leyyo.pubsub.missing-options',
         'A pubsub setup needs .configure(...) before .attach()',
-        { name: this._name, method: 'configure' },
+        {
+          name: this._name,
+          method: 'configure',
+          hint: 'A connection is built from its settings: the options themselves or the config section read at bootstrap.',
+          fix: `Configure the "${this._name}" setup: .configure({ ... }) with the options or .configure(PUBSUB_REDIS_CONFIG) (the FQN of the driver's config).\nOr start with the static form: PubsubRedis.named('${this._name}').configure(...).`,
+        },
       );
     }
     this._isUsed = true;
@@ -174,7 +179,11 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
       throw new DeveloperError(
         'leyyo.pubsub.repeated-option',
         `.${method}() can be called once on a pubsub setup`,
-        { method },
+        {
+          method,
+          hint: `Each setup method sets one group of settings; a second .${method}(...) would silently replace the first.`,
+          fix: `Pass everything in one .${method}(...) call on the "${this._name}" setup; for a second connection create another setup: PubsubRedis.named('other-name').configure(...).`,
+        },
       );
     }
   }
@@ -184,6 +193,11 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
       throw new DeveloperError(
         'leyyo.pubsub.attached',
         'This pubsub setup is already attached; create a new one',
+        {
+          name: this._name,
+          hint: 'A setup builds its connection once, at .attach() or at the start; changing it afterwards would not reach the connection.',
+          fix: `Call .configure(...), .native(...) and .hook(...) before .attach() on the "${this._name}" setup; for another connection create a new setup: PubsubRedis.named('other-name').configure(...).`,
+        },
       );
     }
   }

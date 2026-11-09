@@ -17,10 +17,9 @@ const checked = new Set<string>();
 @Injectable()
 export class PubsubHost {
   /**
-   * Opens every attached connection, registers their health checks, then subscribes the
-   * subscribers.
-   * @throws {DeveloperError} `leyyo.pubsub.not-attached` when a setup was never attached, and the
-   * checks of `subscribers.mount`.
+   * Attaches the setups left without `.attach()`, opens every attached connection, registers their
+   * health checks, then subscribes the subscribers.
+   * @throws {DeveloperError} the checks of the setups and of `subscribers.mount`.
    */
   @OnBootstrap()
   async connect(): Promise<void> {

@@ -179,7 +179,6 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.pubsub.no-emit`              | @Publisher ${cls.name} has no @Emit methods                                  |
 | `leyyo.pubsub.no-patterns`          | The ${this.tech} driver takes exact channels only                            |
 | `leyyo.pubsub.not-a-publisher`      | An @Emit method runs only in a @Publisher class                              |
-| `leyyo.pubsub.not-attached`         | A pub/sub setup was created but never attached                               |
 | `leyyo.pubsub.not-found`            | No pub/sub connection of this name                                           |
 | `leyyo.pubsub.repeated-option`      | .${method}() can be called once on a pubsub setup                            |
 | `leyyo.pubsub.reserved-header`      | The connection writes this header                                            |
