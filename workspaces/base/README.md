@@ -93,6 +93,13 @@ A hook is attached at three levels (`docs/hooks.md` of leyyo/common-mono, sectio
   (that pool's area and name).
 - `closed` (channel `pubsub.closed`), after it closed: `area`, `tech`, `name`, `closedAt` and
   `openMs`.
+- The endpoints (`PubsubHook` is a `MessagingHook` of `@leyyo/core`; `docs/hooks.md` of
+  leyyo/common-mono, section 7): `endpointDeclared` (channel `pubsub.endpoint-declared`) when a
+  subscriber subscribes, one per channel or pattern (`role: 'reader'`, `target`, `isPattern` for a
+  pattern, `mode: 'broadcast'`, and the `reason` of `subscribe({ ..., reason })`);
+  `endpointObserved` (`pubsub.endpoint-observed`) at the first message a subscriber receives on
+  it, and at the first publish to a channel (`role: 'writer'`). Each is sent once per process and
+  endpoint, again every 7 days (an observed one only when it was used since).
 - Hooks run after the work, never awaited by it; a failing hook is logged and dropped. Nothing is
   built while no hook is attached. Only the application attaches (`attachGuard`). Memory
   connections report too.

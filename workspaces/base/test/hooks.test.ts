@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DeveloperError,
   HookSet,
+  messagingHookTool,
   sourceHooks,
   type HookTransport,
   type SourceClosed,
@@ -294,5 +295,59 @@ describe('[10.1] hooks of the pub/sub connections', () => {
     const setup = PubsubMemory.create().configure({});
     setup.attach();
     expect(codeOf(() => setup.hook(recordingHook([])))).toBe('leyyo.pubsub.attached');
+  });
+});
+
+describe('[10.2] endpoints', () => {
+  it('[10.2.1] a subscriber declares its channels and patterns and is observed at its first message; a publisher at its first publish', async () => {
+    const declared: object[] = [];
+    const observed: object[] = [];
+    pubsubs.hook({
+      endpointDeclared: (e) => void declared.push(e),
+      endpointObserved: (e) => void observed.push(e),
+    });
+    const db = PubsubMemory.create('endpoints').configure({}).attach();
+    await db.connect();
+    const subscription = await db.subscribe({
+      channels: ['orders.order-created', 'payments.*'],
+      reason: 'clears the local cache',
+      handler: () => Promise.resolve(),
+    });
+    await db.publish('orders.order-created', { data: { id: 1 } });
+    await db.publish('orders.order-created', { data: { id: 2 } });
+    await db.drain();
+    await flush();
+    expect(declared).toEqual([
+      expect.objectContaining({
+        area: 'pubsub',
+        tech: 'memory',
+        source: 'endpoints',
+        role: 'reader',
+        target: 'orders.order-created',
+        mode: 'broadcast',
+        reason: 'clears the local cache',
+        kind: 'declared',
+      }),
+      expect.objectContaining({
+        role: 'reader',
+        target: 'payments.*',
+        isPattern: true,
+        mode: 'broadcast',
+        kind: 'declared',
+      }),
+    ]);
+    expect(declared[0]).not.toHaveProperty('isPattern');
+    expect(
+      observed.map((e) => {
+        const { role, target } = e as { role: string; target: string };
+        return `${role}:${target}`;
+      }),
+    ).toEqual(
+      expect.arrayContaining(['reader:orders.order-created', 'writer:orders.order-created']),
+    );
+    expect(observed).toHaveLength(2);
+    await subscription.stop();
+    await db.close();
+    messagingHookTool.$testReset();
   });
 });

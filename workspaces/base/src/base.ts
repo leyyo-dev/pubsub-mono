@@ -6,6 +6,7 @@ import {
   DeveloperError,
   logger,
   messaging,
+  messagingHookTool,
   propagation,
   sourceHookTool,
   sourceSettings,
@@ -77,6 +78,8 @@ export interface SubscribeOptions<D = unknown> {
    * entries of one subscription comes twice.
    */
   readonly channels: string | readonly string[];
+  /** Why the subscriber is there, in a few words; it goes to the central application with it. */
+  readonly reason?: string;
   /**
    * Runs for each message in a context of its own, with the message's correlation id. Messages of
    * one subscription are handled one after the other, in the order they came; a failure is logged
@@ -207,6 +210,7 @@ export abstract class PubsubBase<
   private readonly _running = new Set<Running>();
   private _pubsubOpenedAt: number | undefined;
   private _pubsubShared: { readonly area: string; readonly name: string } | undefined;
+  private readonly _pubsubWriters = new Map<string, () => void>();
 
   /**
    * Takes the driver, the name, where the settings come from, what `.native(...)` gave and the
@@ -407,6 +411,7 @@ export abstract class PubsubBase<
     const message = this._wire(input);
     await this._run('publish', () => this.send(this._wirePrefix() + channel, message));
     pubsubMetrics.published(this.name, channel);
+    this._writerOf(channel)();
   }
 
   /**
@@ -450,6 +455,30 @@ export abstract class PubsubBase<
     );
     const isMatch = (channel: string): boolean =>
       exact.includes(channel) || matchers.some((m) => m.test(channel));
+    // The endpoints of the subscriber, reported to the hooks (`docs/hooks.md` of leyyo/common-mono,
+    // section 7): one per channel or pattern; every subscriber gets every message.
+    const readers = given.map((target) => {
+      const isPattern = target.includes('*');
+      const endpoint = {
+        area: 'pubsub',
+        tech: this.tech,
+        source: this.name,
+        role: 'reader',
+        target,
+        mode: 'broadcast',
+        ...(isPattern ? { isPattern } : {}),
+        ...(options.reason === undefined ? {} : { reason: options.reason }),
+        own: this._pubsubHooks,
+      } as const;
+      messagingHookTool.declared(pubsubHooks, endpoint);
+      return {
+        matches: isPattern
+          ? (channel: string): boolean => matchers[patterns.indexOf(target)]?.test(channel) === true
+          : (channel: string): boolean => channel === target,
+        mark: messagingHookTool.observer(pubsubHooks, endpoint),
+      };
+    });
+    const single = readers.length === 1 ? readers[0] : undefined;
     const running: Running = { listener: undefined, chain: Promise.resolve() };
     running.listener = await this._run('subscribe', () =>
       this.listen({
@@ -462,6 +491,16 @@ export abstract class PubsubBase<
           const channel = wireChannel.slice(this._wirePrefix().length);
           if (!isMatch(channel)) {
             return;
+          }
+          // One channel or pattern (the usual case): the message is its own, no second match.
+          if (single !== undefined) {
+            single.mark();
+          } else {
+            for (const reader of readers) {
+              if (reader.matches(channel)) {
+                reader.mark();
+              }
+            }
           }
           running.chain = running.chain.then(() => this._handle(channel, wire, options.handler));
         },
@@ -488,6 +527,23 @@ export abstract class PubsubBase<
   protected abstract listen(options: WireListenOptions): Promise<WireListener>;
   /** Closes the connection; listeners are stopped already. */
   protected abstract disconnect(): Promise<void>;
+
+  /** The marker of the publisher side of a channel, made on its first publish. */
+  private _writerOf(channel: string): () => void {
+    let marker = this._pubsubWriters.get(channel);
+    if (marker === undefined) {
+      marker = messagingHookTool.observer(pubsubHooks, {
+        area: 'pubsub',
+        tech: this.tech,
+        source: this.name,
+        role: 'writer',
+        target: channel,
+        own: this._pubsubHooks,
+      });
+      this._pubsubWriters.set(channel, marker);
+    }
+    return marker;
+  }
 
   private async _stop(running: Running): Promise<void> {
     try {
