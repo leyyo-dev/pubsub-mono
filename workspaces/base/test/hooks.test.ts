@@ -3,8 +3,11 @@ import {
   DeveloperError,
   HookSet,
   messagingHookTool,
+  messagingPolicyTool,
   sourceHooks,
+  systemInfo,
   type HookTransport,
+  type MessagingPolicy,
   type SourceClosed,
   type SourceOpened,
 } from '@leyyo/core';
@@ -349,5 +352,60 @@ describe('[10.2] endpoints', () => {
     await subscription.stop();
     await db.close();
     messagingHookTool.$testReset();
+  });
+
+  it('[10.2.2] a channel or pattern given by its policy: readers and declared publishers outside it are refused, the endpoints carry it', async () => {
+    const declared: object[] = [];
+    pubsubs.hook({ endpointDeclared: (e) => void declared.push(e) });
+    const self = systemInfo.serviceName ?? 'unknown';
+    const closed: MessagingPolicy = {
+      target: 'orders.order-created',
+      owner: 'order-service',
+      access: { readers: ['billing-service'], writers: [] },
+    };
+    const mine: MessagingPolicy = { target: 'caches.*', owner: self, category: 'cache' };
+    const channel: MessagingPolicy = { target: 'caches.entry-changed', owner: self };
+    const db = PubsubMemory.create('policies').configure({}).attach();
+    await db.connect();
+    let refused: string | undefined;
+    try {
+      await db.subscribe({ channels: closed, handler: () => Promise.resolve() });
+    } catch (e) {
+      refused = e instanceof DeveloperError ? e.code : undefined;
+    }
+    expect(refused).toBe('leyyo.core.messaging.not-allowed');
+    expect(
+      codeOf(() => {
+        db.declare(closed);
+      }),
+    ).toBe('leyyo.core.messaging.not-allowed');
+    db.declare(channel);
+    const received: string[] = [];
+    const subscription = await db.subscribe({
+      channels: [mine],
+      handler: (m) => {
+        received.push(m.channel);
+        return Promise.resolve();
+      },
+    });
+    expect(subscription.channels).toEqual(['caches.*']);
+    await db.publish(channel, { data: { id: 1 } });
+    await db.publish(closed, { data: { id: 2 } });
+    await db.drain();
+    await flush();
+    expect(received).toEqual(['caches.entry-changed']);
+    expect(declared).toEqual([
+      expect.objectContaining({ role: 'writer', target: 'caches.entry-changed', policy: channel }),
+      expect.objectContaining({
+        role: 'reader',
+        target: 'caches.*',
+        isPattern: true,
+        policy: mine,
+      }),
+    ]);
+    await subscription.stop();
+    await db.close();
+    messagingHookTool.$testReset();
+    messagingPolicyTool.$testReset();
   });
 });

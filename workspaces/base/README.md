@@ -100,6 +100,7 @@ A hook is attached at three levels (`docs/hooks.md` of leyyo/common-mono, sectio
   `endpointObserved` (`pubsub.endpoint-observed`) at the first message a subscriber receives on
   it, and at the first publish to a channel (`role: 'writer'`). Each is sent once per process and
   endpoint, again every 7 days (an observed one only when it was used since).
+- A publisher is declared at bootstrap for every `@Emit` method, or by `pubsub.declare(channel)`.
 - Hooks run after the work, never awaited by it; a failing hook is logged and dropped. Nothing is
   built while no hook is attached. Only the application attaches (`attachGuard`). Memory
   connections report too.
@@ -146,6 +147,28 @@ export class LocalCachePublisher {
   stopped at shutdown; data that does not pass `@Input` is logged and dropped.
 - `@Publisher` replaces the body of every `@Emit` method: the data goes through `@Input`, then to
   the channel. Both classes are injectable, stereotypes `subscriber` and `publisher`.
+
+### Channel policies
+
+A channel or a pattern may be given by its policy (`MessagingPolicy` of `@leyyo/core`, section 7.2
+of `docs/hooks.md`) wherever it is given by its name: `subscribe`, `publish`, `declare`,
+`@OnChannel`, `@Emit`. The owner keeps it in its types package; for a pattern, `target` is the
+pattern:
+
+```ts
+export const EntryChanged = {
+  target: 'caches.entry-changed',
+  owner: 'cache-service',
+  access: { readers: ['order-service', 'billing-service'] },
+  category: 'cache',
+} as const satisfies MessagingPolicy;
+
+@OnChannel(EntryChanged)
+```
+
+- A subscriber, or a declared publisher, outside the policy fails with the developer error
+  `leyyo.core.messaging.not-allowed`; a message published outside it still goes, with one warning.
+- The endpoint records carry the policy, and `isOutsidePolicy` when the service is outside it.
 
 ## Tests
 

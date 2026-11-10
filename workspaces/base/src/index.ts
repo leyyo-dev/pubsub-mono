@@ -31,9 +31,11 @@ export {
   Emit,
   emitted,
   Publisher,
+  publishers,
   type EmitOptions,
   type EmitSpec,
   type PublisherOptions,
+  type PublisherPool,
 } from './publisher.ts';
 export {
   CHANNEL_MESSAGE,

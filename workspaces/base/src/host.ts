@@ -1,6 +1,7 @@
 import { Injectable, OnBootstrap, OnShutdown, packageGuard } from '@leyyo/core';
 import { pubsubMetrics } from './metrics.ts';
 import { pubsubs, type PubsubPoolImpl } from './pool.ts';
+import { publishers } from './publisher.ts';
 import { subscribers } from './subscriber.ts';
 
 // The pool with the methods the package uses itself.
@@ -18,7 +19,7 @@ const checked = new Set<string>();
 export class PubsubHost {
   /**
    * Attaches the setups left without `.attach()`, opens every attached connection, registers their
-   * health checks, then subscribes the subscribers.
+   * health checks, declares the publishers, then subscribes the subscribers.
    * @throws {DeveloperError} the checks of the setups and of `subscribers.mount`.
    */
   @OnBootstrap()
@@ -26,6 +27,7 @@ export class PubsubHost {
     pubsubPool.verify();
     await Promise.all(pubsubPool.list().map((c) => c.connect()));
     await this._attachInfra();
+    publishers.declare();
     await subscribers.mount();
   }
 

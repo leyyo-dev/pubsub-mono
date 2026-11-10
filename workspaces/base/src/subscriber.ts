@@ -4,12 +4,14 @@ import {
   defineEndpoint,
   defineHost,
   DeveloperError,
+  messagingPolicyTool,
   registry,
   stereotypes,
   token,
   type AnyClass,
   type CompileOptions,
   type HandlerPlan,
+  type MessagingTarget,
   testResets,
 } from '@leyyo/core';
 import type { PubsubMessage, Subscription } from './base.ts';
@@ -48,7 +50,7 @@ const subscriberDef = builtin('leyyo.pubsub.Subscriber', () =>
 );
 
 const onChannelDef = builtin('leyyo.pubsub.OnChannel', () =>
-  defineEndpoint<readonly string[]>({
+  defineEndpoint<readonly MessagingTarget[]>({
     fqn: 'leyyo.pubsub.OnChannel',
     context: 'event',
     validate: (channels) => {
@@ -84,10 +86,13 @@ export const Subscriber = subscriberDef.factory((options?: SubscriberOptions) =>
 
 /**
  * A method of a `@Subscriber` that handles the messages of channels or patterns (`orders.*`). The
- * data goes through `@Input` first; data that does not pass it is logged and dropped.
+ * data goes through `@Input` first; data that does not pass it is logged and dropped. A channel may
+ * be given by its policy (`MessagingPolicy` of `@leyyo/core`): `@OnChannel(EntryChanged)`; a
+ * service outside its readers is refused at bootstrap.
  */
-export const OnChannel = onChannelDef.factory((channel: string, ...more: string[]) =>
-  onChannelDef.decorate([channel, ...more]),
+export const OnChannel = onChannelDef.factory(
+  (channel: MessagingTarget, ...more: MessagingTarget[]) =>
+    onChannelDef.decorate([channel, ...more]),
 );
 
 /** Options of `subscribers.mount`. */
@@ -141,11 +146,12 @@ class SubscriberPoolImpl implements SubscriberPool {
     const options = (host?.options as SubscriberOptions | undefined) ?? {};
     const pubsub = pubsubs.get(options.pubsub);
     const owners = new Map<string, string>();
-    const methods: { plan: HandlerPlan; channels: readonly string[] }[] = [];
+    const methods: { plan: HandlerPlan; channels: readonly MessagingTarget[] }[] = [];
     for (const entry of registry.decoratorsOf(cls, { def: onChannelDef })) {
       const member = entry.member ?? '';
-      const channels = entry.options as readonly string[];
-      for (const channel of channels) {
+      const channels = entry.options as readonly MessagingTarget[];
+      for (const target of channels) {
+        const channel = messagingPolicyTool.nameOf(target);
         const other = owners.get(channel);
         if (other !== undefined) {
           throw new DeveloperError(

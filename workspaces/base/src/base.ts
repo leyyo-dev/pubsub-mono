@@ -7,10 +7,14 @@ import {
   logger,
   messaging,
   messagingHookTool,
+  messagingPolicyTool,
   propagation,
   sourceHookTool,
   sourceSettings,
   type HookSet,
+  type MessagingEndpointInput,
+  type MessagingPolicy,
+  type MessagingTarget,
   type SourceSettings,
 } from '@leyyo/core';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
@@ -75,9 +79,11 @@ export interface PubsubMessage<D = unknown> {
 export interface SubscribeOptions<D = unknown> {
   /**
    * Channels, or patterns where `*` stands for one segment (`orders.*`). A channel matched by two
-   * entries of one subscription comes twice.
+   * entries of one subscription comes twice. Each may be given by its policy (`MessagingPolicy` of
+   * `@leyyo/core`; for a pattern its `target` is the pattern); a service outside a policy's readers
+   * is refused.
    */
-  readonly channels: string | readonly string[];
+  readonly channels: MessagingTarget | readonly MessagingTarget[];
   /** Why the subscriber is there, in a few words; it goes to the central application with it. */
   readonly reason?: string;
   /**
@@ -90,7 +96,7 @@ export interface SubscribeOptions<D = unknown> {
 
 /** A running subscriber. */
 export interface Subscription {
-  /** The channels and patterns, as given. */
+  /** The channels and patterns, by their names. */
   readonly channels: readonly string[];
   /** Stops receiving, then waits for the messages already received. */
   stop(): Promise<void>;
@@ -401,27 +407,52 @@ export abstract class PubsubBase<
   }
 
   /**
-   * Publishes one message to whoever listens on the channel now.
+   * Publishes one message to whoever listens on the channel now. The channel may be given by its
+   * policy; a service outside its writers is warned about once, the message still goes.
    * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.reserved-header`.
    * @throws {PubsubMessageTooLargeError} When the message is over the limit of the system.
    * @throws {PubsubUnavailableError} When the server does not take it.
    */
-  async publish<D>(channel: string, input: PublishInput<D>): Promise<void> {
+  async publish<D>(target: MessagingTarget, input: PublishInput<D>): Promise<void> {
+    const channel = typeof target === 'string' ? target : target.target;
     this._checkChannel(channel, false);
+    if (typeof target !== 'string') {
+      messagingPolicyTool.warnUsed('pubsub', target, 'writer');
+    }
     const message = this._wire(input);
     await this._run('publish', () => this.send(this._wirePrefix() + channel, message));
     pubsubMetrics.published(this.name, channel);
-    this._writerOf(channel)();
+    this._writerOf(channel, target)();
+  }
+
+  /**
+   * Declares that the service publishes to the channel, before its first message: the central
+   * application learns of the publisher at start (`@Emit` does it at bootstrap).
+   * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, and `leyyo.core.messaging.not-allowed`
+   * when the service is not among the writers of the channel's policy.
+   */
+  declare(target: MessagingTarget): void {
+    const channel = messagingPolicyTool.nameOf(target);
+    this._checkChannel(channel, false);
+    messagingPolicyTool.checkDeclared('pubsub', target, 'writer');
+    messagingHookTool.declared(
+      pubsubHooks,
+      this._writerEndpoint(channel, messagingPolicyTool.policyOf(target)),
+    );
   }
 
   /**
    * Starts a subscriber of channels and patterns.
    * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.no-channels`,
-   * `leyyo.pubsub.no-patterns` for a pattern on a driver without them.
+   * `leyyo.pubsub.no-patterns` for a pattern on a driver without them, and
+   * `leyyo.core.messaging.not-allowed` when the service is not among the readers of a policy.
    * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async subscribe<D>(options: SubscribeOptions<D>): Promise<Subscription> {
-    const given = typeof options.channels === 'string' ? [options.channels] : [...options.channels];
+    const targets: readonly MessagingTarget[] = Array.isArray(options.channels)
+      ? (options.channels as readonly MessagingTarget[])
+      : [options.channels as MessagingTarget];
+    const given = targets.map((t) => messagingPolicyTool.nameOf(t));
     if (given.length === 0) {
       throw new DeveloperError(
         'leyyo.pubsub.no-channels',
@@ -435,6 +466,9 @@ export abstract class PubsubBase<
     }
     given.forEach((c) => {
       this._checkChannel(c, true);
+    });
+    targets.forEach((t) => {
+      messagingPolicyTool.checkDeclared('pubsub', t, 'reader');
     });
     if (!this.hasPatterns && given.some((c) => c.includes('*'))) {
       throw new DeveloperError(
@@ -457,8 +491,9 @@ export abstract class PubsubBase<
       exact.includes(channel) || matchers.some((m) => m.test(channel));
     // The endpoints of the subscriber, reported to the hooks (`docs/hooks.md` of leyyo/common-mono,
     // section 7): one per channel or pattern; every subscriber gets every message.
-    const readers = given.map((target) => {
+    const readers = given.map((target, index) => {
       const isPattern = target.includes('*');
+      const policy = messagingPolicyTool.policyOf(targets[index] ?? target);
       const endpoint = {
         area: 'pubsub',
         tech: this.tech,
@@ -468,6 +503,7 @@ export abstract class PubsubBase<
         mode: 'broadcast',
         ...(isPattern ? { isPattern } : {}),
         ...(options.reason === undefined ? {} : { reason: options.reason }),
+        ...(policy === undefined ? {} : { policy }),
         own: this._pubsubHooks,
       } as const;
       messagingHookTool.declared(pubsubHooks, endpoint);
@@ -529,20 +565,32 @@ export abstract class PubsubBase<
   protected abstract disconnect(): Promise<void>;
 
   /** The marker of the publisher side of a channel, made on its first publish. */
-  private _writerOf(channel: string): () => void {
+  private _writerOf(channel: string, target: MessagingTarget): () => void {
     let marker = this._pubsubWriters.get(channel);
     if (marker === undefined) {
-      marker = messagingHookTool.observer(pubsubHooks, {
-        area: 'pubsub',
-        tech: this.tech,
-        source: this.name,
-        role: 'writer',
-        target: channel,
-        own: this._pubsubHooks,
-      });
+      marker = messagingHookTool.observer(
+        pubsubHooks,
+        this._writerEndpoint(channel, messagingPolicyTool.policyOf(target)),
+      );
       this._pubsubWriters.set(channel, marker);
     }
     return marker;
+  }
+
+  /** The endpoint of the publisher side of a channel. */
+  private _writerEndpoint(
+    channel: string,
+    policy: MessagingPolicy | undefined,
+  ): MessagingEndpointInput {
+    return {
+      area: 'pubsub',
+      tech: this.tech,
+      source: this.name,
+      role: 'writer',
+      target: channel,
+      ...(policy === undefined ? {} : { policy }),
+      own: this._pubsubHooks,
+    };
   }
 
   private async _stop(running: Running): Promise<void> {

@@ -8,6 +8,7 @@ import {
   stereotypes,
   type AnyClass,
   type IoOptions,
+  type MessagingTarget,
   type UniversalDecorator,
 } from '@leyyo/core';
 import { pubsubs } from './pool.ts';
@@ -20,7 +21,8 @@ export interface PublisherOptions {
 
 /** Options of `@Emit`. */
 export interface EmitSpec {
-  readonly channel: string;
+  /** The channel, by name or by its policy. */
+  readonly channel: MessagingTarget;
   /** The version of the payload's shape; 1 by default. */
   readonly dataVersion?: number;
 }
@@ -101,10 +103,39 @@ export const Publisher = publisherDef.factory(
 /**
  * A method of a `@Publisher` that publishes its first argument to the channel; the second argument
  * takes the headers (`EmitOptions`). Its body is replaced; write `return emitted(data, options)`.
+ * The channel may be given by its policy (`@Emit(EntryChanged)`); the publisher is declared at
+ * bootstrap, and a service outside the policy's writers is refused then.
  */
-export const Emit = emitDef.factory((channel: string, options: { dataVersion?: number } = {}) =>
-  emitDef.decorate({ ...options, channel }),
+export const Emit = emitDef.factory(
+  (channel: MessagingTarget, options: { dataVersion?: number } = {}) =>
+    emitDef.decorate({ ...options, channel }),
 );
+
+/** The publishers of the process. */
+export interface PublisherPool {
+  /**
+   * Declares the channel of every `@Emit` method to its connection, so the central application
+   * learns of the publishers at start. `PubsubHost` calls it at bootstrap, after the connections
+   * open.
+   * @throws {DeveloperError} `leyyo.pubsub.not-found`, `leyyo.core.messaging.not-allowed`.
+   */
+  declare(): void;
+}
+
+class PublisherPoolImpl implements PublisherPool {
+  declare(): void {
+    for (const cls of registry.classesBy(publisherDef)) {
+      const [host] = registry.decoratorsOf(cls, { def: publisherDef });
+      const pubsub = pubsubs.get((host?.options as PublisherOptions | undefined)?.pubsub);
+      for (const entry of registry.decoratorsOf(cls, { def: emitDef })) {
+        pubsub.declare((entry.options as EmitSpec).channel);
+      }
+    }
+  }
+}
+
+/** The publishers of the process. */
+export const publishers: PublisherPool = new PublisherPoolImpl();
 
 /**
  * The body of an `@Emit` method, replaced by `@Publisher`; it takes the method's arguments, so
