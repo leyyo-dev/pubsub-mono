@@ -12,7 +12,6 @@ import {
   sourceHookTool,
   sourceSettings,
   type HookSet,
-  type MessagingCounter,
   type MessagingEndpointInput,
   type MessagingPolicy,
   type MessagingTarget,
@@ -173,19 +172,6 @@ interface Running {
   chain: Promise<void>;
 }
 
-/** An endpoint of a subscriber: a channel or a pattern, with its marker and its counter. */
-interface Reader {
-  matches(channel: string): boolean;
-  readonly mark: () => void;
-  readonly counter: MessagingCounter;
-}
-
-/** The publisher side of a channel: its marker and its counter. */
-interface Writer {
-  readonly mark: () => void;
-  readonly counter: MessagingCounter;
-}
-
 /**
  * A named connection to a pub/sub system: every subscriber receives every message published while
  * it listens, at most once, and nothing is kept for later. Drivers extend it and implement the
@@ -230,7 +216,7 @@ export abstract class PubsubBase<
   private readonly _running = new Set<Running>();
   private _pubsubOpenedAt: number | undefined;
   private _pubsubShared: { readonly area: string; readonly name: string } | undefined;
-  private readonly _pubsubWriters = new Map<string, Writer>();
+  private readonly _pubsubWriters = new Map<string, () => void>();
 
   /**
    * Takes the driver, the name, where the settings come from, what `.native(...)` gave and the
@@ -434,16 +420,9 @@ export abstract class PubsubBase<
       messagingPolicyTool.warnUsed('pubsub', target, 'writer');
     }
     const message = this._wire(input);
-    const writer = this._writerOf(channel, target);
-    try {
-      await this._run('publish', () => this.send(this._wirePrefix() + channel, message));
-    } catch (e) {
-      writer.counter.failed();
-      throw e;
-    }
+    await this._run('publish', () => this.send(this._wirePrefix() + channel, message));
     pubsubMetrics.published(this.name, channel);
-    writer.mark();
-    writer.counter.done();
+    this._writerOf(channel, target)();
   }
 
   /**
@@ -533,7 +512,6 @@ export abstract class PubsubBase<
           ? (channel: string): boolean => matchers[patterns.indexOf(target)]?.test(channel) === true
           : (channel: string): boolean => channel === target,
         mark: messagingHookTool.observer(pubsubHooks, endpoint),
-        counter: messagingHookTool.counter(pubsubHooks, endpoint),
       };
     });
     const single = readers.length === 1 ? readers[0] : undefined;
@@ -560,9 +538,7 @@ export abstract class PubsubBase<
               }
             }
           }
-          running.chain = running.chain.then(() =>
-            this._handle(channel, wire, options.handler, single, readers),
-          );
+          running.chain = running.chain.then(() => this._handle(channel, wire, options.handler));
         },
       }),
     );
@@ -588,18 +564,17 @@ export abstract class PubsubBase<
   /** Closes the connection; listeners are stopped already. */
   protected abstract disconnect(): Promise<void>;
 
-  /** The marker and the counter of the publisher side of a channel, made on its first publish. */
-  private _writerOf(channel: string, target: MessagingTarget): Writer {
-    let writer = this._pubsubWriters.get(channel);
-    if (writer === undefined) {
-      const endpoint = this._writerEndpoint(channel, messagingPolicyTool.policyOf(target));
-      writer = {
-        mark: messagingHookTool.observer(pubsubHooks, endpoint),
-        counter: messagingHookTool.counter(pubsubHooks, endpoint),
-      };
-      this._pubsubWriters.set(channel, writer);
+  /** The marker of the publisher side of a channel, made on its first publish. */
+  private _writerOf(channel: string, target: MessagingTarget): () => void {
+    let marker = this._pubsubWriters.get(channel);
+    if (marker === undefined) {
+      marker = messagingHookTool.observer(
+        pubsubHooks,
+        this._writerEndpoint(channel, messagingPolicyTool.policyOf(target)),
+      );
+      this._pubsubWriters.set(channel, marker);
     }
-    return writer;
+    return marker;
   }
 
   /** The endpoint of the publisher side of a channel. */
@@ -656,8 +631,6 @@ export abstract class PubsubBase<
     channel: string,
     wire: WireMessage,
     handler: (message: PubsubMessage<D>) => Promise<void>,
-    single: Reader | undefined,
-    readers: readonly Reader[],
   ): Promise<void> {
     let message: PubsubMessage<D>;
     try {
@@ -670,7 +643,6 @@ export abstract class PubsubBase<
     } catch (e) {
       log.error('a pub/sub message is not JSON', e, { channel });
       pubsubMetrics.received(this.name, channel, 'invalid');
-      this._count(channel, false, single, readers);
       return;
     }
     const startedAt = performance.now();
@@ -698,36 +670,6 @@ export abstract class PubsubBase<
       log.error('a pub/sub message could not be handled', e, { channel });
     }
     pubsubMetrics.received(this.name, channel, result, (performance.now() - startedAt) / 1000);
-    this._count(channel, result === 'ok', single, readers);
-  }
-
-  /**
-   * Counts a received message in the stats of its endpoints: the one of a single channel or
-   * pattern, or every one it matches.
-   */
-  private _count(
-    channel: string,
-    isDone: boolean,
-    single: Reader | undefined,
-    readers: readonly Reader[],
-  ): void {
-    if (single !== undefined) {
-      this._countOne(single.counter, isDone);
-      return;
-    }
-    for (const reader of readers) {
-      if (reader.matches(channel)) {
-        this._countOne(reader.counter, isDone);
-      }
-    }
-  }
-
-  private _countOne(counter: MessagingCounter, isDone: boolean): void {
-    if (isDone) {
-      counter.done();
-    } else {
-      counter.failed();
-    }
   }
 
   /** The channel prefix on the wire, with its dot; empty without one. */
