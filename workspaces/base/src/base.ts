@@ -6,6 +6,7 @@ import {
   DeveloperError,
   logger,
   messaging,
+  messagingCommandTool,
   messagingHookTool,
   messagingPolicyTool,
   propagation,
@@ -14,6 +15,7 @@ import {
   type HookSet,
   type MessagingEndpointInput,
   type MessagingPolicy,
+  type MessagingReaderCommand,
   type MessagingTarget,
   type SourceSettings,
 } from '@leyyo/core';
@@ -54,6 +56,10 @@ export interface PubsubBaseLeyyo<O> {
   options(): O;
   /** What `.native(...)` gave the driver; `undefined` without it. */
   readonly library: unknown;
+  /** Pauses the subscribers the command of the hub names (`docs/hooks.md` 7.4 of leyyo/common-mono). */
+  pauseReaders(command: MessagingReaderCommand): Promise<void>;
+  /** Resumes the subscribers the command names that no other pause holds. */
+  resumeReaders(command: MessagingReaderCommand): Promise<void>;
 }
 
 /** A message to publish. */
@@ -167,9 +173,15 @@ const plain = (value: unknown): unknown => {
 };
 
 interface Running {
-  /** Set once the driver listens; messages may come before. */
+  /** Set once the driver listens; messages may come before. `undefined` while paused. */
   listener: WireListener | undefined;
   chain: Promise<void>;
+  /** The endpoints of the subscription, one per channel or pattern; the hub names them. */
+  readonly endpoints: readonly MessagingEndpointInput[];
+  /** Starts listening, at subscribe and again on a resume. */
+  readonly start: () => Promise<WireListener>;
+  /** Whether a command of the hub paused it. */
+  isPaused: boolean;
 }
 
 /**
@@ -254,7 +266,12 @@ export abstract class PubsubBase<
    * @internal
    */
   get $leyyo(): PubsubBaseLeyyo<O> {
-    this._pubsubLeyyo ??= { options: () => this.resolved(), library: this._pubsubLibrary };
+    this._pubsubLeyyo ??= {
+      options: () => this.resolved(),
+      library: this._pubsubLibrary,
+      pauseReaders: (command) => this._pauseReaders(command),
+      resumeReaders: (command) => this._resumeReaders(command),
+    };
     return this._pubsubLeyyo;
   }
 
@@ -491,6 +508,7 @@ export abstract class PubsubBase<
       exact.includes(channel) || matchers.some((m) => m.test(channel));
     // The endpoints of the subscriber, reported to the hooks (`docs/hooks.md` of leyyo/common-mono,
     // section 7): one per channel or pattern; every subscriber gets every message.
+    const endpoints: MessagingEndpointInput[] = [];
     const readers = given.map((target, index) => {
       const isPattern = target.includes('*');
       const policy = messagingPolicyTool.policyOf(targets[index] ?? target);
@@ -507,6 +525,7 @@ export abstract class PubsubBase<
         own: this._pubsubHooks,
       } as const;
       messagingHookTool.declared(pubsubHooks, endpoint);
+      endpoints.push(endpoint);
       return {
         matches: isPattern
           ? (channel: string): boolean => matchers[patterns.indexOf(target)]?.test(channel) === true
@@ -515,33 +534,51 @@ export abstract class PubsubBase<
       };
     });
     const single = readers.length === 1 ? readers[0] : undefined;
-    const running: Running = { listener: undefined, chain: Promise.resolve() };
-    running.listener = await this._run('subscribe', () =>
-      this.listen({
-        channels: exact.map((c) => this._wirePrefix() + c),
-        patterns: patterns.map((p) => this._wirePrefix() + p),
-        onMessage: (wireChannel, wire) => {
-          if (!wireChannel.startsWith(this._wirePrefix())) {
-            return;
-          }
-          const channel = wireChannel.slice(this._wirePrefix().length);
-          if (!isMatch(channel)) {
-            return;
-          }
-          // One channel or pattern (the usual case): the message is its own, no second match.
-          if (single !== undefined) {
-            single.mark();
-          } else {
-            for (const reader of readers) {
-              if (reader.matches(channel)) {
-                reader.mark();
+    // Messages are handled one after the other, in the order they came, also across a pause.
+    const running: Running = {
+      listener: undefined,
+      chain: Promise.resolve(),
+      endpoints,
+      isPaused: false,
+      start: () =>
+        this._run('subscribe', () =>
+          this.listen({
+            channels: exact.map((c) => this._wirePrefix() + c),
+            patterns: patterns.map((p) => this._wirePrefix() + p),
+            onMessage: (wireChannel, wire) => {
+              if (!wireChannel.startsWith(this._wirePrefix())) {
+                return;
               }
-            }
-          }
-          running.chain = running.chain.then(() => this._handle(channel, wire, options.handler));
-        },
-      }),
-    );
+              const channel = wireChannel.slice(this._wirePrefix().length);
+              if (!isMatch(channel)) {
+                return;
+              }
+              // One channel or pattern (the usual case): the message is its own, no second match.
+              if (single !== undefined) {
+                single.mark();
+              } else {
+                for (const reader of readers) {
+                  if (reader.matches(channel)) {
+                    reader.mark();
+                  }
+                }
+              }
+              running.chain = running.chain.then(() =>
+                this._handle(channel, wire, options.handler),
+              );
+            },
+          }),
+        ),
+    };
+    // The hub may pause the subscriber (unsubscribe) and resume it (subscribe again); it starts
+    // paused when a pause holds.
+    const held = this._pauseOf(running);
+    if (held === undefined) {
+      running.listener = await running.start();
+    } else {
+      running.isPaused = true;
+      this._tellPaused(running, held, true);
+    }
     this._running.add(running);
     return {
       channels: given,
@@ -551,6 +588,86 @@ export abstract class PubsubBase<
         }
       },
     };
+  }
+
+  /** The pause of the hub that holds one of the subscription's endpoints, when one does. */
+  private _pauseOf(running: Running): MessagingReaderCommand | undefined {
+    for (const endpoint of running.endpoints) {
+      const held = messagingCommandTool.pauseOf('pubsub', endpoint);
+      if (held !== undefined) {
+        return held;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Unsubscribes the subscriptions the command names; one of several channels or patterns pauses as
+   * a whole. Messages published while it is paused are never delivered to it (at most once).
+   */
+  private async _pauseReaders(command: MessagingReaderCommand): Promise<void> {
+    for (const running of [...this._running]) {
+      if (
+        running.isPaused ||
+        !running.endpoints.some((e) => messagingCommandTool.matches(command, e))
+      ) {
+        continue;
+      }
+      running.isPaused = true;
+      const listener = running.listener;
+      running.listener = undefined;
+      await listener?.stop();
+      this._tellPaused(running, command, true);
+    }
+  }
+
+  /** Subscribes again the paused subscriptions the command names, when no other pause holds them. */
+  private async _resumeReaders(command: MessagingReaderCommand): Promise<void> {
+    for (const running of [...this._running]) {
+      if (
+        !running.isPaused ||
+        !running.endpoints.some((e) => messagingCommandTool.matches(command, e)) ||
+        this._pauseOf(running) !== undefined
+      ) {
+        continue;
+      }
+      running.isPaused = false;
+      let listener: WireListener;
+      try {
+        listener = await running.start();
+      } catch (e) {
+        // Still paused: a later resume tries again.
+        running.isPaused = true;
+        throw e;
+      }
+      // Stopped or paused again meanwhile: the subscription, the connection or a pause came first.
+      if (!this._isWanted(running)) {
+        await listener.stop();
+        continue;
+      }
+      running.listener = listener;
+      this._tellPaused(running, command, false);
+    }
+  }
+
+  /** Whether a subscription still runs and is not paused; read anew after an await. */
+  private _isWanted(running: Running): boolean {
+    return this._running.has(running) && !running.isPaused;
+  }
+
+  /** Reports the new state of every endpoint of a subscription. */
+  private _tellPaused(running: Running, command: MessagingReaderCommand, isPaused: boolean): void {
+    const change = {
+      ...(command.reason === undefined ? {} : { reason: command.reason }),
+      ...(command.by === undefined ? {} : { by: command.by }),
+    };
+    for (const endpoint of running.endpoints) {
+      if (isPaused) {
+        messagingHookTool.paused(pubsubHooks, endpoint, change);
+      } else {
+        messagingHookTool.resumed(pubsubHooks, endpoint, change);
+      }
+    }
   }
 
   /** Opens the connection of the driver; does nothing when it is open. `connect` calls it. */

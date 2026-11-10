@@ -170,6 +170,19 @@ export const EntryChanged = {
   `leyyo.core.messaging.not-allowed`; a message published outside it still goes, with one warning.
 - The endpoint records carry the policy, and `isOutsidePolicy` when the service is outside it.
 
+### Pausing subscribers
+
+With `MESSAGING_COMMANDS=pubsub` the subscribers take the pause and resume of the hub
+(`pubsub.pause-reader`, `pubsub.resume-reader`; leyyo/common-mono's `docs/hooks.md`, section 7.4).
+A command names subscribers by `service`, `pod`, `source` (the connection) and `target` (a channel
+or a pattern, as its endpoint reports it); a subscription of several channels or patterns pauses
+as a whole, by unsubscribing, and subscribes again on a resume. A pod takes the pauses that hold
+when it starts, and a subscriber subscribed later starts paused when one holds. The new state goes
+up as `pubsub.endpoint-paused` and `pubsub.endpoint-resumed`, with the command's `reason` and `by`.
+
+Pub/sub keeps nothing: messages published while a subscriber is paused are never delivered to it,
+not even after the resume. Use a broker when a pause must not lose messages.
+
 ## Tests
 
 `@leyyo/pubsub/testing` has `PubsubMemory` for tests of code that publishes or subscribes

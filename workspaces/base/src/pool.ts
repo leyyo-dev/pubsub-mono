@@ -4,6 +4,7 @@ import {
   type HookTransport,
   type HookAddOptions,
   testResets,
+  messagingCommandTool,
 } from '@leyyo/core';
 import { PUBSUB_DEFAULT_NAME, type PubsubBase } from './base.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
@@ -126,6 +127,17 @@ export class PubsubPoolImpl implements PubsubPool {
 
 /** The pub/sub connections of the process: `pubsubs.get('main')`. */
 export const pubsubs: PubsubPool = new PubsubPoolImpl();
+
+// The subscribers of every connection take the pause and resume of the hub, when
+// MESSAGING_COMMANDS names `pubsub` (leyyo/common-mono `docs/hooks.md`, section 7.4).
+messagingCommandTool.register('pubsub', {
+  pause: async (command) => {
+    await Promise.all(pubsubs.list().map((p) => p.$leyyo.pauseReaders(command)));
+  },
+  resume: async (command) => {
+    await Promise.all(pubsubs.list().map((p) => p.$leyyo.resumeReaders(command)));
+  },
+});
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.pubsub.pubsubs', () => {

@@ -408,4 +408,41 @@ describe('[10.2] endpoints', () => {
     messagingHookTool.$testReset();
     messagingPolicyTool.$testReset();
   });
+
+  it('[10.2.4] a command of the hub pauses a subscriber and a resume subscribes it again; messages of the pause are lost', async () => {
+    const changes: string[] = [];
+    pubsubs.hook({
+      endpointPaused: (e) => void changes.push(`paused ${e.target} ${e.change?.reason ?? ''}`),
+      endpointResumed: (e) => void changes.push(`resumed ${e.target} ${e.change?.by ?? ''}`),
+    });
+    const db = PubsubMemory.create('pausing').configure({}).attach();
+    await db.connect();
+    const got: number[] = [];
+    const subscription = await db.subscribe({
+      channels: ['orders.order-created', 'payments.*'],
+      handler: (message) => {
+        got.push((message.data as { id: number }).id);
+        return Promise.resolve();
+      },
+    });
+    await db.$leyyo.pauseReaders({ target: 'payments.*', reason: 'downstream is down' });
+    await db.$leyyo.pauseReaders({ target: 'payments.*' });
+    await db.publish('orders.order-created', { data: { id: 1 } });
+    await db.drain();
+    await db.$leyyo.resumeReaders({ source: 'another-pubsub' });
+    await db.$leyyo.resumeReaders({ source: 'pausing', by: 'ops' });
+    await db.publish('orders.order-created', { data: { id: 2 } });
+    await db.drain();
+    await flush();
+    expect(got).toEqual([2]);
+    expect(changes).toEqual([
+      'paused orders.order-created downstream is down',
+      'paused payments.* downstream is down',
+      'resumed orders.order-created ops',
+      'resumed payments.* ops',
+    ]);
+    await subscription.stop();
+    await db.close();
+    messagingHookTool.$testReset();
+  });
 });
