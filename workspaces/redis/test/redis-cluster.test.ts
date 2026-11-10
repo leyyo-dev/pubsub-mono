@@ -5,7 +5,7 @@ import { pubsubSuite } from '@leyyo/pubsub/testing';
 import { PubsubRedis } from '@leyyo/pubsub-redis';
 
 // Runs against a real cluster when PUBSUB_REDIS_CLUSTER_URL is set (a node of it, e.g.
-// `redis://localhost:7000`); skipped otherwise. Nodes are reached on 127.0.0.1 at the port they
+// `redis://localhost:17000`, the local my-redis-cluster); skipped otherwise. Nodes are reached on 127.0.0.1 at the port they
 // announce, as a cluster in Docker on a developer machine needs.
 const url = process.env['PUBSUB_REDIS_CLUSTER_URL'];
 
