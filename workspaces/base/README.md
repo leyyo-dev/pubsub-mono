@@ -101,6 +101,10 @@ A hook is attached at three levels (`docs/hooks.md` of leyyo/common-mono, sectio
   it, and at the first publish to a channel (`role: 'writer'`). Each is sent once per process and
   endpoint, again every 7 days (an observed one only when it was used since).
 - A publisher is declared at bootstrap for every `@Emit` method, or by `pubsub.declare(channel)`.
+- `endpointStats` (`pubsub.endpoint-stats`): every 5 minutes, per channel or pattern of a
+  subscriber and per channel published to, what happened since the last stats (`done`, `failed`,
+  `lastAt`); a message that is not JSON counts as failed. No `deadLettered` (pub/sub keeps no dead
+  letters) and no `lag` (nothing waits); nothing when nothing happened.
 - Hooks run after the work, never awaited by it; a failing hook is logged and dropped. Nothing is
   built while no hook is attached. Only the application attaches (`attachGuard`). Memory
   connections report too.

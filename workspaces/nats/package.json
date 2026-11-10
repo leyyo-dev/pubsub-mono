@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-nats",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "The NATS driver of the Leyyo pub/sub, through the official NATS client",
   "keywords": [
     "leyyo",
@@ -54,11 +54,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.144",
+    "@leyyo/core": "^4.1.145",
     "@leyyo/pubsub": "^0.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.144",
+    "@leyyo/core": "^4.1.145",
     "@leyyo/pubsub": "*"
   },
   "dependencies": {

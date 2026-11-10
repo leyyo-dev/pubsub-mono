@@ -408,4 +408,57 @@ describe('[10.2] endpoints', () => {
     messagingHookTool.$testReset();
     messagingPolicyTool.$testReset();
   });
+
+  it('[10.2.3] the stats count what was handled and failed per channel and pattern, and what was published', async () => {
+    const stats: object[] = [];
+    pubsubs.hook({ endpointStats: (e) => void stats.push(e) });
+    const db = PubsubMemory.create('stats').configure({}).attach();
+    await db.connect();
+    const subscription = await db.subscribe({
+      channels: ['orders.order-created', 'payments.*'],
+      handler: (m) => {
+        const { id } = m.data as { id: number };
+        return id === 3 ? Promise.reject(new Error('handler failed')) : Promise.resolve();
+      },
+    });
+    for (const id of [1, 2, 3]) {
+      await db.publish('orders.order-created', { data: { id } });
+    }
+    await db.publish('payments.payment-taken', { data: { id: 4 } });
+    await db.drain();
+    await messagingHookTool.$testStats();
+    await flush();
+    expect(stats).toHaveLength(4);
+    expect(stats).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'reader',
+          target: 'orders.order-created',
+          kind: 'stats',
+          stats: expect.objectContaining({ done: 2, failed: 1, deadLettered: 0 }) as unknown,
+        }),
+        expect.objectContaining({
+          role: 'reader',
+          target: 'payments.*',
+          stats: expect.objectContaining({ done: 1, failed: 0 }) as unknown,
+        }),
+        expect.objectContaining({
+          role: 'writer',
+          target: 'orders.order-created',
+          stats: expect.objectContaining({ done: 3, failed: 0 }) as unknown,
+        }),
+        expect.objectContaining({
+          role: 'writer',
+          target: 'payments.payment-taken',
+          stats: expect.objectContaining({ done: 1, failed: 0 }) as unknown,
+        }),
+      ]),
+    );
+    for (const e of stats) {
+      expect(e).not.toHaveProperty('stats.lag');
+    }
+    await subscription.stop();
+    await db.close();
+    messagingHookTool.$testReset();
+  });
 });
