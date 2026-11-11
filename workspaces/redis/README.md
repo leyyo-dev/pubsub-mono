@@ -57,9 +57,7 @@ PubsubRedis.create('events')
 It runs on one Redis server (or Sentinel) only: pub/sub does not span the shards of a Redis
 Cluster, and a proxy (Twemproxy) does not pass it. A shared cache connection set up with
 `.cluster()` or `.proxy()`, or a server that answers as a cluster node or a proxy, is the
-developer error `leyyo.cache.redis.not-single-server` of `@leyyo/cache-redis` at the start. Before
-a connection of its own opens, a probe (RESP2, no client info, no reconnects) asks the server, so a
-proxy that refuses node-redis's handshake fails at once instead of reconnecting forever.
+developer error `leyyo.cache.redis.not-single-server` of `@leyyo/cache-redis` at the start. Its own connection is set up with `.singleServer(...)` of `@leyyo/cache-redis`, which asks the server before it opens, so a proxy that refuses node-redis's handshake fails at once instead of reconnecting forever; a shared cache connection set up as one server asks its own server the same way (`leyyo.cache.redis.wrong-topology`).
 
 <!-- lists:start -->
 

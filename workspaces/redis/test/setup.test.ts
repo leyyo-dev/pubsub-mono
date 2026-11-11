@@ -117,7 +117,7 @@ describe('[3.5] servers that are not a single one', () => {
   });
 
   it.skipIf(clusterUrl === undefined)(
-    '[3.5.3] a shared cache connection on a cluster node, set up without .cluster(), stops the start',
+    '[3.5.3] a shared cache connection on a cluster node, set up without .cluster(), fails its own open and stops the start',
     async () => {
       const root = CacheRedis.create('plain')
         .configure({ url: clusterUrl ?? '' })
@@ -127,11 +127,11 @@ describe('[3.5] servers that are not a single one', () => {
         .attach();
       try {
         await expect(redis.connect()).rejects.toMatchObject({
-          code: 'leyyo.cache.redis.not-single-server',
-          params: { area: 'pubsub', connection: 'main', topology: 'cluster' },
+          code: 'leyyo.cache.redis.wrong-topology',
+          params: { cache: 'plain', server: 'cluster' },
         });
-        // The shared connection stays its own host's.
-        expect(root.isConnected).toBe(true);
+        // The shared connection found out itself, before it opened.
+        expect(root.isConnected).toBe(false);
       } finally {
         await root.close();
       }
