@@ -129,7 +129,7 @@ export class PubsubPoolImpl implements PubsubPool {
 export const pubsubs: PubsubPool = new PubsubPoolImpl();
 
 // The subscribers of every connection take the pause and resume of the hub, when
-// MESSAGING_COMMANDS names `pubsub` (leyyo/common-mono `docs/hooks.md`, section 7.4).
+// HUB_MESSAGING_COMMANDS (of `@leyyo/app-hub`) names `pubsub` (leyyo/common-mono `docs/hooks.md`, section 7.4).
 messagingCommandTool.register('pubsub', {
   pause: async (command) => {
     await Promise.all(pubsubs.list().map((p) => p.$leyyo.pauseReaders(command)));
