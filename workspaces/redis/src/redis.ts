@@ -2,11 +2,10 @@ import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   CacheRedis,
-  createCluster,
+  redisSingleServer,
   type CacheRedisSetup,
   type RedisClient,
-  type RedisClusterClient,
-  type RedisClusterOptions,
+  type SingleServerUser,
 } from '@leyyo/cache-redis';
 import {
   PubsubBase,
@@ -23,14 +22,10 @@ import { redisEnvelope } from './redis-envelope.ts';
 /** The options of node-redis's `createClient`, as `@leyyo/cache-redis` takes them. */
 export type RedisClientOptions = Parameters<CacheRedisSetup['native']>[0];
 
-/**
- * The library's own options of `.native(...)`: those of node-redis's `createClient` for a single
- * server, and those of `createCluster` for a cluster (`nodeAddressMap`, `defaults`, ...; its root
- * node is the `url` of the options).
- */
+/** The library's own options of `.native(...)`: those of node-redis's `createClient`. */
 export interface PubsubRedisNative {
+  /** The options of node-redis's `createClient` for a connection of its own. */
   readonly client?: RedisClientOptions;
-  readonly cluster?: Omit<RedisClusterOptions, 'rootNodes'>;
 }
 
 /**
@@ -44,9 +39,8 @@ export class PubsubRedisSetup extends PubsubSetup<
   PubsubRedisNative
 > {}
 
-/** The connections of a single server. */
-interface Single {
-  readonly kind: 'single';
+/** The connections of the server. */
+interface Connections {
   /** Publishes: the client of the cache connection, shared or own. */
   readonly root: CacheRedis;
   readonly isOwned: boolean;
@@ -54,26 +48,21 @@ interface Single {
   readonly subscriber: RedisClient;
 }
 
-/** The client of a cluster. */
-interface Cluster {
-  readonly kind: 'cluster';
-  readonly cluster: RedisClusterClient;
-}
-
 const log = logger.named('leyyo.pubsub.redis');
 
 /**
  * A pub/sub connection on Redis through the node-redis of `@leyyo/cache-redis`:
  * `PubsubRedis.create().configure(PUBSUB_REDIS_CONFIG).attach()` reads `PUBSUB_REDIS_*`,
- * `.configure({ url })` takes the options. On a single server it publishes on a `CacheRedis` (an
- * attached one with the same `url` and `prefix` and no `.native(...)`, or one of its own) and
- * listens on a copy of its client. With `isCluster` it uses sharded channels (`SPUBLISH` /
- * `SSUBSCRIBE`) of the cluster that `url` is a node of: a channel lives on the shard of its slot,
- * and there are no patterns. Messages travel as a JSON envelope with their headers.
+ * `.configure({ url })` takes the options. It publishes on a `CacheRedis` (an attached one with
+ * the same `url` and `prefix` and no `.native(...)`, or one of its own) and listens on a copy of
+ * its client. It runs on one Redis server (or Sentinel) only: pub/sub does not span the shards of
+ * a Redis Cluster, and a proxy does not pass it, so either is the developer error
+ * `leyyo.cache.redis.not-single-server` when the connection opens. Messages travel as a JSON
+ * envelope with their headers.
  */
-export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, PubsubRedisOptions> {
+export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
   private readonly _library: PubsubRedisNative;
-  private _connected: Single | Cluster | undefined;
+  private _connected: Connections | undefined;
 
   /** The setup of a Redis pub/sub connection. */
   static create(name?: string): PubsubRedisSetup {
@@ -94,18 +83,13 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
     this._library = library ?? {};
   }
 
-  /** Sharded channels of a cluster have no patterns. */
-  override get hasPatterns(): boolean {
-    return this.resolved().isCluster !== true;
-  }
-
   /**
-   * The client that publishes, or the cluster client.
+   * The client that publishes.
    * @throws {DeveloperError} `leyyo.pubsub.not-open` before `connect`.
    */
-  get native(): RedisClient | RedisClusterClient {
-    const connected = this._ready();
-    return connected.kind === 'cluster' ? connected.cluster : connected.root.native;
+  get native(): RedisClient {
+    // Without .cluster() or .proxy() the client of the cache connection is a single server's.
+    return this._ready().root.native as RedisClient;
   }
 
   /** Whether the connections are ready. */
@@ -114,71 +98,65 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
     if (connected === undefined) {
       return false;
     }
-    return connected.kind === 'cluster'
-      ? connected.cluster.isReady
-      : connected.root.isConnected && connected.subscriber.isReady;
+    return connected.root.isConnected && connected.subscriber.isReady;
   }
 
   /**
-   * Opens the connections: on a single server it shares an attached cache connection with the
-   * same parameters or opens one of its own, then a copy of its client to listen on; on a cluster
-   * the cluster client, which finds the nodes from `url`.
+   * Opens the connections: shares an attached cache connection with the same parameters or opens
+   * one of its own, checks that its server is a single one, then opens a copy of its client to
+   * listen on.
    * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
-   * {DeveloperError} `leyyo.pubsub.ambiguous-share` when several cache connections match.
+   * {DeveloperError} `leyyo.pubsub.ambiguous-share` when several cache connections match,
+   * `leyyo.cache.redis.not-single-server` when the server is a Redis Cluster or a proxy (the
+   * shared connection's `.cluster()` / `.proxy()`, or what the server answers).
    */
   protected async open(): Promise<void> {
     if (this._connected !== undefined) {
       return;
     }
-    const { url, prefix, isCluster } = this.resolved();
-    if (isCluster === true) {
-      this._connected = { kind: 'cluster', cluster: await this._openCluster(url) };
-      return;
-    }
+    const { url, prefix } = this.resolved();
     const setup = CacheRedis.create(this.name).configure({ url, prefix });
     const given = this._library.client;
     const own = (given === undefined ? setup : setup.native(given)).$leyyo.build();
     const attached = cache.list().filter((c): c is CacheRedis => c instanceof CacheRedis);
     const shared = this.shareOf(own, attached, 'cache');
+    const user = { area: 'pubsub', name: this.name };
+    if (shared !== undefined) {
+      // What the setup says comes first, before anything connects: pub/sub does not span the
+      // shards of a cluster, and a proxy does not pass it.
+      redisSingleServer.assertShareable(shared, user);
+    } else {
+      await this._probe(url, prefix, user);
+    }
     const root = shared ?? own;
     // A shared connection may not be open yet when this host starts first; opening it again is
     // nothing, and its own host closes it.
     await root.connect();
-    const client = root.native;
-    if ('masters' in client) {
-      throw new DeveloperError(
-        'leyyo.pubsub.cluster-cache',
-        'A pub/sub connection on one server cannot share a cache connection of a Redis Cluster',
-        {
-          pubsub: this.name,
-          hint: 'The shared cache connection is a Redis Cluster (.cluster()); a pub/sub connection on one server would listen on a copy of its client, which has no plain channels on a cluster.',
-          fix: 'Set isCluster on the pub/sub connection (PUBSUB_REDIS_IS_CLUSTER=true, or .configure({ url, isCluster: true })) so it uses the sharded channels of the cluster.',
-        },
-      );
-    }
-    const subscriber = client.duplicate();
-    this._watch(subscriber);
+    let subscriber: RedisClient | undefined;
     try {
+      // The connection is set up as a single server (checked above), so its client is a single
+      // one; a shared one is asked what it is (an own one was probed).
+      const client = root.native as RedisClient;
+      if (shared !== undefined) {
+        await redisSingleServer.verify(client, user);
+      }
+      subscriber = client.duplicate();
+      this._watch(subscriber);
       await subscriber.connect();
     } catch (e) {
+      subscriber?.destroy();
       if (shared === undefined) {
         await own.close();
       }
       throw e;
     }
-    this._connected = { kind: 'single', root, isOwned: shared === undefined, subscriber };
+    this._connected = { root, isOwned: shared === undefined, subscriber };
   }
 
   protected async disconnect(): Promise<void> {
     const connected = this._connected;
     this._connected = undefined;
     if (connected === undefined) {
-      return;
-    }
-    if (connected.kind === 'cluster') {
-      if (connected.cluster.isOpen) {
-        await connected.cluster.close();
-      }
       return;
     }
     if (connected.subscriber.isOpen) {
@@ -192,26 +170,15 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
   }
 
   protected async sendPing(): Promise<void> {
-    const connected = this._ready();
-    if (connected.kind === 'cluster') {
-      await connected.cluster.sendCommand(undefined, true, ['PING']);
-    } else {
-      await connected.root.native.ping();
-    }
+    await this.native.ping();
   }
 
   protected async send(channel: string, message: WireMessage): Promise<void> {
-    const connected = this._ready();
-    const text = redisEnvelope.pack(message);
-    if (connected.kind === 'cluster') {
-      await connected.cluster.sPublish(channel, text);
-    } else {
-      await connected.root.native.publish(channel, text);
-    }
+    await this.native.publish(channel, redisEnvelope.pack(message));
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
-    const connected = this._ready();
+    const { subscriber } = this._ready();
     const listener = (text: string, channel: string): void => {
       const message = redisEnvelope.unpack(text);
       if (message === undefined) {
@@ -221,18 +188,6 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
       options.onMessage(channel, message);
     };
     const channels = [...options.channels];
-    if (connected.kind === 'cluster') {
-      const { cluster } = connected;
-      await cluster.sSubscribe(channels, listener);
-      return {
-        stop: async () => {
-          if (cluster.isOpen) {
-            await cluster.sUnsubscribe(channels, listener);
-          }
-        },
-      };
-    }
-    const { subscriber } = connected;
     // Redis's * matches dots too; the base keeps only the channels of one segment.
     const patterns = [...options.patterns];
     if (channels.length > 0) {
@@ -256,32 +211,32 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
     };
   }
 
-  /** Opens the cluster client with `url` as its root node and its user for every node. */
-  private async _openCluster(url: string): Promise<RedisClusterClient> {
-    const { username, password } = new URL(url);
-    const given = this._library.cluster;
-    const cluster: RedisClusterClient = createCluster({
-      ...given,
-      rootNodes: [{ url }],
-      defaults: {
-        ...given?.defaults,
-        ...(username === '' ? {} : { username: decodeURIComponent(username) }),
-        ...(password === '' ? {} : { password: decodeURIComponent(password) }),
-        disableOfflineQueue: true,
-      },
-    });
-    cluster.on('error', (e: unknown) => {
-      log.warn('redis cluster connection failed', e instanceof Error ? e : undefined, {
-        pubsub: this.name,
-      });
-    });
+  /**
+   * Asks the server of its own connection what it is, before that connection opens. node-redis
+   * opens a connection with `HELLO` (RESP3) and `CLIENT SETINFO`; a proxy such as Twemproxy closes
+   * the socket on them, and node-redis reconnects forever, so the start would hang instead of
+   * failing. The probe is set up as `.proxy()` (RESP2, no client info) and does not reconnect, so
+   * it talks to a single server, a cluster node and a proxy alike, once.
+   * @throws {DeveloperError} `leyyo.cache.redis.not-single-server` for a cluster node or a proxy.
+   */
+  private async _probe(
+    url: string,
+    prefix: string | undefined,
+    user: SingleServerUser,
+  ): Promise<void> {
+    const library = this._library.client;
+    const probe = CacheRedis.create(this.name)
+      .configure({ url, prefix })
+      .native({ ...library, socket: { ...library?.socket, reconnectStrategy: false } })
+      .proxy()
+      .$leyyo.build();
     try {
-      await cluster.connect();
-    } catch (e) {
-      cluster.destroy();
-      throw e;
+      await probe.connect();
+      // A probe set up as .proxy() is a single client.
+      await redisSingleServer.verify(probe.native as RedisClient, user);
+    } finally {
+      await probe.close();
     }
-    return cluster;
   }
 
   /** Logs the errors of a client instead of letting them crash the process. */
@@ -293,7 +248,7 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
     });
   }
 
-  private _ready(): Single | Cluster {
+  private _ready(): Connections {
     if (this._connected === undefined) {
       throw new DeveloperError(
         'leyyo.pubsub.not-open',

@@ -7,15 +7,9 @@ export const PUBSUB_REDIS_CONFIG = 'leyyo.pubsub.redis.PubsubRedisConfig';
 
 /**
  * The options of a Redis pub/sub connection: those of the connection of `@leyyo/cache-redis` it
- * runs on (`url`, `prefix`), the channel prefix and whether the server is a cluster.
+ * runs on (`url`, `prefix`) and the channel prefix.
  */
-export interface PubsubRedisOptions extends CacheRedisOptions, PubsubOptions {
-  /**
-   * A Redis Cluster: `url` is one of its nodes (its user and password are every node's), and
-   * channels are sharded (`SPUBLISH` / `SSUBSCRIBE`), without patterns; off when missing.
-   */
-  readonly isCluster?: boolean | undefined;
-}
+export interface PubsubRedisOptions extends CacheRedisOptions, PubsubOptions {}
 
 /**
  * The config of a Redis pub/sub connection, `PUBSUB_REDIS_*`, read only when a connection uses it
@@ -27,6 +21,4 @@ export interface PubsubRedisOptions extends CacheRedisOptions, PubsubOptions {
 export class PubsubRedisConfig extends CacheRedisConfig implements PubsubRedisOptions {
   /** `PUBSUB_REDIS_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
   @Field('text | undefined') channelPrefix: string | undefined;
-  /** `PUBSUB_REDIS_IS_CLUSTER`: the server is a Redis Cluster; off when missing. */
-  @Field('boolean | undefined') isCluster: boolean | undefined;
 }

@@ -52,16 +52,14 @@ describe('[3.4] config and sharing (dsr.5)', () => {
     vi.stubEnv('CACHE_REDIS_PREFIX', 'svc');
     vi.stubEnv('PUBSUB_REDIS_URL', 'redis://events:6379/0');
     vi.stubEnv('PUBSUB_REDIS_CHANNEL_PREFIX', 'dev');
-    vi.stubEnv('PUBSUB_REDIS_IS_CLUSTER', 'true');
     const redis = PubsubRedis.create().configure(PUBSUB_REDIS_CONFIG).attach();
     config.load({ sources: [envSource()] });
     expect(redis.$leyyo.options()).toMatchObject({
       url: 'redis://events:6379/0',
       prefix: 'svc',
       channelPrefix: 'dev',
-      isCluster: true,
     });
-    expect(redis.hasPatterns).toBe(false);
+    expect(redis.hasPatterns).toBe(true);
   });
 
   it('[3.4.2] several matching cache connections stop the start', async () => {
@@ -70,4 +68,73 @@ describe('[3.4] config and sharing (dsr.5)', () => {
     const redis = PubsubRedis.create().configure({ url: NOWHERE }).attach();
     await expect(redis.connect()).rejects.toMatchObject({ code: 'leyyo.pubsub.ambiguous-share' });
   });
+
+  it('[3.4.3] a shared cache connection set up as a cluster stops the start', async () => {
+    CacheRedis.create('cluster').configure({ url: NOWHERE }).cluster().attach();
+    const redis = PubsubRedis.create().configure({ url: NOWHERE }).attach();
+    await expect(redis.connect()).rejects.toMatchObject({
+      code: 'leyyo.cache.redis.not-single-server',
+      params: { area: 'pubsub', topology: 'cluster', cache: 'cluster' },
+    });
+  });
+
+  it('[3.4.4] a shared cache connection set up behind a proxy stops the start', async () => {
+    CacheRedis.create('proxy').configure({ url: NOWHERE }).proxy().attach();
+    const redis = PubsubRedis.create().configure({ url: NOWHERE }).attach();
+    await expect(redis.connect()).rejects.toMatchObject({
+      code: 'leyyo.cache.redis.not-single-server',
+      params: { area: 'pubsub', topology: 'proxy', cache: 'proxy' },
+    });
+  });
+});
+
+// Against the local my-redis-cluster and my-twemproxy when their URLs are set
+// (CACHE_REDIS_CLUSTER_URL, CACHE_REDIS_PROXY_URL); skipped otherwise.
+const clusterUrl = process.env['CACHE_REDIS_CLUSTER_URL'];
+const proxyUrl = process.env['CACHE_REDIS_PROXY_URL'];
+
+describe('[3.5] servers that are not a single one', () => {
+  it.skipIf(clusterUrl === undefined)('[3.5.1] a Redis Cluster stops the start', async () => {
+    const redis = PubsubRedis.create()
+      .configure({ url: clusterUrl ?? '' })
+      .attach();
+    await expect(redis.connect()).rejects.toMatchObject({
+      code: 'leyyo.cache.redis.not-single-server',
+      params: { area: 'pubsub', topology: 'cluster' },
+    });
+    expect(redis.isConnected).toBe(false);
+  });
+
+  it.skipIf(proxyUrl === undefined)('[3.5.2] a proxy stops the start', async () => {
+    const redis = PubsubRedis.create()
+      .configure({ url: proxyUrl ?? '' })
+      .attach();
+    await expect(redis.connect()).rejects.toMatchObject({
+      code: 'leyyo.cache.redis.not-single-server',
+      params: { area: 'pubsub', topology: 'proxy' },
+    });
+    expect(redis.isConnected).toBe(false);
+  });
+
+  it.skipIf(clusterUrl === undefined)(
+    '[3.5.3] a shared cache connection on a cluster node, set up without .cluster(), stops the start',
+    async () => {
+      const root = CacheRedis.create('plain')
+        .configure({ url: clusterUrl ?? '' })
+        .attach();
+      const redis = PubsubRedis.create()
+        .configure({ url: clusterUrl ?? '' })
+        .attach();
+      try {
+        await expect(redis.connect()).rejects.toMatchObject({
+          code: 'leyyo.cache.redis.not-single-server',
+          params: { area: 'pubsub', connection: 'main', topology: 'cluster' },
+        });
+        // The shared connection stays its own host's.
+        expect(root.isConnected).toBe(true);
+      } finally {
+        await root.close();
+      }
+    },
+  );
 });

@@ -73,7 +73,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
 - Every driver runs the shared suite of `@leyyo/pubsub/testing` (`pubsubSuite`) against a real
   server when its own keys are set (`dsr.7.1`): `PUBSUB_REDIS_URL` (`my-redis`),
-  `PUBSUB_REDIS_CLUSTER_URL` (`my-redis-cluster`), `PUBSUB_NATS_SERVERS` (`my-nats`),
+  `CACHE_REDIS_CLUSTER_URL` (`my-redis-cluster`) and `CACHE_REDIS_PROXY_URL` (`my-twemproxy`) for
+  the refusal of a cluster and a proxy, `PUBSUB_NATS_SERVERS` (`my-nats`),
   `PUBSUB_POSTGRES_HOST` (or `SQL_POSTGRES_HOST`) with `PUBSUB_POSTGRES_PASSWORD` (`my-postgres`);
   it is skipped otherwise. The channels of a run start with a prefix of its own, so a shared server is fine.
 

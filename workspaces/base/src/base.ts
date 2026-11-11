@@ -357,7 +357,7 @@ export abstract class PubsubBase<
    * Whether subscribers may give patterns (`orders.*`); a driver whose system has none says
    * `false`, and a pattern is refused when it subscribes.
    */
-  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- an accessor, so a driver can decide it from its options (Redis Cluster)
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- an accessor, so a driver can override it (PostgreSQL)
   get hasPatterns(): boolean {
     return true;
   }

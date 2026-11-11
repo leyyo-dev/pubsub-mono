@@ -47,6 +47,6 @@ share one version.
 | `leyyo commit "<message>"` | commits everything, raising the version of every workspace when needed          |
 | `leyyo publish`            | pushes, tests, builds and publishes every workspace the registry lacks          |
 
-The Redis suite runs when `PUBSUB_REDIS_URL` is set, the Redis Cluster suite when
-`PUBSUB_REDIS_CLUSTER_URL` is, the NATS suite when `PUBSUB_NATS_SERVERS` is, the PostgreSQL suite
+The Redis suite runs when `PUBSUB_REDIS_URL` is set (the refusal of a Redis Cluster and a proxy
+when `CACHE_REDIS_CLUSTER_URL` and `CACHE_REDIS_PROXY_URL` are), the NATS suite when `PUBSUB_NATS_SERVERS` is, the PostgreSQL suite
 when `PUBSUB_POSTGRES_HOST` (or `SQL_POSTGRES_HOST`) is, with `PUBSUB_POSTGRES_PASSWORD`.

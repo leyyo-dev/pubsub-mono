@@ -40,7 +40,7 @@ PubsubRedis.create('events')
 ```
 
 - `PUBSUB_REDIS_*` (`PubsubRedisConfig`) is the config of `@leyyo/cache-redis` under its own
-  prefix, with `PUBSUB_REDIS_CHANNEL_PREFIX` and `PUBSUB_REDIS_IS_CLUSTER`. A key that is not set
+  prefix, with `PUBSUB_REDIS_CHANNEL_PREFIX`. A key that is not set
   falls back to `CACHE_REDIS_*`, except the URL (a secret).
 - At bootstrap it shares an attached `CacheRedis` with the same `url` and `prefix` (and no
   `.native(...)`): it publishes on the cache's client and listens on a copy of it. Otherwise it
@@ -52,32 +52,24 @@ PubsubRedis.create('events')
   other publishers are logged and dropped.
 - Redis's `*` matches dots too; the base keeps only the channels a pattern matches by segment.
 
-## Redis Cluster
+## One server only
 
-```ts
-PubsubRedis.create('events')
-  .configure({ url, isCluster: true }) // url is one node; its user and password go to every node
-  .native({ cluster: { nodeAddressMap } })
-  .attach();
-```
-
-- Sharded channels (`SPUBLISH` / `SSUBSCRIBE`): a channel lives on the shard of its slot, so a
-  message never travels the whole cluster. Sharded channels have no patterns, so a pattern is
-  refused when it subscribes.
-- `.native({ cluster })` passes node-redis's `createCluster` options through (`defaults`,
-  `nodeAddressMap`); the root node is the `url` of the options, and Leyyo sets
-  `disableOfflineQueue` in `defaults`.
+It runs on one Redis server (or Sentinel) only: pub/sub does not span the shards of a Redis
+Cluster, and a proxy (Twemproxy) does not pass it. A shared cache connection set up with
+`.cluster()` or `.proxy()`, or a server that answers as a cluster node or a proxy, is the
+developer error `leyyo.cache.redis.not-single-server` of `@leyyo/cache-redis` at the start. Before
+a connection of its own opens, a probe (RESP2, no client info, no reconnects) asks the server, so a
+proxy that refuses node-redis's handshake fails at once instead of reconnecting forever.
 
 <!-- lists:start -->
 
 ## Environment variables
 
-| Key                           | Type                 | Default                               | Secret | Aliases |
-| ----------------------------- | -------------------- | ------------------------------------- | ------ | ------- |
-| `PUBSUB_REDIS_URL`            | text                 | (required)                            | secret |         |
-| `PUBSUB_REDIS_PREFIX`         | text \| undefined    | (optional), else `CACHE_REDIS_PREFIX` |        |         |
-| `PUBSUB_REDIS_CHANNEL_PREFIX` | text \| undefined    | (optional)                            |        |         |
-| `PUBSUB_REDIS_IS_CLUSTER`     | boolean \| undefined | (optional)                            |        |         |
+| Key                           | Type              | Default                               | Secret | Aliases |
+| ----------------------------- | ----------------- | ------------------------------------- | ------ | ------- |
+| `PUBSUB_REDIS_URL`            | text              | (required)                            | secret |         |
+| `PUBSUB_REDIS_PREFIX`         | text \| undefined | (optional), else `CACHE_REDIS_PREFIX` |        |         |
+| `PUBSUB_REDIS_CHANNEL_PREFIX` | text \| undefined | (optional)                            |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 
@@ -89,10 +81,9 @@ The package defines no error classes.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                         | Message                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------- |
-| `leyyo.pubsub.not-open`      | The Redis clients exist once the connection is opened                                 |
-| `leyyo.pubsub.cluster-cache` | A pub/sub connection on one server cannot share a cache connection of a Redis Cluster |
+| Code                    | Message                                               |
+| ----------------------- | ----------------------------------------------------- |
+| `leyyo.pubsub.not-open` | The Redis clients exist once the connection is opened |
 
 ## Literals
 
