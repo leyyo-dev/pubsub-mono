@@ -105,6 +105,22 @@ A hook is attached at three levels (`docs/hooks.md` of leyyo/common-mono, sectio
   built while no hook is attached. Only the application attaches (`attachGuard`). Memory
   connections report too.
 
+## Optional connections
+
+Every connection is required: one that cannot open at bootstrap stops the start. A connection
+the application can run without says so where it is defined:
+
+```ts
+PubsubNats.create('events').configure(PUBSUB_NATS_CONFIG).optional();
+```
+
+When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) and tried again
+in the background; its publishes fail at once with `PubsubUnavailableError` until it is back,
+logged once too. A call that fails with `PubsubUnavailableError` marks it down the same way. Its
+subscribers do not stop the start: they subscribe once the connection is back (messages published
+meanwhile are not received; pub/sub keeps none). Its health check shows `required: false`, and
+`usedBy` lists its `@Subscriber` and `@Publisher` classes.
+
 ## Health and metrics
 
 When the application has imported `@leyyo/app-infra`, `PubsubHost` gives every connection a

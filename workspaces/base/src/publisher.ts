@@ -1,5 +1,6 @@
 import {
   builtin,
+  connections,
   defineEndpoint,
   defineHost,
   DeveloperError,
@@ -127,6 +128,8 @@ class PublisherPoolImpl implements PublisherPool {
     for (const cls of registry.classesBy(publisherDef)) {
       const [host] = registry.decoratorsOf(cls, { def: publisherDef });
       const pubsub = pubsubs.get((host?.options as PublisherOptions | undefined)?.pubsub);
+      // The class publishes to the connection (`usedBy` of /infra/ready).
+      connections.find('pubsub', pubsub.name)?.use(cls.name);
       for (const entry of registry.decoratorsOf(cls, { def: emitDef })) {
         pubsub.declare((entry.options as EmitSpec).channel);
       }

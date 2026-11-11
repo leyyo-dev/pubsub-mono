@@ -1,5 +1,6 @@
 import {
   attachGuard,
+  connections,
   DeveloperError,
   HookSet,
   sourceSettings,
@@ -41,8 +42,8 @@ export interface PubsubSetupLeyyo<D extends PubsubBase> {
 }
 
 /**
- * The setup of a pub/sub connection: `.configure(...)` (required), `.native(...)` and `.hook(...)`
- * (optional), `.attach()` (optional). Each method but `.hook(...)` is called at most once; a setup
+ * The setup of a pub/sub connection: `.configure(...)` (required), `.native(...)`, `.optional()`
+ * and `.hook(...)` (optional), `.attach()` (optional). Each method but `.hook(...)` is called at most once; a setup
  * is attached once, and one left without `.attach()` is attached at the start. `L` is the type of
  * the library's own options.
  */
@@ -54,6 +55,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
   private _native: { readonly value: L } | undefined;
   private _hooks: HookSet<PubsubHook> | undefined;
   private _isUsed = false;
+  private _isOptional = false;
   private _leyyo: PubsubSetupLeyyo<D> | undefined;
 
   /**
@@ -100,6 +102,21 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
     this._assertOpen();
     this._assertOnce(this._native, 'native');
     this._native = { value: options };
+    return this;
+  }
+
+  /**
+   * Makes the connection optional: the application starts without it. When it cannot open, it is
+   * logged once as down and tried again in the background; its publishes fail at once with
+   * `PubsubUnavailableError` until it is back, and its subscribers subscribe once it is back. Every
+   * connection is required otherwise.
+   * @throws {DeveloperError} `leyyo.pubsub.repeated-option`, `leyyo.pubsub.attached`.
+   */
+  optional(): this {
+    this._assertOpen();
+    this._assertOnce(this._isOptional ? true : undefined, 'optional');
+    this._isOptional = true;
+    connections.markOptional('pubsub', this._name);
     return this;
   }
 

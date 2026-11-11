@@ -144,7 +144,19 @@ export class PubsubRedis extends PubsubBase<RedisClient | RedisClusterClient, Pu
     // A shared connection may not be open yet when this host starts first; opening it again is
     // nothing, and its own host closes it.
     await root.connect();
-    const subscriber = root.native.duplicate();
+    const client = root.native;
+    if ('masters' in client) {
+      throw new DeveloperError(
+        'leyyo.pubsub.cluster-cache',
+        'A pub/sub connection on one server cannot share a cache connection of a Redis Cluster',
+        {
+          pubsub: this.name,
+          hint: 'The shared cache connection is a Redis Cluster (.cluster()); a pub/sub connection on one server would listen on a copy of its client, which has no plain channels on a cluster.',
+          fix: 'Set isCluster on the pub/sub connection (PUBSUB_REDIS_IS_CLUSTER=true, or .configure({ url, isCluster: true })) so it uses the sharded channels of the cluster.',
+        },
+      );
+    }
+    const subscriber = client.duplicate();
     this._watch(subscriber);
     try {
       await subscriber.connect();

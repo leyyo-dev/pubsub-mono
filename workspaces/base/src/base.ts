@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   asl,
   BaseError,
+  connections,
   correlation,
   DeveloperError,
   logger,
@@ -828,17 +829,28 @@ export abstract class PubsubBase<
     }
   }
 
+  /**
+   * Runs a call of the connection: an optional connection known to be down fails at once (not the
+   * ping, which tells whether it is back), and the result of the call tells its state
+   * (`connections` of `@leyyo/core`).
+   */
   private async _run<T>(op: string, call: () => Promise<T>): Promise<T> {
-    if (!this.isConnected) {
-      throw new PubsubUnavailableError({ pubsub: this.name, op });
+    const connection = connections.find('pubsub', this.name);
+    if (op !== 'ping') {
+      connection?.assertUp();
     }
     try {
-      return await call();
-    } catch (e) {
-      if (e instanceof BaseError) {
-        throw e;
+      if (!this.isConnected) {
+        throw new PubsubUnavailableError({ pubsub: this.name, op });
       }
-      throw PubsubUnavailableError.from(e, { pubsub: this.name, op });
+      const result = await call();
+      connection?.report();
+      return result;
+    } catch (e) {
+      const error =
+        e instanceof BaseError ? e : PubsubUnavailableError.from(e, { pubsub: this.name, op });
+      connection?.report(error);
+      throw error;
     }
   }
 }

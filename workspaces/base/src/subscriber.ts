@@ -1,9 +1,11 @@
 import {
   builtin,
   compileHandler,
+  connections,
   defineEndpoint,
   defineHost,
   DeveloperError,
+  logger,
   messagingPolicyTool,
   registry,
   stereotypes,
@@ -14,8 +16,18 @@ import {
   type MessagingTarget,
   testResets,
 } from '@leyyo/core';
-import type { PubsubMessage, Subscription } from './base.ts';
+import type { PubsubMessage, SubscribeOptions, Subscription } from './base.ts';
+import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubs } from './pool.ts';
+
+const log = logger.named('leyyo.pubsub.subscribers');
+
+/** A subscriber method of an optional connection that is down, subscribed once it is back. */
+interface WaitingSubscriber {
+  readonly cls: AnyClass;
+  readonly connection: string;
+  readonly options: SubscribeOptions;
+}
 
 /** Options of `@Subscriber`; they hold for every channel of the class. */
 export interface SubscriberOptions {
@@ -110,16 +122,23 @@ export interface SubscriberPool {
    * of `subscribe` and of `compileHandler`.
    */
   mount(options?: SubscriberMountOptions): Promise<void>;
+  /**
+   * Subscribes the subscribers of an optional connection that was down when they were mounted;
+   * `PubsubHost` calls it once the connection is back. A subscriber whose connection is still down
+   * keeps waiting.
+   */
+  mountWaiting(connection: string): Promise<void>;
   /** Stops every subscription; `PubsubHost` calls it at shutdown, before the connections close. */
   stop(): Promise<void>;
   /** The running subscriptions, one per `@OnChannel` method. */
   list(): Subscription[];
-  /** Only for tests: forgets the subscriptions without stopping them. */
+  /** Only for tests: forgets the subscriptions and the waiting subscribers without stopping them. */
   $testReset(): void;
 }
 
 class SubscriberPoolImpl implements SubscriberPool {
   private readonly _subscriptions: Subscription[] = [];
+  private readonly _waiting: WaitingSubscriber[] = [];
 
   async mount(options: SubscriberMountOptions = {}): Promise<void> {
     const { subscribers = registry.classesBy(subscriberDef), ...compile } = options;
@@ -128,7 +147,28 @@ class SubscriberPoolImpl implements SubscriberPool {
     }
   }
 
+  async mountWaiting(connection: string): Promise<void> {
+    for (const entry of this._waiting.filter((w) => w.connection === connection)) {
+      try {
+        const subscription = await pubsubs.get(connection).subscribe(entry.options);
+        this._waiting.splice(this._waiting.indexOf(entry), 1);
+        this._subscriptions.push(subscription);
+      } catch (e) {
+        if (this._isDown(connection, e)) {
+          // Down again: the connection is tried again in the background and comes back here.
+          return;
+        }
+        this._waiting.splice(this._waiting.indexOf(entry), 1);
+        log.error('a subscriber could not subscribe', e, {
+          connection,
+          subscriber: entry.cls.name,
+        });
+      }
+    }
+  }
+
   async stop(): Promise<void> {
+    this._waiting.length = 0;
     const running = this._subscriptions.splice(0);
     await Promise.allSettled(running.map((s) => s.stop()));
   }
@@ -139,12 +179,22 @@ class SubscriberPoolImpl implements SubscriberPool {
 
   $testReset(): void {
     this._subscriptions.length = 0;
+    this._waiting.length = 0;
+  }
+
+  /** Whether the error is of an optional connection that is down; its subscribers wait for it then. */
+  private _isDown(connection: string, e: unknown): boolean {
+    const state = connections.find('pubsub', connection);
+    return e instanceof PubsubUnavailableError && state !== undefined && !state.isRequired;
   }
 
   private async _subscribe(cls: AnyClass, compile: CompileOptions): Promise<Subscription[]> {
     const [host] = registry.decoratorsOf(cls, { def: subscriberDef });
     const options = (host?.options as SubscriberOptions | undefined) ?? {};
     const pubsub = pubsubs.get(options.pubsub);
+    // The class listens on the connection (`usedBy` of /infra/ready).
+    const connection = connections.find('pubsub', pubsub.name);
+    connection?.use(cls.name);
     const owners = new Map<string, string>();
     const methods: { plan: HandlerPlan; channels: readonly MessagingTarget[] }[] = [];
     for (const entry of registry.decoratorsOf(cls, { def: onChannelDef })) {
@@ -175,9 +225,24 @@ class SubscriberPoolImpl implements SubscriberPool {
     const subscriptions: Subscription[] = [];
     try {
       for (const { plan, channels } of methods) {
-        subscriptions.push(
-          await pubsub.subscribe({ channels, handler: (message) => this._handle(plan, message) }),
-        );
+        const entry: WaitingSubscriber = {
+          cls,
+          connection: pubsub.name,
+          options: { channels, handler: (message) => this._handle(plan, message) },
+        };
+        // An optional connection that is down: the method subscribes once it is back.
+        if (connection !== undefined && !connection.isRequired && !connection.isUp) {
+          this._waiting.push(entry);
+          continue;
+        }
+        try {
+          subscriptions.push(await pubsub.subscribe(entry.options));
+        } catch (e) {
+          if (!this._isDown(pubsub.name, e)) {
+            throw e;
+          }
+          this._waiting.push(entry);
+        }
       }
     } catch (e) {
       await Promise.allSettled(subscriptions.map((s) => s.stop()));

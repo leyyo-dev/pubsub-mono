@@ -89,9 +89,10 @@ The package defines no error classes.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                    | Message                                               |
-| ----------------------- | ----------------------------------------------------- |
-| `leyyo.pubsub.not-open` | The Redis clients exist once the connection is opened |
+| Code                         | Message                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------- |
+| `leyyo.pubsub.not-open`      | The Redis clients exist once the connection is opened                                 |
+| `leyyo.pubsub.cluster-cache` | A pub/sub connection on one server cannot share a cache connection of a Redis Cluster |
 
 ## Literals
 
