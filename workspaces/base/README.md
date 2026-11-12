@@ -160,7 +160,9 @@ export class LocalCachePublisher {
 ```
 
 - `@Subscriber` classes are subscribed at bootstrap, one subscription per `@OnChannel` method, and
-  stopped at shutdown; data that does not pass `@Input` is logged and dropped.
+  stopped at shutdown; data that does not pass `@Input` is logged and dropped. In a task of
+  `leyyo run` (`tasks.isTask` of `@leyyo/core`) the connections open and the publishers are
+  declared, but no subscriber is subscribed.
 - `@Publisher` replaces the body of every `@Emit` method: the data goes through `@Input`, then to
   the channel. Both classes are injectable, stereotypes `subscriber` and `publisher`.
 

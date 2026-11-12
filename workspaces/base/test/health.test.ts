@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, connections } from '@leyyo/core';
+import { config, connections, tasks } from '@leyyo/core';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
 import {
@@ -105,5 +105,38 @@ describe('[8.1] health checks', () => {
     await events.drain();
     expect(got).toEqual([2]);
     await host.close();
+  });
+});
+
+describe('[8.2] tasks of leyyo run', () => {
+  // After [8.1.3]: its subscriber and publisher stay in the registry, bound to the connection `events`.
+  it('[8.2.1] a task run opens the connection and declares the publishers but subscribes no subscriber', async () => {
+    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    const got: unknown[] = [];
+    @Subscriber({ pubsub: 'events' })
+    class StockSubscriber {
+      @OnChannel('stocks.stock-changed')
+      changed(data: unknown): Promise<void> {
+        got.push(data);
+        return Promise.resolve();
+      }
+    }
+    expect(StockSubscriber.name).toBe('StockSubscriber');
+    const events = PubsubMemory.create('events').configure({}).attach();
+    const declare = vi.spyOn(events, 'declare');
+    tasks.$testRequest('pubsub.replay');
+    try {
+      const host = new PubsubHost();
+      await host.connect();
+      expect(events.isConnected).toBe(true);
+      expect(declare).toHaveBeenCalledWith('prices.price-changed');
+      expect(subscribers.list()).toHaveLength(0);
+      await events.publish('stocks.stock-changed', { data: 1 });
+      await events.drain();
+      expect(got).toEqual([]);
+      await host.close();
+    } finally {
+      tasks.$testReset();
+    }
   });
 });

@@ -5,6 +5,7 @@ import {
   OnBootstrap,
   OnShutdown,
   packageGuard,
+  tasks,
 } from '@leyyo/core';
 import type { PubsubBase } from './base.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
@@ -30,7 +31,9 @@ export class PubsubHost {
    * Attaches the setups left without `.attach()`, opens every attached connection, registers their
    * health checks, declares the publishers, then subscribes the subscribers. A required connection
    * that fails stops the start; an optional one (`.optional()`) is tried again in the background,
-   * and its subscribers subscribe once it is back.
+   * and its subscribers subscribe once it is back. In a task of `leyyo run` the subscribers are
+   * not mounted (`tasks.isTask`): the connections open and the publishers are declared, so the
+   * task may publish, but nothing takes messages.
    * @throws {DeveloperError} the checks of the setups and of `subscribers.mount`.
    */
   @OnBootstrap()
@@ -49,7 +52,9 @@ export class PubsubHost {
     );
     await this._attachInfra();
     publishers.declare();
-    await subscribers.mount();
+    if (!tasks.isTask) {
+      await subscribers.mount();
+    }
   }
 
   /** Stops the subscribers, then closes every connection; one that fails to close keeps no other open. */
@@ -86,13 +91,15 @@ export class PubsubHost {
 
   /**
    * Tells whether a connection known to be down is back; once it is, the subscribers that waited
-   * for it subscribe.
+   * for it subscribe (not in a task of `leyyo run`).
    */
   private async _probe(pubsub: PubsubBase): Promise<void> {
     await (pubsub.isConnected ? pubsub.ping() : pubsub.connect());
     // Up before the subscribers subscribe, or their calls would fail at once again.
     connections.find('pubsub', pubsub.name)?.report();
-    await subscribers.mountWaiting(pubsub.name);
+    if (!tasks.isTask) {
+      await subscribers.mountWaiting(pubsub.name);
+    }
   }
 
   /** The state of a connection for its health check, once it was opened. */
