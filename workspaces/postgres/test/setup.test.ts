@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeveloperError } from '@leyyo/core';
 import { config, ConfigLoadError, envSource, registry, Sealed, stereotypes } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { pubsubs } from '@leyyo/pubsub';
 import {
   PUBSUB_POSTGRES_CONFIG,
@@ -31,7 +32,7 @@ describe('[3.1] setup without a server', () => {
   });
 
   it('[3.1.2] connecting without the keys of the config fails on the config', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const postgres = PubsubPostgres.create('none').configure(PUBSUB_POSTGRES_CONFIG).attach();
     await expect(postgres.connect()).rejects.toBeInstanceOf(ConfigLoadError);
   });

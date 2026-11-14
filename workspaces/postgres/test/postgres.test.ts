@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import { pubsubSuite } from '@leyyo/pubsub/testing';
 import { PubsubPostgres } from '@leyyo/pubsub-postgres';
 import { sqls } from '@leyyo/sql';
@@ -84,7 +85,7 @@ describe.skipIf(server === undefined)('[4.1] postgres listener', () => {
       await Promise.all([pubsub.connect(), pubsub.connect()]);
       expect(pubsub.isConnected).toBe(true);
       // Let the pending retake fire; it must not take a second client.
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await testTool.settle(1500);
       const listening = await database.execute<{ count: string }>(
         'SELECT count(*)::text AS count FROM pg_stat_activity WHERE query = $1 AND state = $2',
         [`LISTEN "${channel}"`, 'idle'],
@@ -92,7 +93,7 @@ describe.skipIf(server === undefined)('[4.1] postgres listener', () => {
       expect(listening.rows[0]?.count).toBe('1');
       await pubsub.publish(channel, { data: 7 });
       await expect.poll(() => got, { timeout: 5000 }).toEqual([7]);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await testTool.settle(300);
       expect(got).toEqual([7]);
     } finally {
       await pubsub.close();

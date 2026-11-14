@@ -17,9 +17,6 @@ import { subscribers } from './subscriber.ts';
 // The pool with the methods the package uses itself.
 const pubsubPool = pubsubs as PubsubPoolImpl;
 
-// Names of the health checks registered so far; a check is registered once per process.
-const checked = new Set<string>();
-
 /**
  * Puts the pub/sub connections into the lifecycle: they open at bootstrap and close at shutdown.
  * When the application has imported `@leyyo/app-infra`, every connection gets a non-critical
@@ -77,14 +74,14 @@ export class PubsubHost {
     pubsubMetrics.attach(infra.metrics);
     for (const connection of pubsubPool.list()) {
       const name = `pubsub-${connection.name}`;
-      if (!checked.has(name)) {
+      if (!pubsubPool.checked.has(name)) {
         infra.health.register({
           name,
           critical: false,
           ...this._connectionOf(connection.name),
           check: () => connection.ping(),
         });
-        checked.add(name);
+        pubsubPool.checked.add(name);
       }
     }
   }

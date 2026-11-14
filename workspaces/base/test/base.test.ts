@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { asl, defineAslRules, logger } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { pubsubEnvelope, pubsubs } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 
@@ -73,7 +74,7 @@ describe('[5.2] delivery', () => {
     await pubsub.subscribe<number>({
       channels: 'orders.order-created',
       handler: async (m) => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await testTool.settle(20);
         done.push(m.data);
       },
     });

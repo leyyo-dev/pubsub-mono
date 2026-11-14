@@ -1,10 +1,13 @@
+import { testTool } from '@leyyo/core/testing';
 import type { SqlPostgresOptions } from '@leyyo/sql-postgres';
 
-/** A key of the tests: `PUBSUB_POSTGRES_*`, else `SQL_POSTGRES_*`, as the config falls back. */
-const key = (field: string): string | undefined =>
-  process.env[`PUBSUB_POSTGRES_${field}`] ?? process.env[`SQL_POSTGRES_${field}`];
+const env = testTool.envOf('PUBSUB_POSTGRES');
+const fallback = testTool.envOf('SQL_POSTGRES');
 
-const host = key('HOST');
+/** A key of the tests: `PUBSUB_POSTGRES_*`, else `SQL_POSTGRES_*`, as the config falls back. */
+const key = (field: string): string | undefined => env[field] ?? fallback[field];
+
+const host = key('host');
 
 /**
  * The server of the tests, from `PUBSUB_POSTGRES_*` (`dsr.7.1`) with the fallback of the config to
@@ -16,8 +19,8 @@ export const server: SqlPostgresOptions | undefined =
     ? undefined
     : {
         host,
-        port: Number(key('PORT') ?? '5432'),
-        database: key('DATABASE') ?? 'postgres',
-        user: key('USER') ?? 'postgres',
-        password: process.env['PUBSUB_POSTGRES_PASSWORD'],
+        port: Number(key('port') ?? '5432'),
+        database: key('database') ?? 'postgres',
+        user: key('user') ?? 'postgres',
+        password: env['password'],
       };

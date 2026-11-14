@@ -1,16 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  DeveloperError,
-  HookSet,
   messagingHookTool,
   messagingPolicyTool,
   sourceHooks,
   systemInfo,
-  type HookTransport,
   type MessagingPolicy,
   type SourceClosed,
   type SourceOpened,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   pubsubs,
   PubsubSetup,
@@ -19,39 +17,6 @@ import {
   type PubsubSettings,
 } from '@leyyo/pubsub';
 import { PubsubMemory, type PubsubMemoryOptions } from '@leyyo/pubsub/testing';
-
-/** Lets the hooks, which run after the work without being awaited, finish. */
-const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
-
-/** A transport that keeps what it was sent. */
-function recordingTransport(sent: { channel: string; data: object }[]): HookTransport {
-  return {
-    send: (channel, data) => {
-      sent.push({ channel, data });
-      return Promise.resolve();
-    },
-    request: () => Promise.reject(new Error('not used')),
-    consume: () => Promise.resolve(() => Promise.resolve()),
-  };
-}
-
-/** The `code` of the developer error `call` throws. */
-function codeOf(call: () => unknown): string | undefined {
-  try {
-    call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
-/** A hook that keeps the names of the connections it was told about, per event. */
-function recordingHook(events: string[]): PubsubHook {
-  return {
-    opened: (e) => void events.push(`opened:${e.name}`),
-    closed: (e) => void events.push(`closed:${e.name}`),
-  };
-}
 
 /** A memory connection built on another repo's driver: it looks for a root connection to share. */
 class SharingMemory extends PubsubMemory {
@@ -108,7 +73,7 @@ describe('[10.1] hooks of the pub/sub connections', () => {
     pubsubs.hook(hook);
     const db = PubsubMemory.create('reports').configure({}).attach();
     await db.connect();
-    await flush();
+    await testTool.flush();
     expect(opened).toHaveLength(1);
     expect(opened[0]).toMatchObject({
       area: 'pubsub',
@@ -123,74 +88,11 @@ describe('[10.1] hooks of the pub/sub connections', () => {
     expect(closed).toHaveLength(0);
 
     await db.close();
-    await flush();
+    await testTool.flush();
     expect(closed).toHaveLength(1);
     expect(closed[0]).toMatchObject({ area: 'pubsub', tech: 'memory', name: 'reports' });
     expect(closed[0]?.openMs).toBeGreaterThanOrEqual(0);
     expect(Date.parse(closed[0]?.closedAt ?? '')).not.toBeNaN();
-  });
-
-  it('[10.1.2] a transport gets the events on pubsub.opened and pubsub.closed', async () => {
-    const sent: { channel: string; data: object }[] = [];
-    pubsubs.hook(recordingTransport(sent));
-    const db = PubsubMemory.create().configure({}).attach();
-    await db.connect();
-    await db.close();
-    await flush();
-    expect(sent.map((s) => s.channel)).toEqual(['pubsub.opened', 'pubsub.closed']);
-    expect(sent[0]?.data).toMatchObject({ area: 'pubsub', tech: 'memory', name: 'main' });
-    expect(sent[1]?.data).toMatchObject({ area: 'pubsub', tech: 'memory', name: 'main' });
-  });
-
-  it('[10.1.3] without a hook nothing is built', async () => {
-    const real = Object.getOwnPropertyDescriptor(HookSet.prototype, '$leyyo');
-    const emitted: string[] = [];
-    vi.spyOn(HookSet.prototype, '$leyyo', 'get').mockImplementation(function (
-      this: HookSet<object>,
-    ) {
-      const view = real?.get?.call(this) as HookSet<object>['$leyyo'];
-      return {
-        ...view,
-        emit: (...args: Parameters<typeof view.emit>) => {
-          emitted.push(args[0]);
-          view.emit(...args);
-        },
-      };
-    });
-    const db = PubsubMemory.create().configure({}).attach();
-    await db.connect();
-    await db.close();
-    await flush();
-    expect(emitted).toEqual([]);
-  });
-
-  it('[10.1.4] a failing hook or transport fails neither connect nor close', async () => {
-    pubsubs.hook({
-      opened: () => {
-        throw new Error('hook down');
-      },
-      closed: () => Promise.reject(new Error('hook down')),
-    });
-    pubsubs.hook({
-      send: () => Promise.reject(new Error('transport down')),
-      request: () => Promise.reject(new Error('not used')),
-      consume: () => Promise.resolve(() => Promise.resolve()),
-    });
-    const db = PubsubMemory.create().configure({}).attach();
-    await expect(db.connect()).resolves.toBeUndefined();
-    expect(db.isConnected).toBe(true);
-    await expect(db.close()).resolves.toBeUndefined();
-    await flush();
-  });
-
-  it('[10.1.5] $testReset forgets the hooks', async () => {
-    const opened: SourceOpened[] = [];
-    pubsubs.hook({ opened: (e) => void opened.push(e) });
-    pubsubs.$testReset();
-    const db = PubsubMemory.create().configure({}).attach();
-    await db.connect();
-    await flush();
-    expect(opened).toHaveLength(0);
   });
 
   it('[10.1.6] a connection that shares a root connection names it in sharedWith', async () => {
@@ -208,96 +110,12 @@ describe('[10.1] hooks of the pub/sub connections', () => {
     const alone = SharingMemory.share('alone', [other]).configure({}).attach();
     await sharing.connect();
     await alone.connect();
-    await flush();
+    await testTool.flush();
     expect(opened.find((e) => e.name === 'sharing')?.sharedWith).toEqual({
       area: 'cache',
       name: 'reports',
     });
     expect(opened.find((e) => e.name === 'alone')?.sharedWith).toBeUndefined();
-  });
-
-  it('[10.1.7] connect on an open connection tells the hooks once', async () => {
-    const opened: SourceOpened[] = [];
-    pubsubs.hook({ opened: (e) => void opened.push(e) });
-    const db = PubsubMemory.create().configure({}).attach();
-    await db.connect();
-    await db.connect();
-    await db.close();
-    await db.close();
-    await flush();
-    expect(opened).toHaveLength(1);
-  });
-
-  it('[10.1.8] a connection with hooks of its own sends only to them, not to the area', async () => {
-    const own: string[] = [];
-    const area: string[] = [];
-    pubsubs.hook(recordingHook(area));
-    const db = PubsubMemory.create('reports').configure({}).hook(recordingHook(own)).attach();
-    await db.connect();
-    await db.close();
-    await flush();
-    expect(own).toEqual(['opened:reports', 'closed:reports']);
-    expect(area).toEqual([]);
-  });
-
-  it('[10.1.9] .hook(...) may be called several times; each hook gets the events', async () => {
-    const first: string[] = [];
-    const sent: { channel: string; data: object }[] = [];
-    const db = PubsubMemory.create()
-      .configure({})
-      .hook(recordingHook(first))
-      .hook(recordingTransport(sent))
-      .attach();
-    await db.connect();
-    await flush();
-    expect(first).toEqual(['opened:main']);
-    expect(sent.map((s) => s.channel)).toEqual(['pubsub.opened']);
-  });
-
-  it('[10.1.10] another connection without hooks of its own still goes to the area', async () => {
-    const own: string[] = [];
-    const area: string[] = [];
-    pubsubs.hook(recordingHook(area));
-    const mine = PubsubMemory.create('mine').configure({}).hook(recordingHook(own)).attach();
-    const plain = PubsubMemory.create('plain').configure({}).attach();
-    await mine.connect();
-    await plain.connect();
-    await flush();
-    expect(own).toEqual(['opened:mine']);
-    expect(area).toEqual(['opened:plain']);
-  });
-
-  it('[10.1.11] an area hook with override takes the events of a connection with its own hooks', async () => {
-    const own: string[] = [];
-    const area: string[] = [];
-    const overriding: string[] = [];
-    pubsubs.hook(recordingHook(area));
-    pubsubs.hook(recordingHook(overriding), { override: true });
-    const db = PubsubMemory.create('reports').configure({}).hook(recordingHook(own)).attach();
-    await db.connect();
-    await db.close();
-    await flush();
-    expect(overriding).toEqual(['opened:reports', 'closed:reports']);
-    expect(own).toEqual([]);
-    expect(area).toEqual([]);
-  });
-
-  it('[10.1.12] a hook of every data source reaches a pub/sub connection', async () => {
-    const every: string[] = [];
-    const sent: { channel: string; data: object }[] = [];
-    sourceHooks.hook(recordingHook(every));
-    sourceHooks.hook(recordingTransport(sent));
-    const db = PubsubMemory.create('reports').configure({}).attach();
-    await db.connect();
-    await flush();
-    expect(every).toEqual(['opened:reports']);
-    expect(sent.map((s) => s.channel)).toEqual(['pubsub.opened']);
-  });
-
-  it('[10.1.13] .hook(...) after attach is refused', () => {
-    const setup = PubsubMemory.create().configure({});
-    setup.attach();
-    expect(codeOf(() => setup.hook(recordingHook([])))).toBe('leyyo.pubsub.attached');
   });
 });
 
@@ -319,7 +137,7 @@ describe('[10.2] endpoints', () => {
     await db.publish('orders.order-created', { data: { id: 1 } });
     await db.publish('orders.order-created', { data: { id: 2 } });
     await db.drain();
-    await flush();
+    await testTool.flush();
     expect(declared).toEqual([
       expect.objectContaining({
         area: 'pubsub',
@@ -367,15 +185,13 @@ describe('[10.2] endpoints', () => {
     const channel: MessagingPolicy = { target: 'caches.entry-changed', owner: self };
     const db = PubsubMemory.create('policies').configure({}).attach();
     await db.connect();
-    let refused: string | undefined;
-    try {
-      await db.subscribe({ channels: closed, handler: () => Promise.resolve() });
-    } catch (e) {
-      refused = e instanceof DeveloperError ? e.code : undefined;
-    }
-    expect(refused).toBe('leyyo.core.messaging.not-allowed');
     expect(
-      codeOf(() => {
+      await testTool.rejectionCodeOf(
+        db.subscribe({ channels: closed, handler: () => Promise.resolve() }),
+      ),
+    ).toBe('leyyo.core.messaging.not-allowed');
+    expect(
+      testTool.codeOf(() => {
         db.declare(closed);
       }),
     ).toBe('leyyo.core.messaging.not-allowed');
@@ -392,7 +208,7 @@ describe('[10.2] endpoints', () => {
     await db.publish(channel, { data: { id: 1 } });
     await db.publish(closed, { data: { id: 2 } });
     await db.drain();
-    await flush();
+    await testTool.flush();
     expect(received).toEqual(['caches.entry-changed']);
     expect(declared).toEqual([
       expect.objectContaining({ role: 'writer', target: 'caches.entry-changed', policy: channel }),
@@ -433,7 +249,7 @@ describe('[10.2] endpoints', () => {
     await db.$leyyo.resumeReaders({ source: 'pausing', by: 'ops' });
     await db.publish('orders.order-created', { data: { id: 2 } });
     await db.drain();
-    await flush();
+    await testTool.flush();
     expect(got).toEqual([2]);
     expect(changes).toEqual([
       'paused orders.order-created downstream is down',

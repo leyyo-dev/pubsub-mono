@@ -10,6 +10,7 @@ import {
   type SourceOpened,
   stereotypes,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { pubsubs } from '@leyyo/pubsub';
 import { PUBSUB_NATS_CONFIG, PubsubNats, PubsubNatsConfig } from '@leyyo/pubsub-nats';
 
@@ -31,7 +32,7 @@ describe('[3.1] setup without a server', () => {
   });
 
   it('[3.1.2] connecting without the servers of the config fails on the config', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const nats = PubsubNats.create('no-servers').configure(PUBSUB_NATS_CONFIG).attach();
     await expect(nats.connect()).rejects.toBeInstanceOf(ConfigLoadError);
   });
@@ -76,9 +77,6 @@ describe('[3.3] config', () => {
 
 describe('[3.4] hooks', () => {
   const key = { id: 'k1', secret: 'hook-key' };
-  /** Lets the hooks, which run after the work without being awaited, finish. */
-  const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
-
   beforeEach(() => {
     // No server: the driver's own open and close are replaced.
     const proto = PubsubNats.prototype as unknown as {
@@ -103,7 +101,7 @@ describe('[3.4] hooks', () => {
       .configure({ servers: ['nats:4222'], user: 'app', password: 'the-password' })
       .attach();
     await db.connect();
-    await flush();
+    await testTool.flush();
     expect(events[0]).toMatchObject({
       area: 'pubsub',
       tech: 'nats',
@@ -117,22 +115,15 @@ describe('[3.4] hooks', () => {
   });
 
   it('[3.4.2] a hook without a key leaves the secret out and names it in omitted', async () => {
-    const sent: object[] = [];
-    pubsubs.hook({
-      send: (_channel, data) => {
-        sent.push(data);
-        return Promise.resolve();
-      },
-      request: () => Promise.reject(new Error('not used')),
-      consume: () => Promise.resolve(() => Promise.resolve()),
-    });
+    const transport = testTool.transport();
+    pubsubs.hook(transport);
     const db = PubsubNats.create()
       .configure({ servers: ['nats:4222'], user: 'app', password: 'the-password' })
       .attach();
     await db.connect();
-    await flush();
-    expect(sent[0]).toMatchObject({ omitted: ['password'] });
-    expect(JSON.stringify(sent)).not.toContain('the-password');
+    await testTool.flush();
+    expect(transport.sent[0]?.data).toMatchObject({ omitted: ['password'] });
+    expect(JSON.stringify(transport.sent)).not.toContain('the-password');
     await db.close();
   });
 });

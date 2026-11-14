@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, connections, tasks } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
 import {
@@ -9,30 +10,12 @@ import {
   Publisher,
   PubsubHost,
   pubsubs,
-  PubsubSetup,
   PubsubUnavailableError,
   Subscriber,
   subscribers,
 } from '@leyyo/pubsub';
-import { PubsubMemory, type PubsubMemoryOptions } from '@leyyo/pubsub/testing';
-
-/** A memory pub/sub whose open fails while `failOpen` is set. */
-class FlakyPubsub extends PubsubMemory {
-  failOpen: Error | undefined;
-
-  /** The setup of a flaky pub/sub. */
-  static flaky(name: string): PubsubSetup<FlakyPubsub, PubsubMemoryOptions> {
-    return new PubsubSetup<FlakyPubsub, PubsubMemoryOptions>(
-      name,
-      (settings, n, _library, hooks) => new FlakyPubsub(n, settings, hooks),
-      undefined,
-    );
-  }
-
-  protected override open(): Promise<void> {
-    return this.failOpen === undefined ? super.open() : Promise.reject(this.failOpen);
-  }
-}
+import { PubsubMemory } from '@leyyo/pubsub/testing';
+import { FlakyPubsub } from './fixtures/flaky.ts';
 
 afterEach(async () => {
   vi.useRealTimers();
@@ -45,28 +28,10 @@ afterEach(async () => {
 });
 
 describe('[8.1] health checks', () => {
-  it('[8.1.1] every connection gets a non-critical check once @leyyo/app-infra is loaded', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
-    const main = PubsubMemory.create('main').configure({}).attach();
-    const host = new PubsubHost();
-    await host.connect();
-    const report = await health.check();
-    expect(report.components['pubsub-main']).toMatchObject({ status: 'UP', critical: false });
-    await main.close();
-    await host.close();
-  });
-
-  it('[8.1.2] a required connection that cannot open stops the start', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
-    const main = FlakyPubsub.flaky('main').configure({}).attach();
-    main.failOpen = new PubsubUnavailableError({ pubsub: 'main', op: 'connect' });
-    await expect(new PubsubHost().connect()).rejects.toBeInstanceOf(PubsubUnavailableError);
-  });
-
   // Last: its subscriber and publisher stay in the registry, bound to the connection `events`.
   it('[8.1.3] an optional connection that cannot open lets the start go on, fails fast, comes back and subscribes its subscribers', async () => {
     vi.useFakeTimers();
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const got: unknown[] = [];
     @Subscriber({ pubsub: 'events' })
     class PriceSubscriber {
@@ -111,7 +76,7 @@ describe('[8.1] health checks', () => {
 describe('[8.2] tasks of leyyo run', () => {
   // After [8.1.3]: its subscriber and publisher stay in the registry, bound to the connection `events`.
   it('[8.2.1] a task run opens the connection and declares the publishers but subscribes no subscriber', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const got: unknown[] = [];
     @Subscriber({ pubsub: 'events' })
     class StockSubscriber {

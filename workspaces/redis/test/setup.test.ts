@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeveloperError } from '@leyyo/core';
 import { config, ConfigLoadError, envSource, registry, Sealed, stereotypes } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheRedis } from '@leyyo/cache-redis';
 import { pubsubs } from '@leyyo/pubsub';
@@ -27,7 +28,7 @@ describe('[3.1] setup without a server', () => {
   });
 
   it('[3.1.2] connecting without the URL of the config fails on the config', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const redis = PubsubRedis.create('no-url').configure(PUBSUB_REDIS_CONFIG).attach();
     await expect(redis.connect()).rejects.toBeInstanceOf(ConfigLoadError);
   });
@@ -90,8 +91,9 @@ describe('[3.4] config and sharing (dsr.5)', () => {
 
 // Against the local my-redis-cluster and my-twemproxy when their URLs are set
 // (CACHE_REDIS_CLUSTER_URL, CACHE_REDIS_PROXY_URL); skipped otherwise.
-const clusterUrl = process.env['CACHE_REDIS_CLUSTER_URL'];
-const proxyUrl = process.env['CACHE_REDIS_PROXY_URL'];
+const env = testTool.envOf('CACHE_REDIS');
+const clusterUrl = env['clusterUrl'];
+const proxyUrl = env['proxyUrl'];
 
 describe('[3.5] servers that are not a single one', () => {
   it.skipIf(clusterUrl === undefined)('[3.5.1] a Redis Cluster stops the start', async () => {
