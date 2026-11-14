@@ -26,8 +26,8 @@ Pub/sub of the Leyyo platform for Node.js: the pub/sub base and its drivers. A p
 is named, opens at bootstrap and closes at shutdown. Every subscriber receives every message
 published while it listens, at most once; nothing is kept for later. Publishing writes the
 correlation id and the data version as headers; every received message runs in a context of its
-own. Work that must not be lost goes through a broker (leyyo/broker-mono) instead. All workspaces
-share one version.
+own. Work that must not be lost goes through a broker (leyyo/broker-mono) instead. Each workspace
+versions on its own.
 
 | Workspace | Folder                | Package                  | What it is                                                     |
 | --------- | --------------------- | ------------------------ | -------------------------------------------------------------- |
