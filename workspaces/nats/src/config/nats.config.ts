@@ -36,4 +36,10 @@ export class PubsubNatsConfig implements PubsubNatsOptions {
   @Field('text | undefined') @Secret() token: string | undefined;
   /** `PUBSUB_NATS_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
   @Field('text | undefined') channelPrefix: string | undefined;
+  /** `PUBSUB_NATS_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header; off when missing. */
+  @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
+  /** `PUBSUB_NATS_MAX_PENDING`: messages a subscriber holds before new ones are dropped; 1000 when missing. */
+  @Field('integer | undefined') maxPending: number | undefined;
+  /** `PUBSUB_NATS_STOP_TIMEOUT_MS`: how long a stop waits for the messages held; 10000 when missing. */
+  @Field('integer | undefined') stopTimeoutMs: number | undefined;
 }

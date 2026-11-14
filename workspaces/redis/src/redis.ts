@@ -7,6 +7,7 @@ import {
   type RedisClient,
 } from '@leyyo/cache-redis';
 import {
+  pubsubEnvelope,
   PubsubBase,
   PubsubSetup,
   type PubsubHook,
@@ -16,7 +17,6 @@ import {
   type WireMessage,
 } from '@leyyo/pubsub';
 import { PubsubRedisConfig, type PubsubRedisOptions } from './config/redis.config.ts';
-import { redisEnvelope } from './redis-envelope.ts';
 
 /** The options of node-redis's `createClient`, as `@leyyo/cache-redis` takes them. */
 export type RedisClientOptions = Parameters<CacheRedisSetup['native']>[0];
@@ -172,13 +172,13 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
   }
 
   protected async send(channel: string, message: WireMessage): Promise<void> {
-    await this.native.publish(channel, redisEnvelope.pack(message));
+    await this.native.publish(channel, pubsubEnvelope.pack(message));
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
     const { subscriber } = this._ready();
     const listener = (text: string, channel: string): void => {
-      const message = redisEnvelope.unpack(text);
+      const message = pubsubEnvelope.unpack(text);
       if (message === undefined) {
         log.warn('a redis message is not a leyyo envelope', undefined, { channel });
         return;

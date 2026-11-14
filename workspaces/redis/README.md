@@ -48,7 +48,7 @@ PubsubRedis.create('events')
   pub/sub.
 - Two connections: one publishes, one listens (a connection in subscriber mode takes no other
   commands). Commands fail at once while the connection is down (no offline queue).
-- Redis pub/sub has no headers, so a message travels as a JSON envelope (`{ h, v }`); messages of
+- Redis pub/sub has no headers, so a message travels as a JSON envelope (`{ h, v }`, `pubsubEnvelope` of the base); messages of
   other publishers are logged and dropped.
 - Redis's `*` matches dots too; the base keeps only the channels a pattern matches by segment.
 
@@ -63,11 +63,12 @@ developer error `leyyo.cache.redis.not-single-server` of `@leyyo/cache-redis` at
 
 ## Environment variables
 
-| Key                           | Type              | Default                               | Secret | Aliases |
-| ----------------------------- | ----------------- | ------------------------------------- | ------ | ------- |
-| `PUBSUB_REDIS_URL`            | text              | (required)                            | secret |         |
-| `PUBSUB_REDIS_PREFIX`         | text \| undefined | (optional), else `CACHE_REDIS_PREFIX` |        |         |
-| `PUBSUB_REDIS_CHANNEL_PREFIX` | text \| undefined | (optional)                            |        |         |
+| Key                               | Type                 | Default                               | Secret | Aliases |
+| --------------------------------- | -------------------- | ------------------------------------- | ------ | ------- |
+| `PUBSUB_REDIS_URL`                | text                 | (required)                            | secret |         |
+| `PUBSUB_REDIS_PREFIX`             | text \| undefined    | (optional), else `CACHE_REDIS_PREFIX` |        |         |
+| `PUBSUB_REDIS_CHANNEL_PREFIX`     | text \| undefined    | (optional)                            |        |         |
+| `PUBSUB_REDIS_IS_BAGGAGE_TRUSTED` | boolean \| undefined | (optional)                            |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

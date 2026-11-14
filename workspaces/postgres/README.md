@@ -48,10 +48,13 @@ PubsubPostgres.named('events').configure({ host, database, user, password });
   connection of the pool less); closing the pub/sub gives the client back.
 - When the listening client breaks (the server restarts, the connection is killed), another one is
   taken, after 0.5 s and then twice as long each time up to 30 s, and listens on the same channels
-  again; `isConnected` is `false` meanwhile, and what was sent then is lost.
+  again; `isConnected` is `false` meanwhile, and what was sent then is lost. An open meanwhile
+  (the host's probe) joins that take: there is only ever one listening client, a client taken
+  when one listens already goes back to the pool, and only the listening client delivers, so a
+  message never comes twice.
 - Channels are exact: PostgreSQL has no patterns, so a pattern is refused when it subscribes. A
   channel, the prefix included, is at most 63 bytes.
-- NOTIFY has no headers, so a message travels as a JSON envelope (`{ h, v }`), under 8000 bytes;
+- NOTIFY has no headers, so a message travels as a JSON envelope (`{ h, v }`, `pubsubEnvelope` of the base), under 8000 bytes;
   a larger one fails with `PubsubMessageTooLargeError`.
 - A notification sent inside a transaction is delivered when the transaction commits.
 
@@ -73,6 +76,7 @@ PubsubPostgres.named('events').configure({ host, database, user, password });
 | `PUBSUB_POSTGRES_STATEMENT_TIMEOUT_MS` | integer \| undefined | (optional), else `SQL_POSTGRES_STATEMENT_TIMEOUT_MS` |        |              |
 | `PUBSUB_POSTGRES_SSL`                  | boolean \| undefined | (optional), else `SQL_POSTGRES_SSL`                  |        |              |
 | `PUBSUB_POSTGRES_CHANNEL_PREFIX`       | text \| undefined    | (optional)                                           |        |              |
+| `PUBSUB_POSTGRES_IS_BAGGAGE_TRUSTED`   | boolean \| undefined | (optional)                                           |        |              |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

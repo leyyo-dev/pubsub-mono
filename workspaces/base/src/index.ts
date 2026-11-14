@@ -2,6 +2,7 @@ import './guard.ts';
 
 export { PubsubMessageTooLargeError } from './errors/pubsub-message-too-large.error.ts';
 export { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
+export { pubsubEnvelope, type PubsubEnvelope } from './envelope.ts';
 export { PubsubHost } from './host.ts';
 export {
   pubsubMetrics,

@@ -1,5 +1,6 @@
 import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
+  pubsubEnvelope,
   PubsubBase,
   PubsubMessageTooLargeError,
   PubsubSetup,
@@ -26,12 +27,6 @@ type ListenClient = PgPool['connect'] extends { (): Promise<infer C>; (callback:
  */
 export class PubsubPostgresSetup extends PubsubSetup<PubsubPostgres, PubsubPostgresOptions> {}
 
-/** The envelope on the wire: NOTIFY has no headers. */
-interface Envelope {
-  readonly h: Record<string, string>;
-  readonly v: string;
-}
-
 /** The longest channel name PostgreSQL keeps (NAMEDATALEN - 1); longer ones are cut. */
 const MAX_CHANNEL_BYTES = 63;
 /** A NOTIFY payload is shorter than 8000 bytes. */
@@ -41,18 +36,6 @@ const RETRY_DELAY_MS = 500;
 const MAX_RETRY_DELAY_MS = 30_000;
 
 const log = logger.named('leyyo.pubsub.postgres');
-
-/** The envelope of a received payload, or `undefined` when it is not one. */
-function open(text: string): Envelope | undefined {
-  try {
-    const parsed = JSON.parse(text) as { h?: unknown; v?: unknown } | null;
-    return typeof parsed?.v === 'string' && typeof parsed.h === 'object' && parsed.h !== null
-      ? { h: parsed.h as Record<string, string>, v: parsed.v }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * A pub/sub connection on PostgreSQL's LISTEN / NOTIFY, over a connection of `@leyyo/sql-postgres`:
@@ -73,6 +56,10 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   private readonly _channels = new Map<string, Set<WireListenOptions>>();
   private _retry: NodeJS.Timeout | undefined;
   private _isClosing = false;
+  /** The open under way, so two callers never open twice. */
+  private _opening: Promise<void> | undefined;
+  /** The take of a listening client under way: an open and a retake share it, never take two. */
+  private _taking: Promise<void> | undefined;
 
   /** The setup of a PostgreSQL pub/sub connection. */
   static create(name?: string): PubsubPostgresSetup {
@@ -115,27 +102,66 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
    * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
    * {DeveloperError} `leyyo.pubsub.ambiguous-share` when several attached connections match.
    */
-  protected async open(): Promise<void> {
+  protected open(): Promise<void> {
     if (this._client !== undefined) {
-      return;
+      return Promise.resolve();
     }
-    const own = SqlPostgres.create(this.name).configure(this._serverOf()).$leyyo.build();
-    const attached = sqls.list().filter((d): d is SqlPostgres => d instanceof SqlPostgres);
-    const shared = this.shareOf(own, attached, 'sql');
-    const database = shared ?? own;
-    // A shared connection may not be open yet when this host starts first; opening it again is
-    // nothing, and its own host closes it.
-    await database.connect();
-    this._isClosing = false;
-    this._database = database;
-    this._isOwned = shared === undefined;
-    this._client = await this._take(database);
+    this._opening ??= this._open().finally(() => {
+      this._opening = undefined;
+    });
+    return this._opening;
+  }
+
+  /**
+   * Opens the database once; while it is open and its listener is being taken again (a probe of
+   * the host), it only joins that take.
+   */
+  private async _open(): Promise<void> {
+    if (this._database === undefined) {
+      const own = SqlPostgres.create(this.name).configure(this._serverOf()).$leyyo.build();
+      const attached = sqls.list().filter((d): d is SqlPostgres => d instanceof SqlPostgres);
+      const shared = this.shareOf(own, attached, 'sql');
+      const database = shared ?? own;
+      // A shared connection may not be open yet when this host starts first; opening it again is
+      // nothing, and its own host closes it.
+      await database.connect();
+      this._isClosing = false;
+      this._database = database;
+      this._isOwned = shared === undefined;
+    }
+    await this._takeOnce();
+  }
+
+  /**
+   * Takes the listening client, one take at a time; a client taken when another listens already,
+   * or after the connection closed, goes back to the pool.
+   */
+  private _takeOnce(): Promise<void> {
+    this._taking ??= (async () => {
+      const database = this._database;
+      if (this._client !== undefined || database === undefined) {
+        return;
+      }
+      const client = await this._take(database);
+      // Read anew after the await: an open or a retake may have installed one meanwhile.
+      if (this._isClosing || this._database !== database || this._hasClient()) {
+        this._release(client);
+        return;
+      }
+      this._client = client;
+    })().finally(() => {
+      this._taking = undefined;
+    });
+    return this._taking;
   }
 
   protected async disconnect(): Promise<void> {
     this._isClosing = true;
     clearTimeout(this._retry);
     this._retry = undefined;
+    // A take under way gives its client back once it sees the close.
+    await this._opening?.catch(() => undefined);
+    await this._taking?.catch(() => undefined);
     const client = this._client;
     this._client = undefined;
     this._channels.clear();
@@ -159,8 +185,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
 
   protected async send(channel: string, message: WireMessage): Promise<void> {
     this._checkLength(channel);
-    const envelope: Envelope = { h: { ...message.headers }, v: message.value };
-    const payload = JSON.stringify(envelope);
+    // NOTIFY has no headers: they travel in the envelope.
+    const payload = pubsubEnvelope.pack(message);
     const bytes = Buffer.byteLength(payload);
     if (bytes > MAX_PAYLOAD_BYTES) {
       throw new PubsubMessageTooLargeError({
@@ -220,7 +246,10 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   private async _take(database: SqlPostgres): Promise<ListenClient> {
     const client: ListenClient = await database.native.connect();
     client.on('notification', (n) => {
-      this._deliver(n.channel, n.payload ?? '');
+      // Only the client that listens for the connection delivers, so a message never comes twice.
+      if (this._client === client) {
+        this._deliver(n.channel, n.payload ?? '');
+      }
     });
     client.on('error', (e) => {
       this._lose(client, e);
@@ -264,17 +293,17 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     }
     this._retry = setTimeout(() => {
       this._retry = undefined;
-      this._take(database).then(
-        (client) => {
-          if (this._isClosing) {
-            this._release(client);
-            return;
+      if (this._database !== database) {
+        return;
+      }
+      this._takeOnce().then(
+        () => {
+          if (this._client !== undefined) {
+            log.info('the postgres listener is back', {
+              pubsub: this.name,
+              channels: this._channels.size,
+            });
           }
-          this._client = client;
-          log.info('the postgres listener is back', {
-            pubsub: this.name,
-            channels: this._channels.size,
-          });
         },
         (e: unknown) => {
           log.warn(
@@ -292,6 +321,11 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     this._retry.unref();
   }
 
+  /** Whether a client listens for the connection. */
+  private _hasClient(): boolean {
+    return this._client !== undefined;
+  }
+
   /** Gives a client back to the pool, destroyed; one given back already is left alone. */
   private _release(client: ListenClient): void {
     try {
@@ -302,13 +336,13 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   }
 
   private _deliver(channel: string, payload: string): void {
-    const envelope = open(payload);
-    if (envelope === undefined) {
+    const message = pubsubEnvelope.unpack(payload);
+    if (message === undefined) {
       log.warn('a postgres notification is not a leyyo envelope', undefined, { channel });
       return;
     }
     for (const listener of this._channels.get(channel) ?? []) {
-      listener.onMessage(channel, { value: envelope.v, headers: envelope.h });
+      listener.onMessage(channel, message);
     }
   }
 

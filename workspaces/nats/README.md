@@ -42,18 +42,23 @@ PubsubNats.named('events').configure({ servers, user, password }).native({ tls: 
   headers.
 - A message over the server's `max_payload` (1 MB by default) fails with
   `PubsubMessageTooLargeError`.
+- The client reconnects without end (`maxReconnectAttempts: -1`; `.native(...)` may set another
+  value). When the connection closes for good anyway (e.g. refused credentials), it is reported
+  down, a new one is opened with a growing wait (1 s doubled up to 30 s), and every running
+  subscriber listens on it again; what was published meanwhile is lost (at most once).
 
 <!-- lists:start -->
 
 ## Environment variables
 
-| Key                          | Type              | Default    | Secret | Aliases |
-| ---------------------------- | ----------------- | ---------- | ------ | ------- |
-| `PUBSUB_NATS_SERVERS`        | List<text>        | (required) |        |         |
-| `PUBSUB_NATS_USER`           | text \| undefined | (optional) |        |         |
-| `PUBSUB_NATS_PASSWORD`       | text \| undefined | (optional) | secret |         |
-| `PUBSUB_NATS_TOKEN`          | text \| undefined | (optional) | secret |         |
-| `PUBSUB_NATS_CHANNEL_PREFIX` | text \| undefined | (optional) |        |         |
+| Key                              | Type                 | Default    | Secret | Aliases |
+| -------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `PUBSUB_NATS_SERVERS`            | List<text>           | (required) |        |         |
+| `PUBSUB_NATS_USER`               | text \| undefined    | (optional) |        |         |
+| `PUBSUB_NATS_PASSWORD`           | text \| undefined    | (optional) | secret |         |
+| `PUBSUB_NATS_TOKEN`              | text \| undefined    | (optional) | secret |         |
+| `PUBSUB_NATS_CHANNEL_PREFIX`     | text \| undefined    | (optional) |        |         |
+| `PUBSUB_NATS_IS_BAGGAGE_TRUSTED` | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

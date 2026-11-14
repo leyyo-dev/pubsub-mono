@@ -25,4 +25,10 @@ export interface PubsubPostgresOptions extends SqlPostgresOptions, PubsubOptions
 export class PubsubPostgresConfig extends SqlPostgresConfig implements PubsubPostgresOptions {
   /** `PUBSUB_POSTGRES_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
   @Field('text | undefined') channelPrefix: string | undefined;
+  /** `PUBSUB_POSTGRES_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header; off when missing. */
+  @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
+  /** `PUBSUB_POSTGRES_MAX_PENDING`: messages a subscriber holds before new ones are dropped; 1000 when missing. */
+  @Field('integer | undefined') maxPending: number | undefined;
+  /** `PUBSUB_POSTGRES_STOP_TIMEOUT_MS`: how long a stop waits for the messages held; 10000 when missing. */
+  @Field('integer | undefined') stopTimeoutMs: number | undefined;
 }

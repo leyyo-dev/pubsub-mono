@@ -1,8 +1,9 @@
-import { DeveloperError, logger, systemInfo, type HookSet } from '@leyyo/core';
+import { connections, DeveloperError, logger, systemInfo, type HookSet } from '@leyyo/core';
 import {
   PubsubBase,
   PubsubMessageTooLargeError,
   PubsubSetup,
+  PubsubUnavailableError,
   type PubsubHook,
   type PubsubSettings,
   type WireListener,
@@ -34,15 +35,51 @@ export class PubsubNatsSetup extends PubsubSetup<
 
 const log = logger.named('leyyo.pubsub.nats');
 
+/** A running `listen`: what it listens on and its subscriptions on the current connection. */
+interface Listening {
+  readonly options: WireListenOptions;
+  subscriptions: NatsSubscription[];
+}
+
+/** The longest wait between two tries to open the connection again. */
+const MAX_BACKOFF_MS = 30_000;
+
+/** The wait after the `failures`-th failure in a row: 1 s, doubled every time, up to 30 s. */
+const backoff = (failures: number): number =>
+  Math.min(1000 * 2 ** Math.min(failures - 1, 5), MAX_BACKOFF_MS);
+
+/** Waits `ms`, or less when `signal` aborts meanwhile. */
+const wait = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, signal.aborted ? 0 : ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
+
 /**
  * A pub/sub connection to NATS (core NATS, without JetStream) through the official client:
  * `PubsubNats.create().configure(PUBSUB_NATS_CONFIG).attach()` reads `PUBSUB_NATS_*`,
  * `.configure({ servers: ['localhost:4222'] })` takes the options. Channels are subjects; headers travel as
  * NATS headers.
+ *
+ * The client reconnects without end (`maxReconnectAttempts: -1`, unless `.native(...)` says
+ * otherwise). When the connection closes for good anyway (e.g. its credentials were refused), it
+ * is reported down, a new one is opened with a growing wait, and every running subscriber listens
+ * on it again; what was published meanwhile is lost (at most once).
  */
 export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   private readonly _library: PubsubNatsNative;
   private _connection: NatsConnection | undefined;
+  /** The open under way, so two callers never build two connections. */
+  private _opening: Promise<void> | undefined;
+  /** Aborted by `disconnect`: ends the reconnecting. */
+  private _closing = new AbortController();
+  /** Every running `listen`, subscribed again on a new connection. */
+  private readonly _listening = new Set<Listening>();
 
   /** The setup of a NATS pub/sub connection. */
   static create(name?: string): PubsubNatsSetup {
@@ -82,10 +119,20 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
    * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
    * {DeveloperError} `leyyo.pubsub.nats.missing-servers` for an empty list of servers.
    */
-  protected async open(): Promise<void> {
+  protected open(): Promise<void> {
     if (this.isConnected) {
-      return;
+      return Promise.resolve();
     }
+    if (this._closing.signal.aborted) {
+      this._closing = new AbortController();
+    }
+    this._opening ??= this._open().finally(() => {
+      this._opening = undefined;
+    });
+    return this._opening;
+  }
+
+  private async _open(): Promise<void> {
     const { servers, user, password, token } = this.resolved();
     if (servers.length === 0) {
       throw new DeveloperError('leyyo.pubsub.nats.missing-servers', 'Give at least one server', {
@@ -100,17 +147,67 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
         log.warn(`${key} of .native(...) is overridden by the options`, { pubsub: this.name });
       }
     }
-    this._connection = await connect({
+    const connection = await connect({
       name: systemInfo.serviceName ?? 'leyyo',
+      // The library gives up after 10 tries by default; a connection of a service never does.
+      maxReconnectAttempts: -1,
       ...this._library,
       servers: [...servers],
       ...(user === undefined ? {} : { user }),
       ...(password === undefined ? {} : { pass: password }),
       ...(token === undefined ? {} : { token }),
     });
+    this._connection = connection;
+    void connection.closed().then((e) => {
+      this._lost(connection, e);
+    });
+  }
+
+  /**
+   * The connection closed for good without `disconnect`: reports it down, opens a new one with a
+   * growing wait, and subscribes every running listener on it again.
+   */
+  private _lost(connection: NatsConnection, cause: unknown): void {
+    if (this._connection !== connection) {
+      return;
+    }
+    this._connection = undefined;
+    const error =
+      cause === undefined
+        ? new PubsubUnavailableError({ pubsub: this.name, op: 'connection' })
+        : PubsubUnavailableError.from(cause, { pubsub: this.name, op: 'connection' });
+    log.error('the connection closed; opening a new one', error, { pubsub: this.name });
+    connections.find('pubsub', this.name)?.report(error);
+    const signal = this._closing.signal;
+    const isClosing = (): boolean => signal.aborted;
+    void (async () => {
+      for (let failures = 1; !isClosing() && !this.isConnected; failures++) {
+        await wait(backoff(failures), signal);
+        if (isClosing()) {
+          return;
+        }
+        try {
+          await this.open();
+          const current = this._ready();
+          for (const listening of this._listening) {
+            listening.subscriptions = this._subscribe(current, listening.options);
+          }
+          await current.flush();
+          connections.find('pubsub', this.name)?.report();
+          log.info('the connection is open again', { pubsub: this.name });
+        } catch (e) {
+          log.warn('the connection could not open again; trying later', {
+            pubsub: this.name,
+            cause: e,
+          });
+        }
+      }
+    })();
   }
 
   protected async disconnect(): Promise<void> {
+    this._closing.abort();
+    await this._opening?.catch(() => undefined);
     const connection = this._connection;
     this._connection = undefined;
     if (connection !== undefined && !connection.isClosed()) {
@@ -139,6 +236,25 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
     const connection = this._ready();
+    const listening: Listening = { options, subscriptions: this._subscribe(connection, options) };
+    this._listening.add(listening);
+    // The server knows the subscriptions once the client's buffer is flushed.
+    await connection.flush();
+    return {
+      stop: () => {
+        this._listening.delete(listening);
+        if (this._connection !== undefined && !this._connection.isClosed()) {
+          listening.subscriptions.forEach((s) => {
+            s.unsubscribe();
+          });
+        }
+        return Promise.resolve();
+      },
+    };
+  }
+
+  /** Subscribes to the channels and patterns of a listener on a connection. */
+  private _subscribe(connection: NatsConnection, options: WireListenOptions): NatsSubscription[] {
     const subscriptions: NatsSubscription[] = [];
     // A NATS `*` is one token, as in the base.
     for (const subject of [...options.channels, ...options.patterns]) {
@@ -158,18 +274,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
         }),
       );
     }
-    // The server knows the subscriptions once the client's buffer is flushed.
-    await connection.flush();
-    return {
-      stop: () => {
-        if (!connection.isClosed()) {
-          subscriptions.forEach((s) => {
-            s.unsubscribe();
-          });
-        }
-        return Promise.resolve();
-      },
-    };
+    return subscriptions;
   }
 
   private _ready(): NatsConnection {

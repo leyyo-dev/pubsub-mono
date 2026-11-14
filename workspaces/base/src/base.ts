@@ -31,7 +31,31 @@ export interface PubsubOptions {
    * so several environments or applications can share one server. Kebab-case; none by default.
    */
   readonly channelPrefix?: string | undefined;
+  /**
+   * Whether a subscriber takes the context fields of a message's W3C `baggage` header (the fields
+   * marked `propagate`, `propagation` of `@leyyo/core`); off by default, so whoever can publish
+   * cannot set them. Turn it on only for a server inside the platform, where every publisher is a
+   * service of it. The connection writes the header when it publishes either way.
+   */
+  readonly isBaggageTrusted?: boolean | undefined;
+  /**
+   * How many received messages a subscriber holds while its handler works on an earlier one; 1000
+   * by default (1 to 100000). One more is dropped, counted as `dropped` (at most once), so a slow
+   * handler never fills the memory.
+   */
+  readonly maxPending?: number | undefined;
+  /**
+   * How long a stop (of a subscriber, or of every one at close) waits for the messages it holds, in
+   * milliseconds; 10000 by default (0 to 600000). Those not handled by then are dropped.
+   */
+  readonly stopTimeoutMs?: number | undefined;
 }
+
+/** The numbers of the options, with the smallest and the largest value each takes. */
+const LIMITED_OPTIONS = {
+  maxPending: [1, 100_000],
+  stopTimeoutMs: [0, 600_000],
+} as const;
 
 /** A connection of another repo's driver that a pub/sub driver builds on (`dsr.5`). */
 export interface PubsubRoot {
@@ -177,6 +201,12 @@ interface Running {
   /** Set once the driver listens; messages may come before. `undefined` while paused. */
   listener: WireListener | undefined;
   chain: Promise<void>;
+  /** The messages in `chain` not handled yet. */
+  pending: number;
+  /** Set when a stop gave up waiting: the messages still held are dropped. */
+  isDropping: boolean;
+  /** Set while it drops messages over `maxPending`, so the warning is logged once per overflow. */
+  isOverflowing: boolean;
   /** The endpoints of the subscription, one per channel or pattern; the hub names them. */
   readonly endpoints: readonly MessagingEndpointInput[];
   /** Starts listening, at subscribe and again on a resume. */
@@ -505,8 +535,12 @@ export abstract class PubsubBase<
     const matchers = patterns.map(
       (p) => new RegExp(`^${p.replaceAll('.', '\\.').replaceAll('*', SEGMENT)}$`),
     );
-    const isMatch = (channel: string): boolean =>
-      exact.includes(channel) || matchers.some((m) => m.test(channel));
+    // The channel or pattern of the subscription a received channel matches; the metrics take it
+    // as their label, so a pattern never yields a label value per channel received (`inf.4.3`).
+    const subscribedOf = (channel: string): string | undefined =>
+      exact.includes(channel)
+        ? channel
+        : patterns.find((_, index) => matchers[index]?.test(channel));
     // The endpoints of the subscriber, reported to the hooks (`docs/hooks.md` of leyyo/common-mono,
     // section 7): one per channel or pattern; every subscriber gets every message.
     const endpoints: MessagingEndpointInput[] = [];
@@ -536,9 +570,13 @@ export abstract class PubsubBase<
     });
     const single = readers.length === 1 ? readers[0] : undefined;
     // Messages are handled one after the other, in the order they came, also across a pause.
+    const maxPending = this.resolved().maxPending ?? 1000;
     const running: Running = {
       listener: undefined,
       chain: Promise.resolve(),
+      pending: 0,
+      isDropping: false,
+      isOverflowing: false,
       endpoints,
       isPaused: false,
       start: () =>
@@ -551,7 +589,8 @@ export abstract class PubsubBase<
                 return;
               }
               const channel = wireChannel.slice(this._wirePrefix().length);
-              if (!isMatch(channel)) {
+              const subscribed = subscribedOf(channel);
+              if (subscribed === undefined) {
                 return;
               }
               // One channel or pattern (the usual case): the message is its own, no second match.
@@ -564,9 +603,34 @@ export abstract class PubsubBase<
                   }
                 }
               }
-              running.chain = running.chain.then(() =>
-                this._handle(channel, wire, options.handler),
-              );
+              if (running.pending >= maxPending) {
+                // At most once: a subscriber that cannot keep up loses messages, never memory.
+                pubsubMetrics.received(this.name, subscribed, 'dropped');
+                if (!running.isOverflowing) {
+                  running.isOverflowing = true;
+                  log.warn('a subscriber holds too many messages; new ones are dropped', {
+                    pubsub: this.name,
+                    channel: subscribed,
+                    maxPending,
+                  });
+                }
+                return;
+              }
+              running.pending++;
+              running.chain = running.chain.then(async () => {
+                try {
+                  if (running.isDropping) {
+                    pubsubMetrics.received(this.name, subscribed, 'dropped');
+                    return;
+                  }
+                  await this._handle(channel, subscribed, wire, options.handler);
+                } finally {
+                  running.pending--;
+                  if (running.pending < maxPending / 2) {
+                    running.isOverflowing = false;
+                  }
+                }
+              });
             },
           }),
         ),
@@ -711,11 +775,33 @@ export abstract class PubsubBase<
     };
   }
 
+  /**
+   * Stops listening, then waits for the messages held, at most `stopTimeoutMs`; those not handled
+   * by then are dropped (a handler under way is not stopped, only no longer waited for).
+   */
   private async _stop(running: Running): Promise<void> {
     try {
       await running.listener?.stop();
     } finally {
-      await running.chain;
+      const timeoutMs = this.resolved().stopTimeoutMs ?? 10_000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const isLate = await Promise.race([
+        running.chain.then(() => false),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => {
+            resolve(true);
+          }, timeoutMs);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (isLate) {
+        running.isDropping = true;
+        log.warn('a subscriber stopped before it handled the messages it held; they are dropped', {
+          pubsub: this.name,
+          pending: running.pending,
+          waitedMs: timeoutMs,
+        });
+      }
     }
   }
 
@@ -744,9 +830,13 @@ export abstract class PubsubBase<
     return { value: JSON.stringify(input.data), headers };
   }
 
-  /** Runs the handler in an `event` context; a failure is logged and the message dropped. */
+  /**
+   * Runs the handler in an `event` context; a failure is logged and the message dropped.
+   * `subscribed` is the channel or pattern of the subscription that took it, the metrics' label.
+   */
   private async _handle<D>(
     channel: string,
+    subscribed: string,
     wire: WireMessage,
     handler: (message: PubsubMessage<D>) => Promise<void>,
   ): Promise<void> {
@@ -759,13 +849,19 @@ export abstract class PubsubBase<
         headers: wire.headers,
       };
     } catch (e) {
-      log.error('a pub/sub message is not JSON', e, { channel });
-      pubsubMetrics.received(this.name, channel, 'invalid');
+      // The native message of a parse error quotes the payload; only its name and the size go out.
+      log.error('a pub/sub message is not JSON', {
+        channel,
+        error: e instanceof Error ? e.name : typeof e,
+        sizeBytes: Buffer.byteLength(wire.value),
+      });
+      pubsubMetrics.received(this.name, subscribed, 'invalid');
       return;
     }
     const startedAt = performance.now();
     let result: ReceiveResult = 'ok';
     const correlationId = correlation.fromEvent(wire.headers);
+    const isBaggageTrusted = this.resolved().isBaggageTrusted === true;
     try {
       await asl.run(
         'event',
@@ -777,7 +873,9 @@ export abstract class PubsubBase<
             attempt: 1,
             ...(wire.messageId === undefined ? {} : { messageId: wire.messageId }),
           });
-          propagation.fromHeaders(wire.headers);
+          if (isBaggageTrusted) {
+            propagation.fromHeaders(wire.headers);
+          }
           wire.writeCallFields?.();
           return handler(message);
         },
@@ -787,7 +885,7 @@ export abstract class PubsubBase<
       result = 'failed';
       log.error('a pub/sub message could not be handled', e, { channel });
     }
-    pubsubMetrics.received(this.name, channel, result, (performance.now() - startedAt) / 1000);
+    pubsubMetrics.received(this.name, subscribed, result, (performance.now() - startedAt) / 1000);
   }
 
   /** The channel prefix on the wire, with its dot; empty without one. */
@@ -796,8 +894,27 @@ export abstract class PubsubBase<
     return prefix === undefined ? '' : `${prefix}.`;
   }
 
-  /** @throws {DeveloperError} `leyyo.pubsub.invalid-prefix` for a prefix that is not kebab-case. */
+  /**
+   * @throws {DeveloperError} `leyyo.pubsub.invalid-prefix` for a prefix that is not kebab-case,
+   * `leyyo.pubsub.invalid-options` for a number out of its limits (`LIMITED_OPTIONS`).
+   */
   private _checkOptions(options: O): void {
+    for (const [option, [least, most]] of Object.entries(LIMITED_OPTIONS)) {
+      const value = options[option as keyof typeof LIMITED_OPTIONS];
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < least || value > most)) {
+        throw new DeveloperError(
+          'leyyo.pubsub.invalid-options',
+          `${option} is an integer from ${String(least)} to ${String(most)}`,
+          {
+            pubsub: this.name,
+            option,
+            value,
+            hint: 'maxPending bounds the messages a subscriber holds, stopTimeoutMs how long a stop waits for them; both are whole numbers within their limits.',
+            fix: `Give ${option} as a whole number from ${String(least)} to ${String(most)}, e.g. .configure({ ..., maxPending: 1000, stopTimeoutMs: 10000 }), or leave it out for the default.`,
+          },
+        );
+      }
+    }
     const prefix = options.channelPrefix;
     if (prefix !== undefined && !NAME.test(prefix)) {
       throw new DeveloperError('leyyo.pubsub.invalid-prefix', 'A channel prefix is kebab-case', {

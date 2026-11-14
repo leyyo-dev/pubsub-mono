@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe('[9.1] metrics', () => {
-  it('[9.1.1] published and received messages are counted by how their handling ended', async () => {
+  it('[9.1.1] published messages are counted by channel, received ones by the subscribed pattern and how their handling ended', async () => {
     config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
     const service = new MetricsService();
     pubsubMetrics.attach(service);
@@ -34,14 +34,38 @@ describe('[9.1] metrics', () => {
       'pubsub_messages_published_total{connection="main",channel="orders.order-created"} 2',
     );
     expect(text).toContain(
-      'pubsub_messages_received_total{connection="main",channel="orders.order-created",result="failed"} 1',
+      'pubsub_messages_received_total{connection="main",channel="orders.*",result="failed"} 1',
     );
     expect(text).toContain(
-      'pubsub_messages_received_total{connection="main",channel="orders.order-created",result="ok"} 1',
+      'pubsub_messages_received_total{connection="main",channel="orders.*",result="ok"} 1',
     );
     expect(text).toContain(
-      'pubsub_message_duration_seconds_count{connection="main",channel="orders.order-created"} 2',
+      'pubsub_message_duration_seconds_count{connection="main",channel="orders.*"} 2',
     );
+    await pubsub.close();
+  });
+  it('[9.1.2] channels a pattern matches share its label', async () => {
+    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    const service = new MetricsService();
+    pubsubMetrics.attach(service);
+    const pubsub = PubsubMemory.create('main').configure({}).attach();
+    await pubsub.connect();
+    await pubsub.subscribe({
+      channels: ['orders.*', 'stock.item-changed'],
+      handler: () => Promise.resolve(),
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.publish('orders.order-paid', { data: 2 });
+    await pubsub.publish('stock.item-changed', { data: 3 });
+    await pubsub.drain();
+    const text = await service.render();
+    expect(text).toContain(
+      'pubsub_messages_received_total{connection="main",channel="orders.*",result="ok"} 2',
+    );
+    expect(text).toContain(
+      'pubsub_messages_received_total{connection="main",channel="stock.item-changed",result="ok"} 1',
+    );
+    expect(text).not.toMatch(/pubsub_messages_received_total\{[^}]*channel="orders\.order-/);
     await pubsub.close();
   });
 });

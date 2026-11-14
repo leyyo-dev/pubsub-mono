@@ -24,8 +24,11 @@ export interface MetricFactory {
   }): MetricHistogram;
 }
 
-/** How a received message ended: handled, failed in its handler, or not JSON. */
-export type ReceiveResult = 'ok' | 'failed' | 'invalid';
+/**
+ * How a received message ended: handled, failed in its handler, not JSON, or dropped unhandled
+ * (its subscriber held `maxPending` messages already, or stopped before it came to it).
+ */
+export type ReceiveResult = 'ok' | 'failed' | 'invalid' | 'dropped';
 
 /**
  * The Prometheus metrics of the pub/sub connections. Nothing is measured until the host attaches
@@ -37,8 +40,9 @@ export interface PubsubMetrics {
   /** Counts a message published to a channel. */
   published(connection: string, channel: string): void;
   /**
-   * Counts a received message by the channel it was published to; a handled one (`ok`, `failed`)
-   * also gives how long its handler took.
+   * Counts a received message by the channel or pattern it was subscribed with (never the channel
+   * a pattern matched, so the label values stay bounded); a handled one (`ok`, `failed`) also gives
+   * how long its handler took.
    */
   received(connection: string, channel: string, result: ReceiveResult, seconds?: number): void;
   /** Only for tests: forgets the metrics, so another factory can be attached. */

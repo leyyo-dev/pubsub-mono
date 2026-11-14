@@ -42,9 +42,18 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
 - Messages of one subscription are handled one after the other, in the order they came, each in an
   `event` context with the publisher's correlation id and the `messaging` fields of `@leyyo/core`
   (`system`, `destination`, `attempt` 1).
-- The context fields marked `propagate` travel in the W3C `baggage` header and are set again in
-  the subscriber's context (`propagation` of `@leyyo/core`); the correlation id travels in
-  `correlation-id` (`correlation.toEvent`).
+- The context fields marked `propagate` travel in the W3C `baggage` header (`propagation` of
+  `@leyyo/core`), which the connection always writes; the correlation id travels in
+  `correlation-id` (`correlation.toEvent`). A subscriber sets the baggage fields again in its
+  context only when the connection trusts it: `isBaggageTrusted: true`
+  (`PUBSUB_{DRIVER}_IS_BAGGAGE_TRUSTED`), off by default, since whoever can publish to a channel
+  could set them otherwise. A server inside the platform, where every publisher is a service of
+  it, turns it on.
+- A message that is not JSON is dropped and logged with its channel, the error's name and its size;
+  never with the parse error's own text, which quotes the payload.
+- The metrics (`pubsub_messages_received_total`, `pubsub_message_duration_seconds`) label a
+  received message with the channel or pattern it was subscribed with, never the channel a pattern
+  matched, so the label values stay bounded.
 - Every driver is `Pubsub{Driver}` (`PubsubRedis`, `PubsubPostgres`, `PubsubNats`) and extends
   `PubsubBase`; its setup takes one `.configure(...)` (the options, or the config's token, class or
   an arrow returning it), an optional `.native(...)` with the library's own options, and
@@ -54,10 +63,18 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
 - Redis and PostgreSQL run on a connection of `@leyyo/cache-redis` and `@leyyo/sql-postgres`
   (`dsr.5`): their configs fall back to `CACHE_REDIS_*` and `SQL_POSTGRES_*` (secrets excepted),
   and an attached connection with the same parameters is shared instead of opening another.
+- `pubsubEnvelope` packs a message as a JSON envelope `{ h, v }` for the drivers whose server
+  carries no headers (Redis, PostgreSQL's NOTIFY); `unpack` keeps only text header values.
 - `@leyyo/pubsub/testing` has `PubsubMemory` (`PubsubMemory.create().configure({}).attach()`) and
   `pubsubSuite`, the tests every driver passes.
 - `drain()` waits for the messages received so far; `close()` stops the subscribers, waits for them
   and closes the connection. `ping()` asks the server for an answer.
+- A subscriber handles its messages one after the other and holds at most `maxPending` of them
+  (1000 by default, 1 to 100000, `PUBSUB_{DRIVER}_MAX_PENDING`); one more is dropped and counted
+  as `dropped`, with one warning per overflow, so a slow handler never fills the memory. A stop
+  (of a subscriber, or at close) waits for the messages held at most `stopTimeoutMs` (10000 by
+  default, 0 to 600000, `PUBSUB_{DRIVER}_STOP_TIMEOUT_MS`); the rest are dropped. A handler under
+  way is not stopped, only no longer waited for.
 - A message over the limit of the system fails with `PubsubMessageTooLargeError` (413).
 
 ## Hooks
@@ -134,8 +151,8 @@ messages on the metrics endpoint:
 | `pubsub_message_duration_seconds` | `connection`, `channel`           |
 
 `channel` is the channel the message was published to, also for a subscriber with a pattern.
-`result` is `ok`, `failed` (the handler threw, `@Input` included) or `invalid` (not JSON; it has
-no duration). Without `@leyyo/app-infra` nothing is measured.
+`result` is `ok`, `failed` (the handler threw, `@Input` included), `invalid` (not JSON) or
+`dropped` (over `maxPending`, or still held when a stop gave up); the last two have no duration. Without `@leyyo/app-infra` nothing is measured.
 
 ## Subscribers and publishers
 
@@ -234,6 +251,7 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.pubsub.invalid-channel`      |                                                                              |
 | `leyyo.pubsub.invalid-data-version` | A data version is a positive integer                                         |
 | `leyyo.pubsub.invalid-name`         | A pub/sub name is kebab-case                                                 |
+| `leyyo.pubsub.invalid-options`      | ${option} is an integer from ${String(least)} to ${String(most)}             |
 | `leyyo.pubsub.invalid-prefix`       | A channel prefix is kebab-case                                               |
 | `leyyo.pubsub.missing-options`      | A pubsub setup needs .configure(...) before .attach()                        |
 | `leyyo.pubsub.no-channels`          | A subscriber takes at least a channel                                        |
