@@ -1,4 +1,4 @@
-import { Config, Field } from '@leyyo/core';
+import { Config, Field, Sealed } from '@leyyo/core';
 import { CacheRedisConfig, type CacheRedisOptions } from '@leyyo/cache-redis';
 import type { PubsubOptions } from '@leyyo/pubsub';
 
@@ -20,7 +20,7 @@ export interface PubsubRedisOptions extends CacheRedisOptions, PubsubOptions {}
 @Config(PUBSUB_REDIS_CONFIG, { prefix: 'PUBSUB_REDIS', onDemand: true, fallback: 'CACHE_REDIS' })
 export class PubsubRedisConfig extends CacheRedisConfig implements PubsubRedisOptions {
   /** `PUBSUB_REDIS_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
-  @Field('text | undefined') channelPrefix: string | undefined;
+  @Field('text | undefined') @Sealed() channelPrefix: string | undefined;
   /** `PUBSUB_REDIS_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header; off when missing. */
   @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
   /** `PUBSUB_REDIS_MAX_PENDING`: messages a subscriber holds before new ones are dropped; 1000 when missing. */

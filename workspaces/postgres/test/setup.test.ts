@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeveloperError } from '@leyyo/core';
-import { config, ConfigLoadError, envSource, stereotypes } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed, stereotypes } from '@leyyo/core';
 import { pubsubs } from '@leyyo/pubsub';
-import { PUBSUB_POSTGRES_CONFIG, PubsubPostgres } from '@leyyo/pubsub-postgres';
+import {
+  PUBSUB_POSTGRES_CONFIG,
+  PubsubPostgres,
+  PubsubPostgresConfig,
+} from '@leyyo/pubsub-postgres';
 import { sqls } from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 
@@ -90,5 +94,18 @@ describe('[3.4] config and sharing (dsr.5)', () => {
     await expect(postgres.connect()).rejects.toMatchObject({
       code: 'leyyo.pubsub.ambiguous-share',
     });
+  });
+});
+
+describe('[3.5] sealed fields', () => {
+  it('[3.5.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(PubsubPostgresConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(expect.arrayContaining(['channelPrefix']));
+    expect(
+      sealed.filter((f) => ['isBaggageTrusted', 'maxPending', 'stopTimeoutMs'].includes(f ?? '')),
+    ).toEqual([]);
   });
 });

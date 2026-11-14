@@ -4,12 +4,14 @@ import {
   config,
   ConfigLoadError,
   envSource,
-  stereotypes,
+  registry,
+  Sealed,
   sourceHookTool,
   type SourceOpened,
+  stereotypes,
 } from '@leyyo/core';
 import { pubsubs } from '@leyyo/pubsub';
-import { PUBSUB_NATS_CONFIG, PubsubNats } from '@leyyo/pubsub-nats';
+import { PUBSUB_NATS_CONFIG, PubsubNats, PubsubNatsConfig } from '@leyyo/pubsub-nats';
 
 afterEach(() => {
   pubsubs.$testReset();
@@ -132,5 +134,15 @@ describe('[3.4] hooks', () => {
     expect(sent[0]).toMatchObject({ omitted: ['password'] });
     expect(JSON.stringify(sent)).not.toContain('the-password');
     await db.close();
+  });
+});
+
+describe('[3.5] sealed fields', () => {
+  it('[3.5.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(PubsubNatsConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(['channelPrefix', 'password', 'servers', 'token', 'user']);
   });
 });

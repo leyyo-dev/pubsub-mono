@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeveloperError } from '@leyyo/core';
-import { config, ConfigLoadError, envSource, stereotypes } from '@leyyo/core';
+import { config, ConfigLoadError, envSource, registry, Sealed, stereotypes } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheRedis } from '@leyyo/cache-redis';
 import { pubsubs } from '@leyyo/pubsub';
-import { PUBSUB_REDIS_CONFIG, PubsubRedis } from '@leyyo/pubsub-redis';
+import { PUBSUB_REDIS_CONFIG, PubsubRedis, PubsubRedisConfig } from '@leyyo/pubsub-redis';
 
 // Nothing listens here, so a connection the pub/sub opens itself fails.
 const NOWHERE = 'redis://127.0.0.1:1/0';
@@ -137,4 +137,17 @@ describe('[3.5] servers that are not a single one', () => {
       }
     },
   );
+});
+
+describe('[3.6] sealed fields', () => {
+  it('[3.6.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+    const sealed = registry
+      .decoratorsOf(PubsubRedisConfig, { def: registry.get(Sealed) })
+      .map((e) => e.member)
+      .sort();
+    expect(sealed).toEqual(expect.arrayContaining(['channelPrefix', 'url']));
+    expect(
+      sealed.filter((f) => ['isBaggageTrusted', 'maxPending', 'stopTimeoutMs'].includes(f ?? '')),
+    ).toEqual([]);
+  });
 });

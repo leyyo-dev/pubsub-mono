@@ -47,6 +47,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `*` stands for one segment; a driver whose system matches wider (Redis) leaves the rest to the
   base.
 - The `prefix` of a connection is a first segment on the wire only; handlers never see it.
+- The fields of a config class that say where and as whom a driver connects (servers,
+  credentials, the channel prefix; Redis and PostgreSQL inherit theirs from the cache and SQL
+  drivers) are `@Sealed()` (`dsr.9.1`): they never change while running; only the pending limit,
+  the stop timeout and the baggage trust stay open. Each driver's `setup.test.ts` checks them.
 - A driver says what it cannot do (`hasPatterns`), and the base refuses it when it is asked for.
 - `@Subscriber` / `@OnChannel` and `@Publisher` / `@Emit` are stereotypes (`subscriber`,
   `publisher`), the pub/sub side of the broker's `@Listener` and `@Producer`.

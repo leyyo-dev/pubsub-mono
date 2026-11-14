@@ -1,4 +1,4 @@
-import { Config, Field } from '@leyyo/core';
+import { Config, Field, Sealed } from '@leyyo/core';
 import type { PubsubOptions } from '@leyyo/pubsub';
 import { SqlPostgresConfig, type SqlPostgresOptions } from '@leyyo/sql-postgres';
 
@@ -24,7 +24,7 @@ export interface PubsubPostgresOptions extends SqlPostgresOptions, PubsubOptions
 })
 export class PubsubPostgresConfig extends SqlPostgresConfig implements PubsubPostgresOptions {
   /** `PUBSUB_POSTGRES_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
-  @Field('text | undefined') channelPrefix: string | undefined;
+  @Field('text | undefined') @Sealed() channelPrefix: string | undefined;
   /** `PUBSUB_POSTGRES_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header; off when missing. */
   @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
   /** `PUBSUB_POSTGRES_MAX_PENDING`: messages a subscriber holds before new ones are dropped; 1000 when missing. */

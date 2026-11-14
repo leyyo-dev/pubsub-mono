@@ -1,4 +1,4 @@
-import { Config, Field, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
 import type { PubsubOptions } from '@leyyo/pubsub';
 
 /** The FQN of `PubsubNatsConfig`, its token in `.configure(...)`. */
@@ -27,15 +27,15 @@ export interface PubsubNatsOptions extends PubsubOptions {
 @Config(PUBSUB_NATS_CONFIG, { prefix: 'PUBSUB_NATS', onDemand: true })
 export class PubsubNatsConfig implements PubsubNatsOptions {
   /** `PUBSUB_NATS_SERVERS`: `host:port` of the servers, separated by `;`. */
-  @Field('List<text>') servers!: string[];
+  @Field('List<text>') @Sealed() servers!: string[];
   /** `PUBSUB_NATS_USER`: the user, with `PUBSUB_NATS_PASSWORD`. */
-  @Field('text | undefined') user: string | undefined;
+  @Field('text | undefined') @Sealed() user: string | undefined;
   /** `PUBSUB_NATS_PASSWORD`: the password of the user. */
-  @Field('text | undefined') @Secret() password: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
   /** `PUBSUB_NATS_TOKEN`: a token, instead of a user and a password. */
-  @Field('text | undefined') @Secret() token: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() token: string | undefined;
   /** `PUBSUB_NATS_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
-  @Field('text | undefined') channelPrefix: string | undefined;
+  @Field('text | undefined') @Sealed() channelPrefix: string | undefined;
   /** `PUBSUB_NATS_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header; off when missing. */
   @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
   /** `PUBSUB_NATS_MAX_PENDING`: messages a subscriber holds before new ones are dropped; 1000 when missing. */
