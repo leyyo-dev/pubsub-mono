@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-redis",
-  "version": "0.1.31",
+  "version": "2.0.0",
   "description": "The Redis driver of the Leyyo pub/sub, on the node-redis of @leyyo/cache-redis",
   "keywords": [
     "leyyo",
@@ -54,16 +54,16 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/cache": "^4.1.42",
-    "@leyyo/cache-redis": "^4.1.42",
-    "@leyyo/core": "^4.1.195",
-    "@leyyo/pubsub": "^0.1.0"
+    "@leyyo/cache": "^2.0.0",
+    "@leyyo/cache-redis": "^2.0.0",
+    "@leyyo/core": "^2.0.0",
+    "@leyyo/pubsub": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/cache": "^4.1.42",
-    "@leyyo/cache-redis": "^4.1.42",
-    "@leyyo/core": "^4.1.223",
+    "@leyyo/cache": "^2.0.0",
+    "@leyyo/cache-redis": "^2.0.0",
+    "@leyyo/core": "^2.0.0",
     "@leyyo/pubsub": "*",
-    "@leyyo/test": "^0.1.10"
+    "@leyyo/test": "^2.0.0"
   }
 }
