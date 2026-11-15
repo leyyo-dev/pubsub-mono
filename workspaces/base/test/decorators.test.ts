@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import {
   asl,
   container,
@@ -104,7 +106,7 @@ afterEach(async () => {
 });
 
 describe('[7.1] subscriber', () => {
-  it('[7.1.1] handles a message with its input, message and correlation id', async () => {
+  test('[7.1.1] handles a message with its input, message and correlation id', async () => {
     const pubsub = await open();
     await subscribers.mount({ subscribers: [LocalCacheSubscriber] });
     await asl.run(
@@ -113,22 +115,22 @@ describe('[7.1] subscriber', () => {
       { correlationId: 'c-1' },
     );
     await pubsub.drain();
-    expect(got).toHaveLength(1);
-    expect(got[0]?.data).toBeInstanceOf(EntryChanged);
-    expect(got[0]?.message.channel).toBe('caches.entry-changed');
-    expect(got[0]?.correlationId).toBe('c-1');
+    assert.equal(got.length, 1);
+    assert.ok(got[0]?.data instanceof EntryChanged);
+    assert.equal(got[0].message.channel, 'caches.entry-changed');
+    assert.equal(got[0].correlationId, 'c-1');
   });
 
-  it('[7.1.2] one subscription per method; patterns work', async () => {
+  test('[7.1.2] one subscription per method; patterns work', async () => {
     const pubsub = await open();
     await subscribers.mount({ subscribers: [LocalCacheSubscriber] });
-    expect(subscribers.list().map((s) => s.channels)).toEqual([
-      ['caches.entry-changed'],
-      ['settings.*'],
-    ]);
+    testMatch.same(
+      subscribers.list().map((s) => s.channels),
+      [['caches.entry-changed'], ['settings.*']],
+    );
     await pubsub.publish('settings.level-changed', { data: {} });
     await pubsub.drain();
-    expect(seen).toEqual([
+    testMatch.same(seen, [
       {
         system: 'memory',
         destination: 'settings.level-changed',
@@ -138,63 +140,63 @@ describe('[7.1] subscriber', () => {
     ]);
   });
 
-  it('[7.1.3] data that does not pass its input is logged and dropped', async () => {
+  test('[7.1.3] data that does not pass its input is logged and dropped', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();
     await subscribers.mount({ subscribers: [LocalCacheSubscriber] });
     await pubsub.publish('caches.entry-changed', { data: { key: 'order:3', revision: 'many' } });
     await pubsub.drain();
-    expect(got).toHaveLength(0);
-    expect(lines.map((l) => l.message)).toContain('a pub/sub message could not be handled');
+    assert.equal(got.length, 0);
+    assert.ok(lines.map((l) => l.message).includes('a pub/sub message could not be handled'));
   });
 
-  it('[7.1.4] a subscriber class is a `subscriber` and is injectable', () => {
-    expect(stereotypes.of(LocalCacheSubscriber)?.kind).toBe('subscriber');
-    expect(container.get(LocalCacheSubscriber)).toBeInstanceOf(LocalCacheSubscriber);
+  test('[7.1.4] a subscriber class is a `subscriber` and is injectable', () => {
+    assert.equal(stereotypes.of(LocalCacheSubscriber)?.kind, 'subscriber');
+    assert.ok(container.get(LocalCacheSubscriber) instanceof LocalCacheSubscriber);
   });
 
-  it('[7.1.5] a missing connection stops the mount', async () => {
+  test('[7.1.5] a missing connection stops the mount', async () => {
     await open();
-    await expect(subscribers.mount({ subscribers: [ElsewhereSubscriber] })).rejects.toThrow(
-      DeveloperError,
-    );
+    await assert.rejects(subscribers.mount({ subscribers: [ElsewhereSubscriber] }), DeveloperError);
   });
 
-  it('[7.1.6] a channel handled by two methods of a class stops the mount', async () => {
+  test('[7.1.6] a channel handled by two methods of a class stops the mount', async () => {
     await open();
-    await expect(subscribers.mount({ subscribers: [TwiceSubscriber] })).rejects.toThrow(
-      expect.objectContaining({ code: 'leyyo.pubsub.duplicate-channel' }),
+    await assert.rejects(
+      subscribers.mount({ subscribers: [TwiceSubscriber] }),
+      testMatch.error({ code: 'leyyo.pubsub.duplicate-channel' }),
     );
   });
 });
 
 describe('[7.2] publisher', () => {
-  it('[7.2.1] publishes its data with the version and headers', async () => {
+  test('[7.2.1] publishes its data with the version and headers', async () => {
     const pubsub = await open();
     await container
       .get(LocalCachePublisher)
       .changed({ key: 'order:2', revision: 2 }, { headers: { tenant: 't-1' } });
     const [sent] = pubsub.native.get('caches.entry-changed') ?? [];
-    expect(JSON.parse(sent?.value ?? '')).toEqual({ key: 'order:2', revision: 2 });
-    expect(sent?.headers['data-version']).toBe('2');
-    expect(sent?.headers['tenant']).toBe('t-1');
+    testMatch.same(JSON.parse(sent?.value ?? ''), { key: 'order:2', revision: 2 });
+    assert.equal(sent?.headers['data-version'], '2');
+    assert.equal(sent.headers['tenant'], 't-1');
   });
 
-  it('[7.2.2] data that does not pass its input is not sent', async () => {
+  test('[7.2.2] data that does not pass its input is not sent', async () => {
     const pubsub = await open();
-    await expect(
+    await assert.rejects(
       container
         .get(LocalCachePublisher)
         .changed({ key: 'order:4', revision: 'many' } as unknown as EntryChanged),
-    ).rejects.toThrow(ValidationError);
-    expect(pubsub.native.get('caches.entry-changed')).toBeUndefined();
+      ValidationError,
+    );
+    assert.equal(pubsub.native.get('caches.entry-changed'), undefined);
   });
 
-  it('[7.2.3] a publisher class is a `publisher`', () => {
-    expect(stereotypes.of(LocalCachePublisher)?.kind).toBe('publisher');
+  test('[7.2.3] a publisher class is a `publisher`', () => {
+    assert.equal(stereotypes.of(LocalCachePublisher)?.kind, 'publisher');
   });
 
-  it('[7.2.4] an @Emit method outside a publisher throws', () => {
-    expect(() => emitted()).toThrow(DeveloperError);
+  test('[7.2.4] an @Emit method outside a publisher throws', () => {
+    assert.throws(() => emitted(), DeveloperError);
   });
 });

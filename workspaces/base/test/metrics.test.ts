@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { MetricsService } from '@leyyo/app-infra';
@@ -12,7 +13,7 @@ afterEach(() => {
 });
 
 describe('[9.1] metrics', () => {
-  it('[9.1.1] published messages are counted by channel, received ones by the subscribed pattern and how their handling ended', async () => {
+  test('[9.1.1] published messages are counted by channel, received ones by the subscribed pattern and how their handling ended', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     pubsubMetrics.attach(service);
@@ -31,21 +32,29 @@ describe('[9.1] metrics', () => {
     await pubsub.publish('orders.order-created', { data: 2 });
     await pubsub.drain();
     const text = await service.render();
-    expect(text).toContain(
-      'pubsub_messages_published_total{connection="main",channel="orders.order-created"} 2',
+    assert.ok(
+      text.includes(
+        'pubsub_messages_published_total{connection="main",channel="orders.order-created"} 2',
+      ),
     );
-    expect(text).toContain(
-      'pubsub_messages_received_total{connection="main",channel="orders.*",result="failed"} 1',
+    assert.ok(
+      text.includes(
+        'pubsub_messages_received_total{connection="main",channel="orders.*",result="failed"} 1',
+      ),
     );
-    expect(text).toContain(
-      'pubsub_messages_received_total{connection="main",channel="orders.*",result="ok"} 1',
+    assert.ok(
+      text.includes(
+        'pubsub_messages_received_total{connection="main",channel="orders.*",result="ok"} 1',
+      ),
     );
-    expect(text).toContain(
-      'pubsub_message_duration_seconds_count{connection="main",channel="orders.*"} 2',
+    assert.ok(
+      text.includes(
+        'pubsub_message_duration_seconds_count{connection="main",channel="orders.*"} 2',
+      ),
     );
     await pubsub.close();
   });
-  it('[9.1.2] channels a pattern matches share its label', async () => {
+  test('[9.1.2] channels a pattern matches share its label', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     pubsubMetrics.attach(service);
@@ -60,13 +69,17 @@ describe('[9.1] metrics', () => {
     await pubsub.publish('stock.item-changed', { data: 3 });
     await pubsub.drain();
     const text = await service.render();
-    expect(text).toContain(
-      'pubsub_messages_received_total{connection="main",channel="orders.*",result="ok"} 2',
+    assert.ok(
+      text.includes(
+        'pubsub_messages_received_total{connection="main",channel="orders.*",result="ok"} 2',
+      ),
     );
-    expect(text).toContain(
-      'pubsub_messages_received_total{connection="main",channel="stock.item-changed",result="ok"} 1',
+    assert.ok(
+      text.includes(
+        'pubsub_messages_received_total{connection="main",channel="stock.item-changed",result="ok"} 1',
+      ),
     );
-    expect(text).not.toMatch(/pubsub_messages_received_total\{[^}]*channel="orders\.order-/);
+    assert.doesNotMatch(text, /pubsub_messages_received_total\{[^}]*channel="orders\.order-/);
     await pubsub.close();
   });
 });

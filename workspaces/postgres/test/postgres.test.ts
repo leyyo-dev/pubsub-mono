@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { testTool } from '@leyyo/core/testing';
+import { describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { pubsubSuite } from '@leyyo/pubsub/testing';
 import { PubsubPostgres } from '@leyyo/pubsub-postgres';
 import { sqls } from '@leyyo/sql';
@@ -28,7 +29,7 @@ describe.skipIf(server === undefined)('[2] postgres', () => {
 });
 
 describe.skipIf(server === undefined)('[4.1] postgres listener', () => {
-  it('[4.1.1] a broken listener is taken again and listens on the same channels', async () => {
+  test('[4.1.1] a broken listener is taken again and listens on the same channels', async () => {
     const prefix = `r${String(process.pid)}x${String(Date.now())}`;
     const channel = `${prefix}.order-created`;
     const database = SqlPostgres.create(`${prefix}-db`).configure(options).attach();
@@ -48,17 +49,32 @@ describe.skipIf(server === undefined)('[4.1] postgres listener', () => {
         'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = $1',
         [`LISTEN "${channel}"`],
       );
-      await expect.poll(() => pubsub.isConnected, { timeout: 5000 }).toBe(false);
-      await expect.poll(() => pubsub.isConnected, { timeout: 10_000 }).toBe(true);
+      await vi.waitFor(
+        () => {
+          assert.equal(pubsub.isConnected, false);
+        },
+        { timeout: 5000 },
+      );
+      await vi.waitFor(
+        () => {
+          assert.equal(pubsub.isConnected, true);
+        },
+        { timeout: 10_000 },
+      );
       await pubsub.publish(channel, { data: 7 });
-      await expect.poll(() => got, { timeout: 5000 }).toEqual([7]);
+      await vi.waitFor(
+        () => {
+          testMatch.same(got, [7]);
+        },
+        { timeout: 5000 },
+      );
     } finally {
       await pubsub.close();
       await database.close();
     }
   }, 30_000);
 
-  it('[4.1.2] an open while the listener is taken again shares that take: one client, each message once', async () => {
+  test('[4.1.2] an open while the listener is taken again shares that take: one client, each message once', async () => {
     // The database of [4.1.1] has the same parameters; only one may be attached to share.
     sqls.$testReset();
     const prefix = `t${String(process.pid)}x${String(Date.now())}`;
@@ -80,21 +96,31 @@ describe.skipIf(server === undefined)('[4.1] postgres listener', () => {
         'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = $1',
         [`LISTEN "${channel}"`],
       );
-      await expect.poll(() => pubsub.isConnected, { timeout: 5000 }).toBe(false);
+      await vi.waitFor(
+        () => {
+          assert.equal(pubsub.isConnected, false);
+        },
+        { timeout: 5000 },
+      );
       // The host's probe of a connection that is down opens it while the retake waits.
       await Promise.all([pubsub.connect(), pubsub.connect()]);
-      expect(pubsub.isConnected).toBe(true);
+      assert.equal(pubsub.isConnected, true);
       // Let the pending retake fire; it must not take a second client.
       await testTool.settle(1500);
       const listening = await database.execute<{ count: string }>(
         'SELECT count(*)::text AS count FROM pg_stat_activity WHERE query = $1 AND state = $2',
         [`LISTEN "${channel}"`, 'idle'],
       );
-      expect(listening.rows[0]?.count).toBe('1');
+      assert.equal(listening.rows[0]?.count, '1');
       await pubsub.publish(channel, { data: 7 });
-      await expect.poll(() => got, { timeout: 5000 }).toEqual([7]);
+      await vi.waitFor(
+        () => {
+          testMatch.same(got, [7]);
+        },
+        { timeout: 5000 },
+      );
       await testTool.settle(300);
-      expect(got).toEqual([7]);
+      testMatch.same(got, [7]);
     } finally {
       await pubsub.close();
       await database.close();

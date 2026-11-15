@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DeveloperError } from '@leyyo/core';
+import { afterEach, beforeEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import {
   config,
   ConfigLoadError,
@@ -10,7 +10,7 @@ import {
   type SourceOpened,
   stereotypes,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { pubsubs } from '@leyyo/pubsub';
 import { PUBSUB_NATS_CONFIG, PubsubNats, PubsubNatsConfig } from '@leyyo/pubsub-nats';
 
@@ -21,57 +21,58 @@ afterEach(() => {
 });
 
 describe('[3.1] setup without a server', () => {
-  it('[3.1.1] the connection does not exist before connecting', () => {
+  test('[3.1.1] the connection does not exist before connecting', () => {
     const nats = PubsubNats.create('early')
       .configure({ servers: ['localhost:1'] })
       .attach();
-    expect(nats.isConnected).toBe(false);
-    expect(() => nats.native).toThrow(
-      expect.objectContaining({ code: 'leyyo.pubsub.not-open' }) as DeveloperError,
-    );
+    assert.equal(nats.isConnected, false);
+    assert.throws(() => nats.native, testMatch.error({ code: 'leyyo.pubsub.not-open' }));
   });
 
-  it('[3.1.2] connecting without the servers of the config fails on the config', async () => {
+  test('[3.1.2] connecting without the servers of the config fails on the config', async () => {
     config.load({ sources: [testTool.source()] });
     const nats = PubsubNats.create('no-servers').configure(PUBSUB_NATS_CONFIG).attach();
-    await expect(nats.connect()).rejects.toBeInstanceOf(ConfigLoadError);
+    await assert.rejects(nats.connect(), ConfigLoadError);
   });
 
-  it('[3.1.3] closing a connection that never opened does nothing', async () => {
+  test('[3.1.3] closing a connection that never opened does nothing', async () => {
     const nats = PubsubNats.create('idle')
       .configure({ servers: ['localhost:1'] })
       .attach();
-    await expect(nats.close()).resolves.toBeUndefined();
+    await assert.doesNotReject(nats.close());
   });
 
-  it('[3.1.4] an empty list of servers is a developer error', async () => {
+  test('[3.1.4] an empty list of servers is a developer error', async () => {
     const nats = PubsubNats.create('empty').configure({ servers: [] }).attach();
-    await expect(nats.connect()).rejects.toMatchObject({
-      code: 'leyyo.pubsub.nats.missing-servers',
-    });
+    await assert.rejects(
+      nats.connect(),
+      testMatch.error({
+        code: 'leyyo.pubsub.nats.missing-servers',
+      }),
+    );
   });
 });
 
 describe('[3.2] stereotype', () => {
-  it('[3.2.1] an attached NATS connection is a `pubsub:nats`', () => {
+  test('[3.2.1] an attached NATS connection is a `pubsub:nats`', () => {
     const nats = PubsubNats.create('typed')
       .configure({ servers: ['localhost:1'] })
       .attach();
-    expect(stereotypes.of(nats)?.kind).toBe('pubsub');
-    expect(stereotypes.of(nats)?.sub).toBe('nats');
+    assert.equal(stereotypes.of(nats)?.kind, 'pubsub');
+    assert.equal(stereotypes.of(nats)?.sub, 'nats');
   });
 });
 
 describe('[3.3] config', () => {
-  it('[3.3.1] the main connection reads PUBSUB_NATS_*, another name its own keys', () => {
+  test('[3.3.1] the main connection reads PUBSUB_NATS_*, another name its own keys', () => {
     vi.stubEnv('PUBSUB_NATS_SERVERS', 'a:1;b:2');
     vi.stubEnv('PUBSUB_NATS_EVENTS_SERVERS', 'c:3');
     vi.stubEnv('PUBSUB_NATS_EVENTS_CHANNEL_PREFIX', 'dev');
     const main = PubsubNats.create().configure(PUBSUB_NATS_CONFIG).attach();
     const events = PubsubNats.create('events').configure(PUBSUB_NATS_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    expect(main.$leyyo.options().servers).toEqual(['a:1', 'b:2']);
-    expect(events.$leyyo.options()).toMatchObject({ servers: ['c:3'], channelPrefix: 'dev' });
+    testMatch.same(main.$leyyo.options().servers, ['a:1', 'b:2']);
+    testMatch.like(events.$leyyo.options(), { servers: ['c:3'], channelPrefix: 'dev' });
   });
 });
 
@@ -94,7 +95,7 @@ describe('[3.4] hooks', () => {
     vi.unstubAllEnvs();
   });
 
-  it('[3.4.1] the password given in options reaches a hook as a digest, never in clear', async () => {
+  test('[3.4.1] the password given in options reaches a hook as a digest, never in clear', async () => {
     const events: SourceOpened[] = [];
     pubsubs.hook({ opened: (e) => void events.push(e) }, { digestKey: key });
     const db = PubsubNats.create()
@@ -102,19 +103,19 @@ describe('[3.4] hooks', () => {
       .attach();
     await db.connect();
     await testTool.flush();
-    expect(events[0]).toMatchObject({
+    testMatch.like(events[0], {
       area: 'pubsub',
       tech: 'nats',
       name: 'main',
       given: 'options',
       fields: { servers: ['nats:4222'], user: 'app' },
     });
-    expect(events[0]?.fields['password']).toEqual(sourceHookTool.digest('the-password', key));
-    expect(JSON.stringify(events)).not.toContain('the-password');
+    testMatch.same(events[0]?.fields['password'], sourceHookTool.digest('the-password', key));
+    assert.ok(!JSON.stringify(events).includes('the-password'));
     await db.close();
   });
 
-  it('[3.4.2] a hook without a key leaves the secret out and names it in omitted', async () => {
+  test('[3.4.2] a hook without a key leaves the secret out and names it in omitted', async () => {
     const transport = testTool.transport();
     pubsubs.hook(transport);
     const db = PubsubNats.create()
@@ -122,18 +123,18 @@ describe('[3.4] hooks', () => {
       .attach();
     await db.connect();
     await testTool.flush();
-    expect(transport.sent[0]?.data).toMatchObject({ omitted: ['password'] });
-    expect(JSON.stringify(transport.sent)).not.toContain('the-password');
+    testMatch.like(transport.sent[0]?.data, { omitted: ['password'] });
+    assert.ok(!JSON.stringify(transport.sent).includes('the-password'));
     await db.close();
   });
 });
 
 describe('[3.5] sealed fields', () => {
-  it('[3.5.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+  test('[3.5.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(PubsubNatsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    expect(sealed).toEqual(['channelPrefix', 'password', 'servers', 'token', 'user']);
+    testMatch.same(sealed, ['channelPrefix', 'password', 'servers', 'token', 'user']);
   });
 });

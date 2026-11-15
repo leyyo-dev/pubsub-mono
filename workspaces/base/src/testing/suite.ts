@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { asl, DeveloperError, messaging } from '@leyyo/core';
 import { PubsubUnavailableError, type PubsubBase, type PubsubMessage } from '@leyyo/pubsub';
 
@@ -48,7 +50,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
   });
 
   describe(`[${n}.1] publish and subscribe`, () => {
-    it(`[${n}.1.1] delivers the data, version, headers and correlation id`, async () => {
+    test(`[${n}.1.1] delivers the data, version, headers and correlation id`, async () => {
       const name = channel('order-created');
       const got: PubsubMessage<{ orderId: number }>[] = [];
       const correlations: (string | undefined)[] = [];
@@ -67,14 +69,14 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
         { correlationId: 'corr-1' },
       );
       await until(() => got.length === 1, waitMs);
-      expect(got[0]).toMatchObject({ channel: name, data: { orderId: 1 }, dataVersion: 2 });
-      expect(got[0]?.headers).toMatchObject({ tenant: 't1', 'correlation-id': 'corr-1' });
-      expect(correlations).toEqual(['corr-1']);
-      expect(sub.channels).toEqual([name]);
+      testMatch.like(got[0], { channel: name, data: { orderId: 1 }, dataVersion: 2 });
+      testMatch.like(got[0]?.headers, { tenant: 't1', 'correlation-id': 'corr-1' });
+      testMatch.same(correlations, ['corr-1']);
+      testMatch.same(sub.channels, [name]);
       await sub.stop();
     });
 
-    it(`[${n}.1.2] every subscriber gets every message, in order`, async () => {
+    test(`[${n}.1.2] every subscriber gets every message, in order`, async () => {
       const name = channel('order-paid');
       const a: number[] = [];
       const b: number[] = [];
@@ -97,17 +99,18 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
         await pubsub.publish(name, { data });
       }
       await until(() => a.length === 3 && b.length === 3, waitMs);
-      expect(a).toEqual([1, 2, 3]);
-      expect(b).toEqual([1, 2, 3]);
+      testMatch.same(a, [1, 2, 3]);
+      testMatch.same(b, [1, 2, 3]);
       await subA.stop();
       await subB.stop();
     });
 
-    it(`[${n}.1.3] a pattern matches one segment, or is refused without patterns`, async () => {
+    test(`[${n}.1.3] a pattern matches one segment, or is refused without patterns`, async () => {
       if (!pubsub.hasPatterns) {
-        await expect(
+        await assert.rejects(
           pubsub.subscribe({ channels: `${prefix}.orders.*`, handler: () => Promise.resolve() }),
-        ).rejects.toThrow(expect.objectContaining({ code: 'leyyo.pubsub.no-patterns' }));
+          testMatch.error({ code: 'leyyo.pubsub.no-patterns' }),
+        );
         return;
       }
       const got: string[] = [];
@@ -123,11 +126,11 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       await pubsub.publish(channel('payments.order-placed'), { data: 3 });
       await pubsub.publish(channel('orders.order-sent'), { data: 4 });
       await until(() => got.length === 2, waitMs);
-      expect(got).toEqual([channel('orders.order-placed'), channel('orders.order-sent')]);
+      testMatch.same(got, [channel('orders.order-placed'), channel('orders.order-sent')]);
       await sub.stop();
     });
 
-    it(`[${n}.1.4] writes the messaging fields`, async () => {
+    test(`[${n}.1.4] writes the messaging fields`, async () => {
       const name = channel('order-shipped');
       const seen: Record<string, string | number | undefined>[] = [];
       const sub = await pubsub.subscribe({
@@ -143,13 +146,13 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       });
       await pubsub.publish(name, { data: 1 });
       await until(() => seen.length === 1, waitMs);
-      expect(seen).toEqual([{ system: pubsub.tech, destination: name, attempt: 1 }]);
+      testMatch.same(seen, [{ system: pubsub.tech, destination: name, attempt: 1 }]);
       await sub.stop();
     });
   });
 
   describe(`[${n}.2] at most once`, () => {
-    it(`[${n}.2.1] a failing handler drops its message and gets the next one`, async () => {
+    test(`[${n}.2.1] a failing handler drops its message and gets the next one`, async () => {
       const name = channel('order-failed');
       const got: number[] = [];
       const sub = await pubsub.subscribe<number>({
@@ -162,11 +165,11 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       await pubsub.publish(name, { data: 1 });
       await pubsub.publish(name, { data: 2 });
       await until(() => got.length === 2, waitMs);
-      expect(got).toEqual([1, 2]);
+      testMatch.same(got, [1, 2]);
       await sub.stop();
     });
 
-    it(`[${n}.2.2] nothing is kept: neither for later subscribers nor after a stop`, async () => {
+    test(`[${n}.2.2] nothing is kept: neither for later subscribers nor after a stop`, async () => {
       const name = channel('stock-changed');
       await pubsub.publish(name, { data: 'before' });
       const stopped: string[] = [];
@@ -188,37 +191,38 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       await early.stop();
       await pubsub.publish(name, { data: 'after' });
       await until(() => live.length === 1, waitMs);
-      expect(live).toEqual(['after']);
-      expect(stopped).toEqual([]);
+      testMatch.same(live, ['after']);
+      testMatch.same(stopped, []);
       await sub.stop();
     });
   });
 
   describe(`[${n}.3] checks`, () => {
-    it(`[${n}.3.1] refuses bad channels and reserved headers`, async () => {
-      await expect(pubsub.publish('Orders.x', { data: 1 })).rejects.toThrow(DeveloperError);
-      await expect(pubsub.publish('orders', { data: 1 })).rejects.toThrow(DeveloperError);
-      await expect(pubsub.publish(channel('*'), { data: 1 })).rejects.toThrow(DeveloperError);
-      await expect(
+    test(`[${n}.3.1] refuses bad channels and reserved headers`, async () => {
+      await assert.rejects(pubsub.publish('Orders.x', { data: 1 }), DeveloperError);
+      await assert.rejects(pubsub.publish('orders', { data: 1 }), DeveloperError);
+      await assert.rejects(pubsub.publish(channel('*'), { data: 1 }), DeveloperError);
+      await assert.rejects(
         pubsub.publish(channel('x'), { data: 1, headers: { 'Correlation-Id': 'mine' } }),
-      ).rejects.toThrow(DeveloperError);
-      await expect(
+        DeveloperError,
+      );
+      await assert.rejects(
         pubsub.subscribe({ channels: [], handler: () => Promise.resolve() }),
-      ).rejects.toThrow(DeveloperError);
-      await expect(
+        DeveloperError,
+      );
+      await assert.rejects(
         pubsub.subscribe({ channels: `${prefix}.a*`, handler: () => Promise.resolve() }),
-      ).rejects.toThrow(DeveloperError);
+        DeveloperError,
+      );
     });
 
-    it(`[${n}.3.2] answers a ping, and fails with PubsubUnavailableError once closed`, async () => {
+    test(`[${n}.3.2] answers a ping, and fails with PubsubUnavailableError once closed`, async () => {
       await pubsub.ping();
       await pubsub.close();
-      await expect(pubsub.ping()).rejects.toThrow(PubsubUnavailableError);
-      await expect(pubsub.publish(channel('late'), { data: 1 })).rejects.toThrow(
-        PubsubUnavailableError,
-      );
+      await assert.rejects(pubsub.ping(), PubsubUnavailableError);
+      await assert.rejects(pubsub.publish(channel('late'), { data: 1 }), PubsubUnavailableError);
       await pubsub.connect();
-      expect(pubsub.isConnected).toBe(true);
+      assert.equal(pubsub.isConnected, true);
     });
   });
 }

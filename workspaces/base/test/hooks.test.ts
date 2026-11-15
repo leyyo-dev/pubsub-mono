@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import {
   messagingHookTool,
   messagingPolicyTool,
@@ -8,7 +9,7 @@ import {
   type SourceClosed,
   type SourceOpened,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   pubsubs,
   PubsubSetup,
@@ -59,7 +60,7 @@ afterEach(() => {
 });
 
 describe('[10.1] hooks of the pub/sub connections', () => {
-  it('[10.1.1] a hook object gets opened and closed with the fields of the connection', async () => {
+  test('[10.1.1] a hook object gets opened and closed with the fields of the connection', async () => {
     const opened: SourceOpened[] = [];
     const closed: SourceClosed[] = [];
     const hook: PubsubHook = {
@@ -74,28 +75,28 @@ describe('[10.1] hooks of the pub/sub connections', () => {
     const db = PubsubMemory.create('reports').configure({}).attach();
     await db.connect();
     await testTool.flush();
-    expect(opened).toHaveLength(1);
-    expect(opened[0]).toMatchObject({
+    assert.equal(opened.length, 1);
+    testMatch.like(opened[0], {
       area: 'pubsub',
       tech: 'memory',
       name: 'reports',
       given: 'options',
       hasNative: false,
     });
-    expect(opened[0]?.driver).toMatch(/PubsubMemory$/);
-    expect(opened[0]?.sharedWith).toBeUndefined();
-    expect(Date.parse(opened[0]?.openedAt ?? '')).not.toBeNaN();
-    expect(closed).toHaveLength(0);
+    assert.match(opened[0]?.driver ?? '', /PubsubMemory$/);
+    assert.equal(opened[0]?.sharedWith, undefined);
+    assert.ok(!Number.isNaN(Date.parse(opened[0]?.openedAt ?? '')));
+    assert.equal(closed.length, 0);
 
     await db.close();
     await testTool.flush();
-    expect(closed).toHaveLength(1);
-    expect(closed[0]).toMatchObject({ area: 'pubsub', tech: 'memory', name: 'reports' });
-    expect(closed[0]?.openMs).toBeGreaterThanOrEqual(0);
-    expect(Date.parse(closed[0]?.closedAt ?? '')).not.toBeNaN();
+    assert.equal(closed.length, 1);
+    testMatch.like(closed[0], { area: 'pubsub', tech: 'memory', name: 'reports' });
+    assert.ok((closed[0]?.openMs ?? NaN) >= 0);
+    assert.ok(!Number.isNaN(Date.parse(closed[0]?.closedAt ?? '')));
   });
 
-  it('[10.1.6] a connection that shares a root connection names it in sharedWith', async () => {
+  test('[10.1.6] a connection that shares a root connection names it in sharedWith', async () => {
     const opened: SourceOpened[] = [];
     pubsubs.hook({ opened: (e) => void opened.push(e) });
     const root: PubsubRoot = {
@@ -111,16 +112,16 @@ describe('[10.1] hooks of the pub/sub connections', () => {
     await sharing.connect();
     await alone.connect();
     await testTool.flush();
-    expect(opened.find((e) => e.name === 'sharing')?.sharedWith).toEqual({
+    testMatch.same(opened.find((e) => e.name === 'sharing')?.sharedWith, {
       area: 'cache',
       name: 'reports',
     });
-    expect(opened.find((e) => e.name === 'alone')?.sharedWith).toBeUndefined();
+    assert.equal(opened.find((e) => e.name === 'alone')?.sharedWith, undefined);
   });
 });
 
 describe('[10.2] endpoints', () => {
-  it('[10.2.1] a subscriber declares its channels and patterns and is observed at its first message; a publisher at its first publish', async () => {
+  test('[10.2.1] a subscriber declares its channels and patterns and is observed at its first message; a publisher at its first publish', async () => {
     const declared: object[] = [];
     const observed: object[] = [];
     pubsubs.hook({
@@ -138,8 +139,8 @@ describe('[10.2] endpoints', () => {
     await db.publish('orders.order-created', { data: { id: 2 } });
     await db.drain();
     await testTool.flush();
-    expect(declared).toEqual([
-      expect.objectContaining({
+    testMatch.like(declared, [
+      {
         area: 'pubsub',
         tech: 'memory',
         source: 'endpoints',
@@ -148,31 +149,30 @@ describe('[10.2] endpoints', () => {
         mode: 'broadcast',
         reason: 'clears the local cache',
         kind: 'declared',
-      }),
-      expect.objectContaining({
+      },
+      {
         role: 'reader',
         target: 'payments.*',
         isPattern: true,
         mode: 'broadcast',
         kind: 'declared',
-      }),
+      },
     ]);
-    expect(declared[0]).not.toHaveProperty('isPattern');
-    expect(
+    assert.ok(!('isPattern' in (declared[0] ?? {})));
+    testMatch.same(
       observed.map((e) => {
         const { role, target } = e as { role: string; target: string };
         return `${role}:${target}`;
       }),
-    ).toEqual(
-      expect.arrayContaining(['reader:orders.order-created', 'writer:orders.order-created']),
+      testMatch.someOf(['reader:orders.order-created', 'writer:orders.order-created']),
     );
-    expect(observed).toHaveLength(2);
+    assert.equal(observed.length, 2);
     await subscription.stop();
     await db.close();
     messagingHookTool.$testReset();
   });
 
-  it('[10.2.2] a channel or pattern given by its policy: readers and declared publishers outside it are refused, the endpoints carry it', async () => {
+  test('[10.2.2] a channel or pattern given by its policy: readers and declared publishers outside it are refused, the endpoints carry it', async () => {
     const declared: object[] = [];
     pubsubs.hook({ endpointDeclared: (e) => void declared.push(e) });
     const self = systemInfo.serviceName ?? 'unknown';
@@ -185,16 +185,18 @@ describe('[10.2] endpoints', () => {
     const channel: MessagingPolicy = { target: 'caches.entry-changed', owner: self };
     const db = PubsubMemory.create('policies').configure({}).attach();
     await db.connect();
-    expect(
+    assert.equal(
       await testTool.rejectionCodeOf(
         db.subscribe({ channels: closed, handler: () => Promise.resolve() }),
       ),
-    ).toBe('leyyo.core.messaging.not-allowed');
-    expect(
+      'leyyo.core.messaging.not-allowed',
+    );
+    assert.equal(
       testTool.codeOf(() => {
         db.declare(closed);
       }),
-    ).toBe('leyyo.core.messaging.not-allowed');
+      'leyyo.core.messaging.not-allowed',
+    );
     db.declare(channel);
     const received: string[] = [];
     const subscription = await db.subscribe({
@@ -204,20 +206,20 @@ describe('[10.2] endpoints', () => {
         return Promise.resolve();
       },
     });
-    expect(subscription.channels).toEqual(['caches.*']);
+    testMatch.same(subscription.channels, ['caches.*']);
     await db.publish(channel, { data: { id: 1 } });
     await db.publish(closed, { data: { id: 2 } });
     await db.drain();
     await testTool.flush();
-    expect(received).toEqual(['caches.entry-changed']);
-    expect(declared).toEqual([
-      expect.objectContaining({ role: 'writer', target: 'caches.entry-changed', policy: channel }),
-      expect.objectContaining({
+    testMatch.same(received, ['caches.entry-changed']);
+    testMatch.like(declared, [
+      { role: 'writer', target: 'caches.entry-changed', policy: channel },
+      {
         role: 'reader',
         target: 'caches.*',
         isPattern: true,
         policy: mine,
-      }),
+      },
     ]);
     await subscription.stop();
     await db.close();
@@ -225,7 +227,7 @@ describe('[10.2] endpoints', () => {
     messagingPolicyTool.$testReset();
   });
 
-  it('[10.2.4] a command of the hub pauses a subscriber and a resume subscribes it again; messages of the pause are lost', async () => {
+  test('[10.2.4] a command of the hub pauses a subscriber and a resume subscribes it again; messages of the pause are lost', async () => {
     const changes: string[] = [];
     pubsubs.hook({
       endpointPaused: (e) => void changes.push(`paused ${e.target} ${e.change?.reason ?? ''}`),
@@ -250,8 +252,8 @@ describe('[10.2] endpoints', () => {
     await db.publish('orders.order-created', { data: { id: 2 } });
     await db.drain();
     await testTool.flush();
-    expect(got).toEqual([2]);
-    expect(changes).toEqual([
+    testMatch.same(got, [2]);
+    testMatch.same(changes, [
       'paused orders.order-created downstream is down',
       'paused payments.* downstream is down',
       'resumed orders.order-created ops',

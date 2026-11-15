@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { asl, defineAslRules, HandlerTimeoutError, logger } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { pubsubEnvelope, pubsubs } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 
@@ -23,7 +24,7 @@ async function open(prefix?: string, isBaggageTrusted?: boolean): Promise<Pubsub
 }
 
 describe('[5.1] prefix', () => {
-  it('[5.1.1] the prefix is on the wire, never in the received channel', async () => {
+  test('[5.1.1] the prefix is on the wire, never in the received channel', async () => {
     const pubsub = await open('dev');
     const got: string[] = [];
     await pubsub.subscribe({
@@ -35,13 +36,13 @@ describe('[5.1] prefix', () => {
     });
     await pubsub.publish('orders.order-created', { data: 1 });
     await pubsub.drain();
-    expect([...pubsub.native.keys()]).toEqual(['dev.orders.order-created']);
-    expect(got).toEqual(['orders.order-created']);
+    testMatch.same([...pubsub.native.keys()], ['dev.orders.order-created']);
+    testMatch.same(got, ['orders.order-created']);
   });
 });
 
 describe('[5.2] delivery', () => {
-  it('[5.2.1] a channel matched by two entries of one subscription comes twice', async () => {
+  test('[5.2.1] a channel matched by two entries of one subscription comes twice', async () => {
     const pubsub = await open();
     let count = 0;
     await pubsub.subscribe({
@@ -53,10 +54,10 @@ describe('[5.2] delivery', () => {
     });
     await pubsub.publish('orders.order-created', { data: 1 });
     await pubsub.drain();
-    expect(count).toBe(2);
+    assert.equal(count, 2);
   });
 
-  it('[5.2.2] a failing handler is logged with its channel', async () => {
+  test('[5.2.2] a failing handler is logged with its channel', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();
     await pubsub.subscribe({
@@ -65,10 +66,10 @@ describe('[5.2] delivery', () => {
     });
     await pubsub.publish('orders.order-created', { data: 1 });
     await pubsub.drain();
-    expect(lines.map((l) => l.message)).toContain('a pub/sub message could not be handled');
+    assert.ok(lines.map((l) => l.message).includes('a pub/sub message could not be handled'));
   });
 
-  it('[5.2.3] close waits for the messages already received', async () => {
+  test('[5.2.3] close waits for the messages already received', async () => {
     const pubsub = await open();
     const done: number[] = [];
     await pubsub.subscribe<number>({
@@ -80,12 +81,12 @@ describe('[5.2] delivery', () => {
     });
     await pubsub.publish('orders.order-created', { data: 1 });
     await pubsub.close();
-    expect(done).toEqual([1]);
+    testMatch.same(done, [1]);
   });
 });
 
 describe('[5.3] propagation', () => {
-  it('[5.3.1] the propagated context fields reach a trusting subscriber, in the baggage header', async () => {
+  test('[5.3.1] the propagated context fields reach a trusting subscriber, in the baggage header', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant', {
       tenantId: { type: 'text', propagate: true },
     });
@@ -103,11 +104,11 @@ describe('[5.3] propagation', () => {
       await pubsub.publish('orders.order-created', { data: 1 });
     });
     await pubsub.drain();
-    expect(seen).toEqual(['t-7']);
+    testMatch.same(seen, ['t-7']);
     const [sent] = pubsub.native.get('orders.order-created') ?? [];
-    expect(sent?.headers['baggage']).toBe('test.pubsub.Tenant.tenantId=%22t-7%22');
+    assert.equal(sent?.headers['baggage'], 'test.pubsub.Tenant.tenantId=%22t-7%22');
   });
-  it('[5.3.2] without isBaggageTrusted the baggage header is written but never read', async () => {
+  test('[5.3.2] without isBaggageTrusted the baggage header is written but never read', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant2', {
       tenantId: { type: 'text', propagate: true },
     });
@@ -125,14 +126,14 @@ describe('[5.3] propagation', () => {
       await pubsub.publish('orders.order-created', { data: 1 });
     });
     await pubsub.drain();
-    expect(seen).toEqual([undefined]);
+    testMatch.same(seen, [undefined]);
     const [sent] = pubsub.native.get('orders.order-created') ?? [];
-    expect(sent?.headers['baggage']).toBe('test.pubsub.Tenant2.tenantId=%22t-7%22');
+    assert.equal(sent?.headers['baggage'], 'test.pubsub.Tenant2.tenantId=%22t-7%22');
   });
 });
 
 describe('[5.4] invalid messages', () => {
-  it('[5.4.1] a message that is not JSON is logged with its size, never its payload', async () => {
+  test('[5.4.1] a message that is not JSON is logged with its size, never its payload', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();
     let calls = 0;
@@ -153,19 +154,19 @@ describe('[5.4] invalid messages', () => {
     };
     await wire.send('orders.order-created', { value, headers: {} });
     await pubsub.drain();
-    expect(calls).toBe(0);
+    assert.equal(calls, 0);
     const line = lines.find((l) => l.message === 'a pub/sub message is not JSON');
-    expect(line?.fields).toEqual({
+    testMatch.same(line?.fields, {
       channel: 'orders.order-created',
       error: 'SyntaxError',
       sizeBytes: value.length,
     });
-    expect(JSON.stringify(lines)).not.toContain('s3cr3t');
+    assert.ok(!JSON.stringify(lines).includes('s3cr3t'));
   });
 });
 
 describe('[5.5] backlog', () => {
-  it('[5.5.1] a subscriber holds at most maxPending messages; more are dropped, logged once', async () => {
+  test('[5.5.1] a subscriber holds at most maxPending messages; more are dropped, logged once', async () => {
     const pubsub = PubsubMemory.create().configure({ maxPending: 2 }).attach();
     await pubsub.connect();
     const lines = logger.$testCapture();
@@ -186,14 +187,15 @@ describe('[5.5] backlog', () => {
     }
     release();
     await pubsub.drain();
-    expect(handled).toEqual([1, 2]);
-    expect(
-      lines.filter((l) => l.message.startsWith('a subscriber holds too many messages')),
-    ).toHaveLength(1);
+    testMatch.same(handled, [1, 2]);
+    assert.equal(
+      lines.filter((l) => l.message.startsWith('a subscriber holds too many messages')).length,
+      1,
+    );
     await pubsub.close();
   });
 
-  it('[5.5.2] a stop waits for the held messages at most stopTimeoutMs, then drops them', async () => {
+  test('[5.5.2] a stop waits for the held messages at most stopTimeoutMs, then drops them', async () => {
     const pubsub = PubsubMemory.create().configure({ stopTimeoutMs: 50 }).attach();
     await pubsub.connect();
     let calls = 0;
@@ -209,28 +211,28 @@ describe('[5.5] backlog', () => {
     const startedAt = performance.now();
     await subscription.stop();
     await pubsub.close();
-    expect(performance.now() - startedAt).toBeLessThan(1000);
-    expect(calls).toBe(1);
+    assert.ok(performance.now() - startedAt < 1000);
+    assert.equal(calls, 1);
   });
 
-  it('[5.5.3] maxPending and stopTimeoutMs out of their limits are refused', () => {
+  test('[5.5.3] maxPending and stopTimeoutMs out of their limits are refused', () => {
     for (const options of [{ maxPending: 0 }, { maxPending: 100_001 }, { stopTimeoutMs: -1 }]) {
-      expect(() => PubsubMemory.create().configure(options).attach()).toThrow();
+      assert.throws(() => PubsubMemory.create().configure(options).attach());
       pubsubs.$testReset();
     }
   });
 });
 
 describe('[5.6] envelope', () => {
-  it('[5.6.1] packs headers and value; unpacks only an envelope, and only text header values', () => {
+  test('[5.6.1] packs headers and value; unpacks only an envelope, and only text header values', () => {
     const text = pubsubEnvelope.pack({ value: '{"a":1}', headers: { 'data-version': '2' } });
-    expect(pubsubEnvelope.unpack(text)).toEqual({
+    testMatch.same(pubsubEnvelope.unpack(text), {
       value: '{"a":1}',
       headers: { 'data-version': '2' },
     });
-    expect(pubsubEnvelope.unpack('not json')).toBeUndefined();
-    expect(pubsubEnvelope.unpack('{"v":1,"h":{}}')).toBeUndefined();
-    expect(pubsubEnvelope.unpack('{"v":"x","h":{"a":"1","b":{"x":1},"c":2}}')).toEqual({
+    assert.equal(pubsubEnvelope.unpack('not json'), undefined);
+    assert.equal(pubsubEnvelope.unpack('{"v":1,"h":{}}'), undefined);
+    testMatch.same(pubsubEnvelope.unpack('{"v":"x","h":{"a":"1","b":{"x":1},"c":2}}'), {
       value: 'x',
       headers: { a: '1' },
     });
@@ -242,7 +244,7 @@ describe('[5.7] handler timeout', () => {
     vi.useRealTimers();
   });
 
-  it('[5.7.1] a handler that ignores its signal is aborted; the next message waits for its grace, then runs', async () => {
+  test('[5.7.1] a handler that ignores its signal is aborted; the next message waits for its grace, then runs', async () => {
     vi.useFakeTimers();
     const pubsub = PubsubMemory.create()
       .configure({ handlerTimeoutMs: 1000, handlerGraceMs: 500 })
@@ -263,19 +265,20 @@ describe('[5.7] handler timeout', () => {
     await pubsub.publish('orders.order-created', { data: 2 });
     await vi.advanceTimersByTimeAsync(1200);
     // Timed out and aborted; within its grace the next message still waits.
-    expect(signals[0]?.aborted).toBe(true);
-    expect(signals[0]?.reason).toBeInstanceOf(HandlerTimeoutError);
-    expect(started).toEqual([1]);
+    assert.equal(signals[0]?.aborted, true);
+    assert.ok(signals[0].reason instanceof HandlerTimeoutError);
+    testMatch.same(started, [1]);
     await vi.advanceTimersByTimeAsync(400);
     // After the grace the subscriber moves on, logged as an error.
-    expect(started).toEqual([1, 2]);
-    expect(
+    testMatch.same(started, [1, 2]);
+    assert.equal(
       lines.some((l) => l.message.startsWith('a timed-out handler did not end within its grace')),
-    ).toBe(true);
+      true,
+    );
     await pubsub.close();
   });
 
-  it('[5.7.2] a handler that honours its signal ends within the grace; the next one starts then', async () => {
+  test('[5.7.2] a handler that honours its signal ends within the grace; the next one starts then', async () => {
     vi.useFakeTimers();
     const pubsub = PubsubMemory.create().configure({ handlerTimeoutMs: 1000 }).attach();
     await pubsub.connect();
@@ -301,35 +304,36 @@ describe('[5.7] handler timeout', () => {
     await pubsub.publish('orders.order-created', { data: 1 });
     await pubsub.publish('orders.order-created', { data: 2 });
     await vi.advanceTimersByTimeAsync(5000);
-    expect(ended).toEqual([1, 2]);
-    expect(most).toBe(1);
+    testMatch.same(ended, [1, 2]);
+    assert.equal(most, 1);
     await pubsub.close();
   });
 
-  it('[5.7.3] handlerTimeoutMs and handlerGraceMs out of their limits are refused', () => {
+  test('[5.7.3] handlerTimeoutMs and handlerGraceMs out of their limits are refused', () => {
     for (const options of [
       { handlerTimeoutMs: 0 },
       { handlerTimeoutMs: 3_600_001 },
       { handlerGraceMs: -1 },
       { handlerGraceMs: 1.5 },
     ]) {
-      expect(() => PubsubMemory.create().configure(options).attach()).toThrow();
+      assert.throws(() => PubsubMemory.create().configure(options).attach());
       pubsubs.$testReset();
     }
   });
 });
 
 describe('[5.8] data versions', () => {
-  it('[5.8.1] publish refuses a data version that is not a positive integer', async () => {
+  test('[5.8.1] publish refuses a data version that is not a positive integer', async () => {
     const pubsub = await open();
     for (const dataVersion of [0, -1, 1.5, Number.NaN]) {
-      await expect(
+      await assert.rejects(
         pubsub.publish('orders.order-created', { data: 1, dataVersion }),
-      ).rejects.toMatchObject({ code: 'leyyo.pubsub.invalid-data-version' });
+        testMatch.error({ code: 'leyyo.pubsub.invalid-data-version' }),
+      );
     }
   });
 
-  it('[5.8.2] a message with an invalid data-version is dropped; a missing one is 1', async () => {
+  test('[5.8.2] a message with an invalid data-version is dropped; a missing one is 1', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();
     const got: [unknown, number][] = [];
@@ -355,14 +359,14 @@ describe('[5.8] data versions', () => {
     await wire.send('orders.order-created', { value: '"two"', headers: { 'data-version': '2' } });
     await wire.send('orders.order-created', { value: '"none"', headers: {} });
     await pubsub.drain();
-    expect(got).toEqual([
+    testMatch.same(got, [
       ['two', 2],
       ['none', 1],
     ]);
-    expect(
-      lines.filter(
-        (l) => l.message === 'a pub/sub message with an invalid data-version is dropped',
-      ),
-    ).toHaveLength(5);
+    assert.equal(
+      lines.filter((l) => l.message === 'a pub/sub message with an invalid data-version is dropped')
+        .length,
+      5,
+    );
   });
 });
