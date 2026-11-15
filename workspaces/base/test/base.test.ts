@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { asl, defineAslRules, logger } from '@leyyo/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { asl, defineAslRules, HandlerTimeoutError, logger } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { pubsubEnvelope, pubsubs } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
@@ -234,5 +234,135 @@ describe('[5.6] envelope', () => {
       value: 'x',
       headers: { a: '1' },
     });
+  });
+});
+
+describe('[5.7] handler timeout', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('[5.7.1] a handler that ignores its signal is aborted; the next message waits for its grace, then runs', async () => {
+    vi.useFakeTimers();
+    const pubsub = PubsubMemory.create()
+      .configure({ handlerTimeoutMs: 1000, handlerGraceMs: 500 })
+      .attach();
+    await pubsub.connect();
+    const lines = logger.$testCapture();
+    const started: number[] = [];
+    const signals: AbortSignal[] = [];
+    await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: (m) => {
+        started.push(m.data as number);
+        signals.push(m.signal);
+        return m.data === 1 ? new Promise<void>(() => undefined) : Promise.resolve();
+      },
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.publish('orders.order-created', { data: 2 });
+    await vi.advanceTimersByTimeAsync(1200);
+    // Timed out and aborted; within its grace the next message still waits.
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[0]?.reason).toBeInstanceOf(HandlerTimeoutError);
+    expect(started).toEqual([1]);
+    await vi.advanceTimersByTimeAsync(400);
+    // After the grace the subscriber moves on, logged as an error.
+    expect(started).toEqual([1, 2]);
+    expect(
+      lines.some((l) => l.message.startsWith('a timed-out handler did not end within its grace')),
+    ).toBe(true);
+    await pubsub.close();
+  });
+
+  it('[5.7.2] a handler that honours its signal ends within the grace; the next one starts then', async () => {
+    vi.useFakeTimers();
+    const pubsub = PubsubMemory.create().configure({ handlerTimeoutMs: 1000 }).attach();
+    await pubsub.connect();
+    let running = 0;
+    let most = 0;
+    const ended: number[] = [];
+    await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: (m) => {
+        running++;
+        most = Math.max(most, running);
+        return new Promise<void>((_resolve, reject) => {
+          m.signal.addEventListener('abort', () => {
+            setTimeout(() => {
+              running--;
+              ended.push(m.data as number);
+              reject(m.signal.reason as Error);
+            }, 200);
+          });
+        });
+      },
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.publish('orders.order-created', { data: 2 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ended).toEqual([1, 2]);
+    expect(most).toBe(1);
+    await pubsub.close();
+  });
+
+  it('[5.7.3] handlerTimeoutMs and handlerGraceMs out of their limits are refused', () => {
+    for (const options of [
+      { handlerTimeoutMs: 0 },
+      { handlerTimeoutMs: 3_600_001 },
+      { handlerGraceMs: -1 },
+      { handlerGraceMs: 1.5 },
+    ]) {
+      expect(() => PubsubMemory.create().configure(options).attach()).toThrow();
+      pubsubs.$testReset();
+    }
+  });
+});
+
+describe('[5.8] data versions', () => {
+  it('[5.8.1] publish refuses a data version that is not a positive integer', async () => {
+    const pubsub = await open();
+    for (const dataVersion of [0, -1, 1.5, Number.NaN]) {
+      await expect(
+        pubsub.publish('orders.order-created', { data: 1, dataVersion }),
+      ).rejects.toMatchObject({ code: 'leyyo.pubsub.invalid-data-version' });
+    }
+  });
+
+  it('[5.8.2] a message with an invalid data-version is dropped; a missing one is 1', async () => {
+    const pubsub = await open();
+    const lines = logger.$testCapture();
+    const got: [unknown, number][] = [];
+    await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: (m) => {
+        got.push([m.data, m.dataVersion]);
+        return Promise.resolve();
+      },
+    });
+    const wire = pubsub as unknown as {
+      send(
+        channel: string,
+        message: { value: string; headers: Record<string, string> },
+      ): Promise<void>;
+    };
+    for (const version of ['NaN', '0', '-1', '1.5', '']) {
+      await wire.send('orders.order-created', {
+        value: JSON.stringify(version),
+        headers: { 'data-version': version },
+      });
+    }
+    await wire.send('orders.order-created', { value: '"two"', headers: { 'data-version': '2' } });
+    await wire.send('orders.order-created', { value: '"none"', headers: {} });
+    await pubsub.drain();
+    expect(got).toEqual([
+      ['two', 2],
+      ['none', 1],
+    ]);
+    expect(
+      lines.filter(
+        (l) => l.message === 'a pub/sub message with an invalid data-version is dropped',
+      ),
+    ).toHaveLength(5);
   });
 });

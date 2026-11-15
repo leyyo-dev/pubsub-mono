@@ -75,6 +75,27 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   (of a subscriber, or at close) waits for the messages held at most `stopTimeoutMs` (10000 by
   default, 0 to 600000, `PUBSUB_{DRIVER}_STOP_TIMEOUT_MS`); the rest are dropped. A handler under
   way is not stopped, only no longer waited for.
+- A handler takes at most `handlerTimeoutMs` with one message (60000 by default, 1 to 3600000,
+  `PUBSUB_{DRIVER}_HANDLER_TIMEOUT_MS`). When it passes, the message's `signal` is aborted with
+  `HandlerTimeoutError` of `@leyyo/core`, and the subscriber waits up to `handlerGraceMs` (10 % of
+  the timeout, at least 1000; 0 to 600000, `PUBSUB_{DRIVER}_HANDLER_GRACE_MS`) for it to end
+  before it takes the next message; the message counts as `failed`. A handler still running then
+  is logged as an error (`a timed-out handler did not end within its grace`) and left behind, so
+  one hung handler never blocks its subscriber (nor makes it drop every new message once
+  `maxPending` is full). A promise cannot be cancelled: **a handler must honour its signal** (pass
+  it to `fetch` and the drivers it calls, check `signal.aborted` between steps).
+  ```ts
+  await pubsub.subscribe({
+    channels: 'caches.entry-changed',
+    handler: async (message) => {
+      await cache.reload(message.data, { signal: message.signal });
+    },
+  });
+  ```
+- `publish` refuses a `dataVersion` that is not a positive integer
+  (`leyyo.pubsub.invalid-data-version`). A received message without `data-version` is version 1;
+  one whose `data-version` is not a positive integer is dropped with a warning and counted as
+  `invalid`, never handed to the handler.
 - A message over the limit of the system fails with `PubsubMessageTooLargeError` (413).
 
 ## Hooks

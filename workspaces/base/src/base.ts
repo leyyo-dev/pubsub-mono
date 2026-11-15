@@ -5,6 +5,7 @@ import {
   connections,
   correlation,
   DeveloperError,
+  HandlerTimeoutError,
   logger,
   messaging,
   messagingCommandTool,
@@ -49,12 +50,28 @@ export interface PubsubOptions {
    * milliseconds; 10000 by default (0 to 600000). Those not handled by then are dropped.
    */
   readonly stopTimeoutMs?: number | undefined;
+  /**
+   * How long a handler may take with one message, in milliseconds; 60000 by default (1 to
+   * 3600000). When it passes, the message's `signal` is aborted with `HandlerTimeoutError` of
+   * `@leyyo/core`, and the subscriber waits up to `handlerGraceMs` for the handler to end before it
+   * takes the next message, so one hung handler never blocks a subscriber for good. A handler still
+   * running then is logged as an error and left behind; it runs next to the following messages.
+   * A promise cannot be cancelled: a handler must honour its signal.
+   */
+  readonly handlerTimeoutMs?: number | undefined;
+  /**
+   * How long the subscriber waits, after a handler timed out and its signal was aborted, for it to
+   * end, in milliseconds (0 to 600000); 10 % of `handlerTimeoutMs` by default, at least 1000.
+   */
+  readonly handlerGraceMs?: number | undefined;
 }
 
 /** The numbers of the options, with the smallest and the largest value each takes. */
 const LIMITED_OPTIONS = {
   maxPending: [1, 100_000],
   stopTimeoutMs: [0, 600_000],
+  handlerTimeoutMs: [1, 3_600_000],
+  handlerGraceMs: [0, 600_000],
 } as const;
 
 /** A connection of another repo's driver that a pub/sub driver builds on (`dsr.5`). */
@@ -104,6 +121,11 @@ export interface PubsubMessage<D = unknown> {
   readonly data: D;
   readonly dataVersion: number;
   readonly headers: Readonly<Record<string, string>>;
+  /**
+   * Aborted, with `HandlerTimeoutError`, when the handler runs longer than `handlerTimeoutMs`.
+   * Pass it to the calls the handler makes or check it between steps, and stop when it is aborted.
+   */
+  readonly signal: AbortSignal;
 }
 
 /** A subscriber: the channels and what it does with each message. */
@@ -120,7 +142,8 @@ export interface SubscribeOptions<D = unknown> {
   /**
    * Runs for each message in a context of its own, with the message's correlation id. Messages of
    * one subscription are handled one after the other, in the order they came; a failure is logged
-   * and the message is dropped.
+   * and the message is dropped. One that takes longer than `handlerTimeoutMs` has its
+   * `message.signal` aborted; the next message waits for it at most `handlerGraceMs` more.
    */
   readonly handler: (message: PubsubMessage<D>) => Promise<void>;
 }
@@ -174,6 +197,26 @@ const CHANNEL = new RegExp(`^${SEGMENT}(\\.${SEGMENT})+$`);
 const PATTERN = new RegExp(`^(${SEGMENT}|\\*)(\\.(${SEGMENT}|\\*))+$`);
 
 const log = logger.named('leyyo.pubsub');
+
+/** Waits for `work` to settle, at most `ms`; answers whether the time ran out first. */
+const within = async (work: Promise<unknown>, ms: number): Promise<boolean> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work.then(
+        () => false,
+        () => false,
+      ),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(true);
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 /**
  * The values of options as plain data, to compare them: no class, no `undefined` field and no
@@ -820,10 +863,23 @@ export abstract class PubsubBase<
         );
       }
     }
+    const dataVersion = input.dataVersion ?? 1;
+    if (!Number.isSafeInteger(dataVersion) || dataVersion < 1) {
+      throw new DeveloperError(
+        'leyyo.pubsub.invalid-data-version',
+        'A data version is a positive integer',
+        {
+          pubsub: this.name,
+          dataVersion,
+          hint: 'The data version tells subscribers which shape the payload has; it starts at 1 and grows with each breaking change. Subscribers drop a message with another one.',
+          fix: 'Give a whole number of 1 or more: publish(channel, { data, dataVersion: 2 }), or leave it out for 1.',
+        },
+      );
+    }
     const headers: Record<string, string> = {
       ...own,
       'content-type': 'application/json',
-      'data-version': String(input.dataVersion ?? 1),
+      'data-version': String(dataVersion),
     };
     correlation.toEvent(headers);
     propagation.toHeaders(headers);
@@ -840,12 +896,26 @@ export abstract class PubsubBase<
     wire: WireMessage,
     handler: (message: PubsubMessage<D>) => Promise<void>,
   ): Promise<void> {
-    let message: PubsubMessage<D>;
+    const version = wire.headers['data-version'];
+    const dataVersion = version === undefined ? 1 : Number(version);
+    if (
+      version !== undefined &&
+      (!/^[1-9][0-9]*$/.test(version) || !Number.isSafeInteger(dataVersion))
+    ) {
+      log.warn('a pub/sub message with an invalid data-version is dropped', {
+        pubsub: this.name,
+        channel,
+        dataVersion: version.slice(0, 32),
+      });
+      pubsubMetrics.received(this.name, subscribed, 'invalid');
+      return;
+    }
+    let message: Omit<PubsubMessage<D>, 'signal'>;
     try {
       message = {
         channel,
         data: JSON.parse(wire.value) as D,
-        dataVersion: Number(wire.headers['data-version'] ?? 1),
+        dataVersion,
         headers: wire.headers,
       };
     } catch (e) {
@@ -877,7 +947,7 @@ export abstract class PubsubBase<
             propagation.fromHeaders(wire.headers);
           }
           wire.writeCallFields?.();
-          return handler(message);
+          return this._timed((signal) => handler({ ...message, signal }), channel);
         },
         correlationId === undefined ? {} : { correlationId },
       );
@@ -886,6 +956,37 @@ export abstract class PubsubBase<
       log.error('a pub/sub message could not be handled', e, { channel });
     }
     pubsubMetrics.received(this.name, subscribed, result, (performance.now() - startedAt) / 1000);
+  }
+
+  /**
+   * Runs the handler with a signal of its own. One that runs longer than `handlerTimeoutMs` fails
+   * with `HandlerTimeoutError`: its signal is aborted with it, and the failure is answered once the
+   * handler ended or `handlerGraceMs` passed; one still running then is logged and left behind.
+   */
+  private async _timed(
+    work: (signal: AbortSignal) => Promise<void>,
+    channel: string,
+  ): Promise<void> {
+    const own = this.resolved();
+    const timeoutMs = own.handlerTimeoutMs ?? 60_000;
+    const graceMs = own.handlerGraceMs ?? Math.max(1000, Math.ceil(timeoutMs / 10));
+    const controller = new AbortController();
+    // A handler that throws at once fails like one that rejects.
+    const running = Promise.resolve().then(() => work(controller.signal));
+    if (!(await within(running, timeoutMs))) {
+      // Ended in time: its result, or its failure.
+      return running;
+    }
+    const error = new HandlerTimeoutError({ timeoutMs });
+    controller.abort(error);
+    if (await within(running, graceMs)) {
+      log.error(
+        'a timed-out handler did not end within its grace; the subscriber takes the next message while it runs',
+        error,
+        { pubsub: this.name, channel, timeoutMs, graceMs },
+      );
+    }
+    throw error;
   }
 
   /** The channel prefix on the wire, with its dot; empty without one. */
@@ -909,8 +1010,8 @@ export abstract class PubsubBase<
             pubsub: this.name,
             option,
             value,
-            hint: 'maxPending bounds the messages a subscriber holds, stopTimeoutMs how long a stop waits for them; both are whole numbers within their limits.',
-            fix: `Give ${option} as a whole number from ${String(least)} to ${String(most)}, e.g. .configure({ ..., maxPending: 1000, stopTimeoutMs: 10000 }), or leave it out for the default.`,
+            hint: 'maxPending bounds the messages a subscriber holds, stopTimeoutMs how long a stop waits for them, handlerTimeoutMs and handlerGraceMs how long a handler may take; all are whole numbers within their limits.',
+            fix: `Give ${option} as a whole number from ${String(least)} to ${String(most)}, e.g. .configure({ ..., maxPending: 1000, stopTimeoutMs: 10000, handlerTimeoutMs: 60000 }), or leave it out for the default.`,
           },
         );
       }

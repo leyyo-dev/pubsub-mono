@@ -42,4 +42,8 @@ export class PubsubNatsConfig implements PubsubNatsOptions {
   @Field('integer | undefined') maxPending: number | undefined;
   /** `PUBSUB_NATS_STOP_TIMEOUT_MS`: how long a stop waits for the messages held; 10000 when missing. */
   @Field('integer | undefined') stopTimeoutMs: number | undefined;
+  /** `PUBSUB_NATS_HANDLER_TIMEOUT_MS`: how long a handler may take with one message; 60000 when missing. */
+  @Field('integer | undefined') handlerTimeoutMs: number | undefined;
+  /** `PUBSUB_NATS_HANDLER_GRACE_MS`: how long a timed-out handler may take to end; 10 % of the timeout (at least 1000) when missing. */
+  @Field('integer | undefined') handlerGraceMs: number | undefined;
 }
