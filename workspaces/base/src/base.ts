@@ -21,6 +21,8 @@ import {
   type MessagingTarget,
   type SourceSettings,
 } from '@leyyo/core';
+import type { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
+import type { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
 import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
@@ -195,6 +197,10 @@ const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const SEGMENT = '[a-z0-9]+(-[a-z0-9]+)*';
 const CHANNEL = new RegExp(`^${SEGMENT}(\\.${SEGMENT})+$`);
 const PATTERN = new RegExp(`^(${SEGMENT}|\\*)(\\.(${SEGMENT}|\\*))+$`);
+
+/** The error classes a driver maps an error of its library to (`PubsubBase.errorClassOf`). */
+export type PubsubErrorClass =
+  typeof PubsubUnavailableError | typeof PubsubQuotaError | typeof PubsubTimeoutError;
 
 const log = logger.named('leyyo.pubsub');
 
@@ -502,7 +508,9 @@ export abstract class PubsubBase<
    * policy; a service outside its writers is warned about once, the message still goes.
    * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.reserved-header`.
    * @throws {PubsubMessageTooLargeError} When the message is over the limit of the system.
-   * @throws {PubsubUnavailableError} When the server does not take it.
+   * @throws {PubsubQuotaError} When the server throttled it or a limit of it was reached.
+   * @throws {PubsubTimeoutError} When the call ran out of time.
+   * @throws {PubsubUnavailableError} When the server cannot be reached or does not take it.
    */
   async publish<D>(target: MessagingTarget, input: PublishInput<D>): Promise<void> {
     const channel = typeof target === 'string' ? target : target.target;
@@ -778,6 +786,28 @@ export abstract class PubsubBase<
     }
   }
 
+  /**
+   * The error class of an error of the library: `PubsubQuotaError` (429) for a call the server
+   * throttled or a limit it reached, `PubsubTimeoutError` (504) for a call that ran out of time
+   * (`dsr.10.2`). `undefined` (and a driver without it) is `PubsubUnavailableError`, the only class
+   * that marks an optional connection down (`dsr.10.1`). Not asked for a failed ping: the ping
+   * tells whether the server answers, so any failure of it is `PubsubUnavailableError`.
+   */
+  protected errorClassOf?(e: unknown): PubsubErrorClass | undefined;
+
+  /**
+   * The error of the connection for an error of `op`: an error of the org stays as it is, any other
+   * becomes the class of `errorClassOf` (`PubsubUnavailableError` for a ping), with the error as
+   * its cause.
+   */
+  protected mapError(e: unknown, op: string): BaseError {
+    if (e instanceof BaseError) {
+      return e;
+    }
+    const cls = (op === 'ping' ? undefined : this.errorClassOf?.(e)) ?? PubsubUnavailableError;
+    return cls.from(e, { pubsub: this.name, op });
+  }
+
   /** Opens the connection of the driver; does nothing when it is open. `connect` calls it. */
   protected abstract open(): Promise<void>;
   /** Asks the server for an answer. */
@@ -1050,7 +1080,8 @@ export abstract class PubsubBase<
   /**
    * Runs a call of the connection: an optional connection known to be down fails at once (not the
    * ping, which tells whether it is back), and the result of the call tells its state
-   * (`connections` of `@leyyo/core`).
+   * (`connections` of `@leyyo/core`). An error of the library becomes the class of
+   * `errorClassOf`; only `PubsubUnavailableError` marks the connection down.
    */
   private async _run<T>(op: string, call: () => Promise<T>): Promise<T> {
     const connection = connections.find('pubsub', this.name);
@@ -1065,8 +1096,7 @@ export abstract class PubsubBase<
       connection?.report();
       return result;
     } catch (e) {
-      const error =
-        e instanceof BaseError ? e : PubsubUnavailableError.from(e, { pubsub: this.name, op });
+      const error = this.mapError(e, op);
       connection?.report(error);
       throw error;
     }

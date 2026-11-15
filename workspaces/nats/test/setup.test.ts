@@ -11,8 +11,9 @@ import {
   stereotypes,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { pubsubs } from '@leyyo/pubsub';
+import { pubsubs, PubsubTimeoutError, PubsubUnavailableError } from '@leyyo/pubsub';
 import { PUBSUB_NATS_CONFIG, PubsubNats, PubsubNatsConfig } from '@leyyo/pubsub-nats';
+import { ClosedConnectionError, TimeoutError } from '@nats-io/transport-node';
 
 afterEach(() => {
   pubsubs.$testReset();
@@ -136,5 +137,20 @@ describe('[3.5] sealed fields', () => {
       .map((e) => e.member)
       .sort();
     testMatch.same(sealed, ['channelPrefix', 'password', 'servers', 'token', 'user']);
+  });
+});
+
+describe('[3.6] failures of the server', () => {
+  test('[3.6.1] a timeout of the client fails the call only; a failed ping marks the connection down', () => {
+    const pubsub = PubsubNats.create('limits')
+      .configure({ servers: ['localhost:1'] })
+      .attach();
+    const map = (e: unknown, op = 'publish'): unknown =>
+      (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
+    const late = map(new TimeoutError());
+    assert.ok(late instanceof PubsubTimeoutError);
+    assert.equal(late.params['$status'], 504);
+    assert.ok(map(new TimeoutError(), 'ping') instanceof PubsubUnavailableError);
+    assert.ok(map(new ClosedConnectionError()) instanceof PubsubUnavailableError);
   });
 });

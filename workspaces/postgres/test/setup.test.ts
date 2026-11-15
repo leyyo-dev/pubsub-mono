@@ -2,7 +2,12 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, registry, Sealed, stereotypes } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { pubsubs } from '@leyyo/pubsub';
+import {
+  PubsubQuotaError,
+  pubsubs,
+  PubsubTimeoutError,
+  PubsubUnavailableError,
+} from '@leyyo/pubsub';
 import {
   PUBSUB_POSTGRES_CONFIG,
   PubsubPostgres,
@@ -110,5 +115,20 @@ describe('[3.5] sealed fields', () => {
       sealed.filter((f) => ['isBaggageTrusted', 'maxPending', 'stopTimeoutMs'].includes(f ?? '')),
       [],
     );
+  });
+});
+
+describe('[3.6] failures of the server', () => {
+  test('[3.6.1] a limit of the server and a timed-out statement fail the call only, by SQLSTATE', () => {
+    const pubsub = PubsubPostgres.create('limits').configure(NOWHERE).attach();
+    const map = (e: unknown, op = 'publish'): unknown =>
+      (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
+    const failure = (code: string): Error => Object.assign(new Error(code), { code });
+    const busy = map(failure('53300'));
+    assert.ok(busy instanceof PubsubQuotaError);
+    assert.equal(busy.params['$status'], 429);
+    assert.ok(map(failure('54000')) instanceof PubsubQuotaError);
+    assert.ok(map(failure('57014')) instanceof PubsubTimeoutError);
+    assert.ok(map(failure('08006')) instanceof PubsubUnavailableError);
   });
 });

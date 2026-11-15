@@ -1,6 +1,8 @@
 import './guard.ts';
 
 export { PubsubMessageTooLargeError } from './errors/pubsub-message-too-large.error.ts';
+export { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
+export { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
 export { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 export { pubsubEnvelope, type PubsubEnvelope } from './envelope.ts';
 export { PubsubHost } from './host.ts';
@@ -16,6 +18,7 @@ export {
   PubsubBase,
   RESERVED_HEADERS,
   type PubsubBaseLeyyo,
+  type PubsubErrorClass,
   type PubsubRoot,
   type PubsubSettings,
   type PublishInput,

@@ -154,7 +154,10 @@ PubsubNats.create('events').configure(PUBSUB_NATS_CONFIG).optional();
 
 When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) and tried again
 in the background; its publishes fail at once with `PubsubUnavailableError` until it is back,
-logged once too. A call that fails with `PubsubUnavailableError` marks it down the same way. Its
+logged once too. A call that fails with `PubsubUnavailableError` (the server cannot be reached,
+the connection broke, a ping failed) marks it down the same way; a throttled call or a limit of
+the server (`PubsubQuotaError`, 429) and a timed-out call (`PubsubTimeoutError`, 504) fail that
+call only. Each driver maps its library's errors to them (`errorClassOf`). Its
 subscribers do not stop the start: they subscribe once the connection is back (messages published
 meanwhile are not received; pub/sub keeps none). Its health check shows `required: false`, and
 `usedBy` lists its `@Subscriber` and `@Publisher` classes.
@@ -258,6 +261,8 @@ The error classes the package defines.
 | ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
 | `PubsubMessageTooLargeError` | `ContentTooLargeError`    | A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{pubsub}} |
 | `PubsubUnavailableError`     | `ServiceUnavailableError` | Pub/sub {{pubsub}} is unavailable ({{op}})                                           |
+| `PubsubQuotaError`           | `TooManyRequestsError`    | Pub/sub {{pubsub}} refused the call: a limit was reached ({{op}})                    |
+| `PubsubTimeoutError`         | `GatewayTimeoutError`     | Pub/sub {{pubsub}} did not finish the call in time ({{op}})                          |
 
 ## Developer error codes
 

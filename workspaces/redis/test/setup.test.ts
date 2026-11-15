@@ -4,7 +4,12 @@ import { config, ConfigLoadError, envSource, registry, Sealed, stereotypes } fro
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheRedis } from '@leyyo/cache-redis';
-import { pubsubs } from '@leyyo/pubsub';
+import {
+  PubsubQuotaError,
+  pubsubs,
+  PubsubTimeoutError,
+  PubsubUnavailableError,
+} from '@leyyo/pubsub';
 import { PUBSUB_REDIS_CONFIG, PubsubRedis, PubsubRedisConfig } from '@leyyo/pubsub-redis';
 
 // Nothing listens here, so a connection the pub/sub opens itself fails.
@@ -168,5 +173,21 @@ describe('[3.6] sealed fields', () => {
       sealed.filter((f) => ['isBaggageTrusted', 'maxPending', 'stopTimeoutMs'].includes(f ?? '')),
       [],
     );
+  });
+});
+
+describe('[3.7] failures of the server', () => {
+  test('[3.7.1] a Redis limit and a timed-out command fail the call only', () => {
+    const pubsub = PubsubRedis.create('limits').configure({ url: NOWHERE }).attach();
+    const map = (e: unknown, op = 'publish'): unknown =>
+      (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
+    const busy = map(new Error("OOM command not allowed when used memory > 'maxmemory'."));
+    assert.ok(busy instanceof PubsubQuotaError);
+    assert.equal(busy.params['$status'], 429);
+    assert.ok(map(new Error('ERR max number of clients reached')) instanceof PubsubQuotaError);
+    assert.ok(
+      map(Object.assign(new Error(''), { name: 'TimeoutError' })) instanceof PubsubTimeoutError,
+    );
+    assert.ok(map(new Error('Socket closed unexpectedly')) instanceof PubsubUnavailableError);
   });
 });

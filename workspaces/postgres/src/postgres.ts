@@ -2,8 +2,11 @@ import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   pubsubEnvelope,
   PubsubBase,
+  type PubsubErrorClass,
   PubsubMessageTooLargeError,
+  PubsubQuotaError,
   PubsubSetup,
+  PubsubTimeoutError,
   type PubsubHook,
   type PubsubSettings,
   type WireListener,
@@ -36,6 +39,14 @@ const RETRY_DELAY_MS = 500;
 const MAX_RETRY_DELAY_MS = 30_000;
 
 const log = logger.named('leyyo.pubsub.postgres');
+
+/**
+ * SQLSTATEs of a limit of the server: too many connections (53300), configuration limit exceeded
+ * (53400), out of memory (53200), the queue of notifications full (54000).
+ */
+const QUOTA_STATES = new Set(['53300', '53400', '53200', '54000']);
+/** SQLSTATEs of a statement that ran out of time: canceled (57014), a lock not available (55P03). */
+const TIMEOUT_STATES = new Set(['57014', '55P03']);
 
 /**
  * A pub/sub connection on PostgreSQL's LISTEN / NOTIFY, over a connection of `@leyyo/sql-postgres`:
@@ -181,6 +192,23 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
 
   protected async sendPing(): Promise<void> {
     await this._ready().database.native.query('SELECT 1');
+  }
+
+  /**
+   * A limit of the server (too many connections, out of memory, the notification queue full) is
+   * `PubsubQuotaError`, a statement that ran out of time `PubsubTimeoutError`, by SQLSTATE. The
+   * rest is `PubsubUnavailableError`.
+   */
+  protected override errorClassOf(e: unknown): PubsubErrorClass | undefined {
+    const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
+    if (typeof code !== 'string') {
+      return undefined;
+    }
+    return QUOTA_STATES.has(code)
+      ? PubsubQuotaError
+      : TIMEOUT_STATES.has(code)
+        ? PubsubTimeoutError
+        : undefined;
   }
 
   protected async send(channel: string, message: WireMessage): Promise<void> {

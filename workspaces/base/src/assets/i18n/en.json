@@ -1,6 +1,8 @@
 {
   "leyyo.pubsub.error": {
     "PubsubMessageTooLargeError": "A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{pubsub}}",
+    "PubsubQuotaError": "Pub/sub {{pubsub}} refused the call: a limit was reached ({{op}})",
+    "PubsubTimeoutError": "Pub/sub {{pubsub}} did not finish the call in time ({{op}})",
     "PubsubUnavailableError": "Pub/sub {{pubsub}} is unavailable ({{op}})"
   }
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, connections, tasks } from '@leyyo/core';
+import { config, connections, ServiceUnavailableError, tasks } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
@@ -10,13 +10,15 @@ import {
   OnChannel,
   Publisher,
   PubsubHost,
+  PubsubQuotaError,
   pubsubs,
+  PubsubTimeoutError,
   PubsubUnavailableError,
   Subscriber,
   subscribers,
 } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
-import { FlakyPubsub } from './fixtures/flaky.ts';
+import { FlakyPubsub, RefusingPubsub } from './fixtures/flaky.ts';
 
 afterEach(async () => {
   vi.useRealTimers();
@@ -104,6 +106,37 @@ describe('[8.2] tasks of leyyo run', () => {
       await host.close();
     } finally {
       tasks.$testReset();
+    }
+  });
+});
+
+describe('[8.3] what a failed call tells of the connection', () => {
+  // After [8.2.1]: its subscribers stay in the registry, bound to the connection `events`.
+  test('[8.3.1] a throttled or timed-out publish fails that call only; a failed ping or another error marks the connection down', async () => {
+    config.load({ sources: [testTool.source()] });
+    const events = RefusingPubsub.refusing('events').configure({}).optional().attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      events.failSend = Object.assign(new Error('OOM'), { code: 'quota' });
+      const busy = await events
+        .publish('prices.price-changed', { data: 1 })
+        .catch((e: unknown) => e);
+      assert.ok(busy instanceof PubsubQuotaError);
+      assert.equal(busy.params['$status'], 429);
+      assert.ok(!(busy instanceof ServiceUnavailableError));
+      events.failSend = Object.assign(new Error('timed out'), { code: 'timeout' });
+      const late = await events
+        .publish('prices.price-changed', { data: 1 })
+        .catch((e: unknown) => e);
+      assert.ok(late instanceof PubsubTimeoutError);
+      assert.equal(late.params['$status'], 504);
+      assert.equal(connections.find('pubsub', 'events')?.isUp, true);
+      // The ping tells whether the server answers: a ping that times out is unavailable.
+      await assert.rejects(events.ping(), PubsubUnavailableError);
+      assert.equal(connections.find('pubsub', 'events')?.isUp, false);
+    } finally {
+      await host.close();
     }
   });
 });

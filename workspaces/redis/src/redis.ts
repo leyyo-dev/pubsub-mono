@@ -9,7 +9,10 @@ import {
 import {
   pubsubEnvelope,
   PubsubBase,
+  type PubsubErrorClass,
+  PubsubQuotaError,
   PubsubSetup,
+  PubsubTimeoutError,
   type PubsubHook,
   type PubsubSettings,
   type WireListener,
@@ -48,6 +51,12 @@ interface Connections {
 }
 
 const log = logger.named('leyyo.pubsub.redis');
+
+/**
+ * The start of a Redis reply for a limit of the server: no memory left under `maxmemory` (OOM), the
+ * `maxclients` reached.
+ */
+const QUOTA_REPLY = /^(OOM\b|ERR max number of clients reached)/;
 
 /**
  * A pub/sub connection on Redis through the node-redis of `@leyyo/cache-redis`:
@@ -169,6 +178,22 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
 
   protected async sendPing(): Promise<void> {
     await this.native.ping();
+  }
+
+  /**
+   * A Redis limit (an `OOM` reply, `maxclients` reached) is `PubsubQuotaError`, a command that ran
+   * out of time (the client's `TimeoutError`) `PubsubTimeoutError`. The rest is
+   * `PubsubUnavailableError`.
+   */
+  protected override errorClassOf(e: unknown): PubsubErrorClass | undefined {
+    if (!(e instanceof Error)) {
+      return undefined;
+    }
+    // The client's errors carry no name of their own; their class tells them apart.
+    if (e.constructor.name === 'TimeoutError' || e.name === 'TimeoutError') {
+      return PubsubTimeoutError;
+    }
+    return QUOTA_REPLY.test(e.message) ? PubsubQuotaError : undefined;
   }
 
   protected async send(channel: string, message: WireMessage): Promise<void> {

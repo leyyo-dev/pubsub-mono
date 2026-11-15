@@ -59,6 +59,9 @@ Cluster, and a proxy (Twemproxy) does not pass it. A shared cache connection set
 `.cluster()` or `.proxy()`, or a server that answers as a cluster node or a proxy, is the
 developer error `leyyo.cache.redis.not-single-server` of `@leyyo/cache-redis` at the start. Its own connection is set up with `.singleServer(...)` of `@leyyo/cache-redis`, which asks the server before it opens, so a proxy that refuses node-redis's handshake fails at once instead of reconnecting forever; a shared cache connection set up as one server asks its own server the same way (`leyyo.cache.redis.wrong-topology`).
 
+- A Redis limit (an `OOM` reply, `maxclients` reached) is `PubsubQuotaError` (429), a command
+  that ran out of time `PubsubTimeoutError` (504); neither marks the connection down.
+
 <!-- lists:start -->
 
 ## Environment variables

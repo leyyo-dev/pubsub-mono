@@ -57,6 +57,9 @@ PubsubPostgres.named('events').configure({ host, database, user, password });
 - NOTIFY has no headers, so a message travels as a JSON envelope (`{ h, v }`, `pubsubEnvelope` of the base), under 8000 bytes;
   a larger one fails with `PubsubMessageTooLargeError`.
 - A notification sent inside a transaction is delivered when the transaction commits.
+- A limit of the server (SQLSTATE 53300, 53400, 53200, 54000) is `PubsubQuotaError` (429), a
+  statement that ran out of time (57014, 55P03) `PubsubTimeoutError` (504); neither marks the
+  connection down.
 
 <!-- lists:start -->
 

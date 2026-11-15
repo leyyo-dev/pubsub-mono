@@ -1,8 +1,10 @@
 import { connections, DeveloperError, logger, systemInfo, type HookSet } from '@leyyo/core';
 import {
   PubsubBase,
+  type PubsubErrorClass,
   PubsubMessageTooLargeError,
   PubsubSetup,
+  PubsubTimeoutError,
   PubsubUnavailableError,
   type PubsubHook,
   type PubsubSettings,
@@ -217,6 +219,15 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
 
   protected async sendPing(): Promise<void> {
     await this._ready().flush();
+  }
+
+  /**
+   * A timeout of the client (a flush, a subscribe that waits for the server) is
+   * `PubsubTimeoutError`; the rest is `PubsubUnavailableError`. A message over the server's
+   * `max_payload` is refused before it is sent (`PubsubMessageTooLargeError`).
+   */
+  protected override errorClassOf(e: unknown): PubsubErrorClass | undefined {
+    return e instanceof Error && e.name === 'TimeoutError' ? PubsubTimeoutError : undefined;
   }
 
   protected send(channel: string, message: WireMessage): Promise<void> {
