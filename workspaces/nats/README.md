@@ -44,7 +44,7 @@ PubsubNats.named('events').configure({ servers, user, password }).native({ tls: 
   `PubsubMessageTooLargeError`.
 - The client reconnects without end (`maxReconnectAttempts: -1`; `.native(...)` may set another
   value). When the connection closes for good anyway (e.g. refused credentials), it is reported
-  down, a new one is opened with a growing wait (1 s doubled up to 30 s), and every running
+  down, a new one is opened with a growing wait (1 s doubled up to 30 s, spread by ±20 %), and every running
   subscriber listens on it again; what was published meanwhile is lost (at most once).
 - A timeout of the client is `PubsubTimeoutError` (504) and does not mark the connection down;
   a failed ping does.

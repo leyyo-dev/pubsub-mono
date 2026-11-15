@@ -1,5 +1,6 @@
 import './guard.ts';
 
+export { PubsubAuthenticationError } from './errors/pubsub-authentication.error.ts';
 export { PubsubMessageTooLargeError } from './errors/pubsub-message-too-large.error.ts';
 export { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
 export { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';

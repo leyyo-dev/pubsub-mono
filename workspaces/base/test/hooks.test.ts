@@ -18,6 +18,7 @@ import {
   type PubsubSettings,
 } from '@leyyo/pubsub';
 import { PubsubMemory, type PubsubMemoryOptions } from '@leyyo/pubsub/testing';
+import { RefusingPubsub } from './fixtures/flaky.ts';
 
 /** A memory connection built on another repo's driver: it looks for a root connection to share. */
 class SharingMemory extends PubsubMemory {
@@ -262,5 +263,57 @@ describe('[10.2] endpoints', () => {
     await subscription.stop();
     await db.close();
     messagingHookTool.$testReset();
+  });
+});
+
+describe('[10.3] pause and resume while subscribers start', () => {
+  test('[10.3.1] a resume that cannot start is logged and keeps that subscriber paused; the others still resume', async () => {
+    const pubsub = RefusingPubsub.refusing('resuming').configure({}).attach();
+    await pubsub.connect();
+    const got: string[] = [];
+    for (const channel of ['orders.order-created', 'payments.payment-made']) {
+      await pubsub.subscribe({
+        channels: channel,
+        handler: (message) => {
+          got.push(message.channel);
+          return Promise.resolve();
+        },
+      });
+    }
+    await pubsub.$leyyo.pauseReaders({ source: 'resuming' });
+    // Only the first start of the resume fails.
+    pubsub.failListens = 1;
+    await pubsub.$leyyo.resumeReaders({ source: 'resuming' });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.publish('payments.payment-made', { data: 2 });
+    await pubsub.drain();
+    testMatch.same(got, ['payments.payment-made']);
+    await pubsub.$leyyo.resumeReaders({ source: 'resuming' });
+    await pubsub.publish('orders.order-created', { data: 3 });
+    await pubsub.drain();
+    testMatch.same(got, ['payments.payment-made', 'orders.order-created']);
+    await pubsub.close();
+  });
+
+  test('[10.3.2] a pause that comes while a subscriber starts reaches it: the new listener is stopped', async () => {
+    const pubsub = RefusingPubsub.refusing('starting').configure({}).attach();
+    await pubsub.connect();
+    let open: () => void = () => undefined;
+    pubsub.listenGate = new Promise((resolve) => {
+      open = resolve;
+    });
+    const subscribing = pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: () => Promise.resolve(),
+    });
+    await testTool.settle(5);
+    await pubsub.$leyyo.pauseReaders({ source: 'starting' });
+    open();
+    await subscribing;
+    assert.equal(pubsub.running, 0);
+    pubsub.listenGate = undefined;
+    await pubsub.$leyyo.resumeReaders({ source: 'starting' });
+    assert.equal(pubsub.running, 1);
+    await pubsub.close();
   });
 });

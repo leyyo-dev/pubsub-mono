@@ -1,6 +1,7 @@
 import { DeveloperError, logger, type HookSet } from '@leyyo/core';
 import {
   pubsubEnvelope,
+  PubsubAuthenticationError,
   PubsubBase,
   type PubsubErrorClass,
   PubsubMessageTooLargeError,
@@ -15,6 +16,7 @@ import {
 } from '@leyyo/pubsub';
 import { sqls } from '@leyyo/sql';
 import { SqlPostgres, type SqlPostgresOptions } from '@leyyo/sql-postgres';
+import { retryTool } from '@leyyo/util-retry';
 import { PubsubPostgresConfig, type PubsubPostgresOptions } from './config/postgres.config.ts';
 
 /** The pg pool of a PostgreSQL database. */
@@ -34,9 +36,12 @@ export class PubsubPostgresSetup extends PubsubSetup<PubsubPostgres, PubsubPostg
 const MAX_CHANNEL_BYTES = 63;
 /** A NOTIFY payload is shorter than 8000 bytes. */
 const MAX_PAYLOAD_BYTES = 7999;
-/** The first wait before a broken listener is taken again; it doubles up to the next one. */
-const RETRY_DELAY_MS = 500;
-const MAX_RETRY_DELAY_MS = 30_000;
+/**
+ * The waits before a broken listener is taken again (`retryTool` of `@leyyo/util-retry`): 0.5 s,
+ * doubled after every failed take up to 30 s, spread by ±20 % so the pods that lost the server
+ * together do not come back together.
+ */
+const RETAKE_RETRY = { times: 0, delayMs: 500, maxDelayMs: 30_000, jitter: 0.2 } as const;
 
 const log = logger.named('leyyo.pubsub.postgres');
 
@@ -47,6 +52,11 @@ const log = logger.named('leyyo.pubsub.postgres');
 const QUOTA_STATES = new Set(['53300', '53400', '53200', '54000']);
 /** SQLSTATEs of a statement that ran out of time: canceled (57014), a lock not available (55P03). */
 const TIMEOUT_STATES = new Set(['57014', '55P03']);
+/**
+ * SQLSTATEs of refused credentials or a missing grant: `invalid_authorization_specification`
+ * (28000), `invalid_password` (28P01), `insufficient_privilege` (42501).
+ */
+const AUTH_STATES = new Set(['28000', '28P01', '42501']);
 
 /**
  * A pub/sub connection on PostgreSQL's LISTEN / NOTIFY, over a connection of `@leyyo/sql-postgres`:
@@ -196,8 +206,9 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
 
   /**
    * A limit of the server (too many connections, out of memory, the notification queue full) is
-   * `PubsubQuotaError`, a statement that ran out of time `PubsubTimeoutError`, by SQLSTATE. The
-   * rest is `PubsubUnavailableError`.
+   * `PubsubQuotaError`, a statement that ran out of time `PubsubTimeoutError`, refused credentials
+   * or a missing grant `PubsubAuthenticationError`, by SQLSTATE. The rest is
+   * `PubsubUnavailableError`.
    */
   protected override errorClassOf(e: unknown): PubsubErrorClass | undefined {
     const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
@@ -208,7 +219,9 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
       ? PubsubQuotaError
       : TIMEOUT_STATES.has(code)
         ? PubsubTimeoutError
-        : undefined;
+        : AUTH_STATES.has(code)
+          ? PubsubAuthenticationError
+          : undefined;
   }
 
   protected async send(channel: string, message: WireMessage): Promise<void> {
@@ -227,31 +240,51 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
-    const { client } = this._ready();
+    this._ready();
     options.channels.forEach((c) => {
       this._checkLength(c);
     });
-    for (const channel of options.channels) {
-      const listeners = this._channels.get(channel) ?? new Set();
-      if (listeners.size === 0) {
-        await client.query(`LISTEN "${channel}"`);
-      }
-      listeners.add(options);
-      this._channels.set(channel, listeners);
-    }
-    return {
-      stop: async () => {
-        for (const channel of options.channels) {
-          const listeners = this._channels.get(channel);
-          if (listeners?.delete(options) === true && listeners.size === 0) {
-            this._channels.delete(channel);
-            if (this._client === client) {
-              await client.query(`UNLISTEN "${channel}"`);
-            }
-          }
+    const stop = async (): Promise<void> => {
+      for (const channel of options.channels) {
+        const listeners = this._channels.get(channel);
+        if (listeners?.delete(options) === true && listeners.size === 0) {
+          this._channels.delete(channel);
+          await this._client?.query(`UNLISTEN "${channel}"`);
         }
-      },
+      }
     };
+    try {
+      for (const channel of options.channels) {
+        const listeners = this._channels.get(channel) ?? new Set();
+        const isNew = listeners.size === 0;
+        // Known before the LISTEN, so a client taken meanwhile (`_take`) listens on it too.
+        listeners.add(options);
+        this._channels.set(channel, listeners);
+        if (isNew) {
+          await this._listenOn(channel);
+        }
+      }
+    } catch (e) {
+      await stop().catch(() => undefined);
+      throw e;
+    }
+    return { stop };
+  }
+
+  /**
+   * LISTENs on the listening client. When the client was taken again during the LISTEN, the new
+   * one may have missed the channel (its take read the channels before), so it LISTENs there too;
+   * LISTEN twice changes nothing. Without a client the next take listens on it.
+   */
+  private async _listenOn(channel: string): Promise<void> {
+    let client = this._client;
+    while (client !== undefined) {
+      await client.query(`LISTEN "${channel}"`);
+      if (this._client === client) {
+        return;
+      }
+      client = this._client;
+    }
   }
 
   /** The connection parameters of the options: those of `@leyyo/sql-postgres` (`dsr.5.5`). */
@@ -310,41 +343,47 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
         pubsub: this.name,
       },
     );
-    this._retake(RETRY_DELAY_MS);
+    this._retake(1);
   }
 
-  /** Tries to take a listening client again after `delayMs`, waiting longer after each failure. */
-  private _retake(delayMs: number): void {
+  /**
+   * Tries to take a listening client again after the wait of its `attempt`-th try
+   * (`RETAKE_RETRY`), waiting longer after each failure.
+   */
+  private _retake(attempt: number): void {
     const database = this._database;
     if (this._isClosing || database === undefined) {
       return;
     }
-    this._retry = setTimeout(() => {
-      this._retry = undefined;
-      if (this._database !== database) {
-        return;
-      }
-      this._takeOnce().then(
-        () => {
-          if (this._client !== undefined) {
-            log.info('the postgres listener is back', {
-              pubsub: this.name,
-              channels: this._channels.size,
-            });
-          }
-        },
-        (e: unknown) => {
-          log.warn(
-            'the postgres listener could not be taken again',
-            e instanceof Error ? e : undefined,
-            {
-              pubsub: this.name,
-            },
-          );
-          this._retake(Math.min(delayMs * 2, MAX_RETRY_DELAY_MS));
-        },
-      );
-    }, delayMs);
+    this._retry = setTimeout(
+      () => {
+        this._retry = undefined;
+        if (this._database !== database) {
+          return;
+        }
+        this._takeOnce().then(
+          () => {
+            if (this._client !== undefined) {
+              log.info('the postgres listener is back', {
+                pubsub: this.name,
+                channels: this._channels.size,
+              });
+            }
+          },
+          (e: unknown) => {
+            log.warn(
+              'the postgres listener could not be taken again',
+              e instanceof Error ? e : undefined,
+              {
+                pubsub: this.name,
+              },
+            );
+            this._retake(attempt + 1);
+          },
+        );
+      },
+      retryTool.delayOf(RETAKE_RETRY, attempt),
+    );
     // A wait for the database never keeps the process alive.
     this._retry.unref();
   }

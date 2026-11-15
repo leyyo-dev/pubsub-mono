@@ -11,7 +11,12 @@ import {
   stereotypes,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { pubsubs, PubsubTimeoutError, PubsubUnavailableError } from '@leyyo/pubsub';
+import {
+  PubsubAuthenticationError,
+  pubsubs,
+  PubsubTimeoutError,
+  PubsubUnavailableError,
+} from '@leyyo/pubsub';
 import { PUBSUB_NATS_CONFIG, PubsubNats, PubsubNatsConfig } from '@leyyo/pubsub-nats';
 import { ClosedConnectionError, TimeoutError } from '@nats-io/transport-node';
 
@@ -152,5 +157,24 @@ describe('[3.6] failures of the server', () => {
     assert.equal(late.params['$status'], 504);
     assert.ok(map(new TimeoutError(), 'ping') instanceof PubsubUnavailableError);
     assert.ok(map(new ClosedConnectionError()) instanceof PubsubUnavailableError);
+  });
+});
+
+describe('[3.7] refused credentials', () => {
+  test('[3.7.1] refused credentials or a subject the user may not use are PubsubAuthenticationError and fail the call only', () => {
+    const pubsub = PubsubNats.create('refused')
+      .configure({ servers: ['localhost:1'] })
+      .attach();
+    const map = (e: unknown, op = 'publish'): unknown =>
+      (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
+    for (const name of [
+      'AuthorizationError',
+      'PermissionViolationError',
+      'UserAuthenticationExpiredError',
+    ]) {
+      const refused = map(Object.assign(new Error('refused'), { name }));
+      assert.ok(refused instanceof PubsubAuthenticationError, name);
+      assert.ok(!(refused instanceof PubsubUnavailableError), name);
+    }
   });
 });

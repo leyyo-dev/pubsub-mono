@@ -8,6 +8,7 @@ import {
 } from '@leyyo/cache-redis';
 import {
   pubsubEnvelope,
+  PubsubAuthenticationError,
   PubsubBase,
   type PubsubErrorClass,
   PubsubQuotaError,
@@ -57,6 +58,11 @@ const log = logger.named('leyyo.pubsub.redis');
  * `maxclients` reached.
  */
 const QUOTA_REPLY = /^(OOM\b|ERR max number of clients reached)/;
+/**
+ * The replies of refused credentials or a missing grant: `NOAUTH` (no login), `WRONGPASS` (a wrong
+ * user or password), `NOPERM` (an ACL that does not allow the command or the channel).
+ */
+const AUTH_REPLY = /^(NOAUTH|WRONGPASS|NOPERM)\b/;
 
 /**
  * A pub/sub connection on Redis through the node-redis of `@leyyo/cache-redis`:
@@ -182,8 +188,8 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
 
   /**
    * A Redis limit (an `OOM` reply, `maxclients` reached) is `PubsubQuotaError`, a command that ran
-   * out of time (the client's `TimeoutError`) `PubsubTimeoutError`. The rest is
-   * `PubsubUnavailableError`.
+   * out of time (the client's `TimeoutError`) `PubsubTimeoutError`, a `NOAUTH`, `WRONGPASS` or
+   * `NOPERM` reply `PubsubAuthenticationError`. The rest is `PubsubUnavailableError`.
    */
   protected override errorClassOf(e: unknown): PubsubErrorClass | undefined {
     if (!(e instanceof Error)) {
@@ -193,7 +199,11 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
     if (e.constructor.name === 'TimeoutError' || e.name === 'TimeoutError') {
       return PubsubTimeoutError;
     }
-    return QUOTA_REPLY.test(e.message) ? PubsubQuotaError : undefined;
+    return QUOTA_REPLY.test(e.message)
+      ? PubsubQuotaError
+      : AUTH_REPLY.test(e.message)
+        ? PubsubAuthenticationError
+        : undefined;
   }
 
   protected async send(channel: string, message: WireMessage): Promise<void> {
@@ -217,7 +227,19 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
       await subscriber.subscribe(channels, listener);
     }
     if (patterns.length > 0) {
-      await subscriber.pSubscribe(patterns, listener);
+      try {
+        await subscriber.pSubscribe(patterns, listener);
+      } catch (e) {
+        // The subscription is never returned: its channels must not keep running the handler.
+        if (channels.length > 0 && subscriber.isOpen) {
+          await subscriber.unsubscribe(channels, listener).catch((again: unknown) => {
+            log.warn('the channels of a failed subscription could not be left', again, {
+              pubsub: this.name,
+            });
+          });
+        }
+        throw e;
+      }
     }
     return {
       stop: async () => {

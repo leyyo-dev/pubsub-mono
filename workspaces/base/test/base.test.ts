@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { asl, defineAslRules, HandlerTimeoutError, logger } from '@leyyo/core';
+import { asl, defineAslRules, DeveloperError, HandlerTimeoutError, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { pubsubEnvelope, pubsubs } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
@@ -368,5 +368,29 @@ describe('[5.8] data versions', () => {
         .length,
       5,
     );
+  });
+});
+
+describe('[5.9] channels the connection keeps', () => {
+  test('[5.9.1] maxChannels bounds the publisher markers; publishing to many channels never grows them without end', async () => {
+    const pubsub = PubsubMemory.create('few-channels').configure({ maxChannels: 2 }).attach();
+    await pubsub.connect();
+    for (const channel of ['devices.reading-a', 'devices.reading-b', 'devices.reading-c']) {
+      await pubsub.publish(channel, { data: 1 });
+    }
+    // Read only: the markers are private state of the base.
+    const writers = (pubsub as unknown as { _pubsubWriters: { size: number } })._pubsubWriters;
+    assert.equal(writers.size, 2);
+    await pubsub.close();
+  });
+
+  test('[5.9.2] a maxChannels out of its range is refused', () => {
+    for (const maxChannels of [0, 1_000_001, 2.5]) {
+      assert.throws(
+        () => PubsubMemory.create('bad-channels').configure({ maxChannels }).attach(),
+        DeveloperError,
+      );
+      pubsubs.$testReset();
+    }
   });
 });

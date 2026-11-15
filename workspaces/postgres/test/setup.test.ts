@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { config, ConfigLoadError, envSource, registry, Sealed, stereotypes } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
+  PubsubAuthenticationError,
   PubsubQuotaError,
   pubsubs,
   PubsubTimeoutError,
@@ -130,5 +131,60 @@ describe('[3.6] failures of the server', () => {
     assert.ok(map(failure('54000')) instanceof PubsubQuotaError);
     assert.ok(map(failure('57014')) instanceof PubsubTimeoutError);
     assert.ok(map(failure('08006')) instanceof PubsubUnavailableError);
+  });
+});
+
+describe('[3.7] refused credentials', () => {
+  test('[3.7.1] SQLSTATE 28000, 28P01 and 42501 are PubsubAuthenticationError and fail the call only', () => {
+    const pubsub = PubsubPostgres.create('refused').configure(NOWHERE).attach();
+    const map = (e: unknown, op = 'publish'): unknown =>
+      (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
+    for (const code of ['28000', '28P01', '42501']) {
+      assert.ok(
+        map(Object.assign(new Error(code), { code })) instanceof PubsubAuthenticationError,
+        code,
+      );
+    }
+  });
+});
+
+describe('[3.8] a listening client taken again during a LISTEN', () => {
+  test('[3.8.1] a channel LISTENed while the client was taken again is LISTENed on the new client too', async () => {
+    const pubsub = PubsubPostgres.create('retaken').configure(NOWHERE).attach();
+    const queries: string[] = [];
+    const inner = pubsub as unknown as {
+      _database: unknown;
+      _client: unknown;
+      listen(options: object): Promise<{ stop(): Promise<void> }>;
+    };
+    const fresh = {
+      query: (text: string) => {
+        queries.push(`new: ${text}`);
+        return Promise.resolve();
+      },
+    };
+    const old = {
+      query: (text: string) => {
+        queries.push(`old: ${text}`);
+        // The old client broke meanwhile; another one, taken before the channel was known, listens.
+        inner._client = fresh;
+        return Promise.resolve();
+      },
+    };
+    inner._database = {};
+    inner._client = old;
+    try {
+      const listener = await inner.listen({
+        channels: ['orders_created'],
+        patterns: [],
+        onMessage: () => undefined,
+      });
+      testMatch.same(queries, ['old: LISTEN "orders_created"', 'new: LISTEN "orders_created"']);
+      await listener.stop();
+      assert.equal(queries.at(-1), 'new: UNLISTEN "orders_created"');
+    } finally {
+      inner._client = undefined;
+      inner._database = undefined;
+    }
   });
 });

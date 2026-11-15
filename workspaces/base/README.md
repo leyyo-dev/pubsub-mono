@@ -77,7 +77,7 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   way is not stopped, only no longer waited for.
 - A handler takes at most `handlerTimeoutMs` with one message (60000 by default, 1 to 3600000,
   `PUBSUB_{DRIVER}_HANDLER_TIMEOUT_MS`). When it passes, the message's `signal` is aborted with
-  `HandlerTimeoutError` of `@leyyo/core`, and the subscriber waits up to `handlerGraceMs` (10 % of
+  `HandlerTimeoutError` of `@leyyo/core`, and the subscriber waits up to `handlerGraceMs` (5 % of
   the timeout, at least 1000; 0 to 600000, `PUBSUB_{DRIVER}_HANDLER_GRACE_MS`) for it to end
   before it takes the next message; the message counts as `failed`. A handler still running then
   is logged as an error (`a timed-out handler did not end within its grace`) and left behind, so
@@ -97,6 +97,18 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   one whose `data-version` is not a positive integer is dropped with a warning and counted as
   `invalid`, never handed to the handler.
 - A message over the limit of the system fails with `PubsubMessageTooLargeError` (413).
+- Every call of a connection (connecting, a publish, starting or resuming a subscriber, a ping)
+  takes at most `callTimeoutMs` (120000 by default, 0 to 3600000, `0` turns it off,
+  `PUBSUB_{DRIVER}_CALL_TIMEOUT_MS`): a ceiling that only ends a call that would wait forever. A
+  call past it fails with `PubsubTimeoutError` (504) and leaves the connection up (a ping past it
+  is `PubsubUnavailableError`); a listener that starts after its call timed out is stopped, and an
+  open that ends later still leaves the connection open.
+- The markers of the channels a connection published to are kept for at most `maxChannels`
+  channels (1000 by default, 1 to 1000000, `PUBSUB_{DRIVER}_MAX_CHANNELS`); past it the least
+  recently used one is dropped, with a warning the first time, and made again on its next publish.
+- A subscriber is known before it starts, so a pause of the hub or a close that comes meanwhile
+  reaches it. A resume that cannot start a subscriber is logged; it stays paused for the next
+  resume, and the other subscribers still resume.
 
 ## Hooks
 
@@ -156,7 +168,8 @@ When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) 
 in the background; its publishes fail at once with `PubsubUnavailableError` until it is back,
 logged once too. A call that fails with `PubsubUnavailableError` (the server cannot be reached,
 the connection broke, a ping failed) marks it down the same way; a throttled call or a limit of
-the server (`PubsubQuotaError`, 429) and a timed-out call (`PubsubTimeoutError`, 504) fail that
+the server (`PubsubQuotaError`, 429), a timed-out call (`PubsubTimeoutError`, 504) and refused
+credentials or a missing grant (`PubsubAuthenticationError`, 500: a problem of the setup) fail that
 call only. Each driver maps its library's errors to them (`errorClassOf`). Its
 subscribers do not stop the start: they subscribe once the connection is back (messages published
 meanwhile are not received; pub/sub keeps none). Its health check shows `required: false`, and
@@ -166,7 +179,10 @@ meanwhile are not received; pub/sub keeps none). Its health check shows `require
 
 When the application has imported `@leyyo/app-infra`, `PubsubHost` gives every connection a
 non-critical health check, `pubsub-<name>` (`PubsubBase.ping`), and `pubsubMetrics` measures the
-messages on the metrics endpoint:
+messages on the metrics endpoint. The check asks the server within `callTimeoutMs`: Redis a
+`PING`, NATS a PING answered with a PONG (`flush`), PostgreSQL `SELECT 1`; the memory connection
+only its state. A host probes a connection known to be down with `ping` while its client is
+connected, else with `connect`.
 
 | Metric                            | Labels                            |
 | --------------------------------- | --------------------------------- |
@@ -263,6 +279,7 @@ The error classes the package defines.
 | `PubsubUnavailableError`     | `ServiceUnavailableError` | Pub/sub {{pubsub}} is unavailable ({{op}})                                           |
 | `PubsubQuotaError`           | `TooManyRequestsError`    | Pub/sub {{pubsub}} refused the call: a limit was reached ({{op}})                    |
 | `PubsubTimeoutError`         | `GatewayTimeoutError`     | Pub/sub {{pubsub}} did not finish the call in time ({{op}})                          |
+| `PubsubAuthenticationError`  | `BaseError`               | Pub/sub {{pubsub}} refused the credentials or a grant ({{op}})                       |
 
 ## Developer error codes
 

@@ -5,6 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheRedis } from '@leyyo/cache-redis';
 import {
+  PubsubAuthenticationError,
   PubsubQuotaError,
   pubsubs,
   PubsubTimeoutError,
@@ -189,5 +190,57 @@ describe('[3.7] failures of the server', () => {
       map(Object.assign(new Error(''), { name: 'TimeoutError' })) instanceof PubsubTimeoutError,
     );
     assert.ok(map(new Error('Socket closed unexpectedly')) instanceof PubsubUnavailableError);
+  });
+});
+
+describe('[3.8] refused credentials', () => {
+  test('[3.8.1] a NOAUTH, WRONGPASS or NOPERM reply is PubsubAuthenticationError and fails the call only', () => {
+    const pubsub = PubsubRedis.create('refused').configure({ url: NOWHERE }).attach();
+    const map = (e: unknown, op = 'publish'): unknown =>
+      (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
+    for (const reply of [
+      'NOAUTH Authentication required.',
+      'WRONGPASS invalid username-password pair or user is disabled.',
+      "NOPERM User yelmer has no permissions to access the 'orders' channel",
+    ]) {
+      assert.ok(map(new Error(reply)) instanceof PubsubAuthenticationError, reply);
+    }
+  });
+});
+
+describe('[3.9] a subscription that fails half way', () => {
+  test('[3.9.1] a failed pattern subscription leaves the channels it subscribed', async () => {
+    const pubsub = PubsubRedis.create('half').configure({ url: NOWHERE }).attach();
+    const calls: string[] = [];
+    const inner = pubsub as unknown as {
+      _connected: unknown;
+      listen(options: object): Promise<unknown>;
+    };
+    inner._connected = {
+      subscriber: {
+        isOpen: true,
+        subscribe: (channels: string[]) => {
+          calls.push(`subscribe ${channels.join(',')}`);
+          return Promise.resolve();
+        },
+        pSubscribe: () => Promise.reject(new Error('NOPERM no permissions')),
+        unsubscribe: (channels: string[]) => {
+          calls.push(`unsubscribe ${channels.join(',')}`);
+          return Promise.resolve();
+        },
+      },
+    };
+    try {
+      await assert.rejects(
+        inner.listen({
+          channels: ['orders.created'],
+          patterns: ['orders.*'],
+          onMessage: () => undefined,
+        }),
+      );
+      testMatch.same(calls, ['subscribe orders.created', 'unsubscribe orders.created']);
+    } finally {
+      inner._connected = undefined;
+    }
   });
 });

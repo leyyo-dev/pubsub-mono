@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, connections, ServiceUnavailableError, tasks } from '@leyyo/core';
+import { config, connections, DeveloperError, ServiceUnavailableError, tasks } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
@@ -9,6 +9,7 @@ import {
   emitted,
   OnChannel,
   Publisher,
+  PubsubAuthenticationError,
   PubsubHost,
   PubsubQuotaError,
   pubsubs,
@@ -136,6 +137,112 @@ describe('[8.3] what a failed call tells of the connection', () => {
       await assert.rejects(events.ping(), PubsubUnavailableError);
       assert.equal(connections.find('pubsub', 'events')?.isUp, false);
     } finally {
+      await host.close();
+    }
+  });
+});
+
+describe('[8.4] the time limit of a call', () => {
+  test('[8.4.1] a publish past callTimeoutMs fails with PubsubTimeoutError (504); the connection stays up', async () => {
+    config.load({ sources: [testTool.source()] });
+    const events = RefusingPubsub.refusing('events')
+      .configure({ callTimeoutMs: 20 })
+      .optional()
+      .attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      events.sendGate = new Promise(() => undefined);
+      const late = await events
+        .publish('prices.price-changed', { data: 1 })
+        .catch((e: unknown) => e);
+      assert.ok(late instanceof PubsubTimeoutError);
+      assert.equal(late.params['$status'], 504);
+      testMatch.like(late.params, { pubsub: 'events', op: 'publish', timeoutMs: 20 });
+      assert.equal(connections.find('pubsub', 'events')?.isUp, true);
+    } finally {
+      events.sendGate = undefined;
+      await host.close();
+    }
+  });
+
+  test('[8.4.2] a listener that starts after its call timed out is stopped at once', async () => {
+    const pubsub = RefusingPubsub.refusing('late').configure({ callTimeoutMs: 20 }).attach();
+    await pubsub.connect();
+    let open: () => void = () => undefined;
+    pubsub.listenGate = new Promise((resolve) => {
+      open = resolve;
+    });
+    await assert.rejects(
+      pubsub.subscribe({ channels: 'prices.price-changed', handler: () => Promise.resolve() }),
+      PubsubTimeoutError,
+    );
+    open();
+    await testTool.settle(5);
+    assert.equal(pubsub.running, 0);
+    await pubsub.close();
+  });
+
+  test('[8.4.3] a ping past callTimeoutMs is PubsubUnavailableError: the server does not answer', async () => {
+    const pubsub = RefusingPubsub.refusing('pinged').configure({ callTimeoutMs: 20 }).attach();
+    await pubsub.connect();
+    await pubsub.ping();
+    pubsub.sendGate = new Promise(() => undefined);
+    await assert.rejects(pubsub.ping(), PubsubUnavailableError);
+    pubsub.sendGate = undefined;
+    await pubsub.close();
+  });
+
+  test('[8.4.4] an open past callTimeoutMs fails with PubsubTimeoutError; the open that ends later leaves the connection open', async () => {
+    const pubsub = RefusingPubsub.refusing('slow-open').configure({ callTimeoutMs: 20 }).attach();
+    let open: () => void = () => undefined;
+    pubsub.openGate = new Promise((resolve) => {
+      open = resolve;
+    });
+    await assert.rejects(pubsub.connect(), PubsubTimeoutError);
+    assert.equal(pubsub.isConnected, false);
+    open();
+    await testTool.settle(5);
+    assert.equal(pubsub.isConnected, true);
+    await pubsub.close();
+  });
+
+  test('[8.4.5] callTimeoutMs 0 turns the limit off; a value out of its range is refused', async () => {
+    const pubsub = RefusingPubsub.refusing('unbounded').configure({ callTimeoutMs: 0 }).attach();
+    await pubsub.connect();
+    let open: () => void = () => undefined;
+    pubsub.sendGate = new Promise((resolve) => {
+      open = resolve;
+    });
+    const publishing = pubsub.publish('prices.price-changed', { data: 1 });
+    await testTool.settle(30);
+    open();
+    await publishing;
+    await pubsub.close();
+    for (const callTimeoutMs of [-1, 3_600_001, 1.5]) {
+      assert.throws(
+        () => PubsubMemory.create('bad-limit').configure({ callTimeoutMs }).attach(),
+        DeveloperError,
+      );
+      pubsubs.$testReset();
+    }
+  });
+
+  test('[8.4.6] refused credentials or grants fail the call with PubsubAuthenticationError; the connection stays up', async () => {
+    config.load({ sources: [testTool.source()] });
+    const events = RefusingPubsub.refusing('events').configure({}).optional().attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      events.failSend = Object.assign(new Error('NOPERM'), { code: 'auth' });
+      const refused = await events
+        .publish('prices.price-changed', { data: 1 })
+        .catch((e: unknown) => e);
+      assert.ok(refused instanceof PubsubAuthenticationError);
+      assert.ok(!(refused instanceof ServiceUnavailableError));
+      assert.equal(connections.find('pubsub', 'events')?.isUp, true);
+    } finally {
+      events.failSend = undefined;
       await host.close();
     }
   });

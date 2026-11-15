@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-nats",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "The NATS driver of the Leyyo pub/sub, through the official NATS client",
   "keywords": [
     "leyyo",
@@ -55,12 +55,14 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.0",
-    "@leyyo/pubsub": "^2.0.0"
+    "@leyyo/pubsub": "^2.0.0",
+    "@leyyo/util-retry": "^2.0.0"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.0",
     "@leyyo/pubsub": "*",
-    "@leyyo/test": "^2.0.0"
+    "@leyyo/test": "^2.0.0",
+    "@leyyo/util-retry": "^2.0.0"
   },
   "dependencies": {
     "@nats-io/transport-node": "^3.4.0"

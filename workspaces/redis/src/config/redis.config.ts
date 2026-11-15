@@ -29,6 +29,10 @@ export class PubsubRedisConfig extends CacheRedisConfig implements PubsubRedisOp
   @Field('integer | undefined') stopTimeoutMs: number | undefined;
   /** `PUBSUB_REDIS_HANDLER_TIMEOUT_MS`: how long a handler may take with one message; 60000 when missing. */
   @Field('integer | undefined') handlerTimeoutMs: number | undefined;
-  /** `PUBSUB_REDIS_HANDLER_GRACE_MS`: how long a timed-out handler may take to end; 10 % of the timeout (at least 1000) when missing. */
+  /** `PUBSUB_REDIS_HANDLER_GRACE_MS`: how long a timed-out handler may take to end; 5 % of the timeout (at least 1000) when missing. */
   @Field('integer | undefined') handlerGraceMs: number | undefined;
+  /** `PUBSUB_REDIS_CALL_TIMEOUT_MS`: the longest one call of the connection may take; 120000 when missing, 0 turns it off. */
+  @Field('integer | undefined') callTimeoutMs: number | undefined;
+  /** `PUBSUB_REDIS_MAX_CHANNELS`: the most channels the connection keeps a marker for; 1000 when missing. */
+  @Field('integer | undefined') maxChannels: number | undefined;
 }

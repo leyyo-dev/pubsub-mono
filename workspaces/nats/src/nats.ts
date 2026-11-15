@@ -1,5 +1,6 @@
 import { connections, DeveloperError, logger, systemInfo, type HookSet } from '@leyyo/core';
 import {
+  PubsubAuthenticationError,
   PubsubBase,
   type PubsubErrorClass,
   PubsubMessageTooLargeError,
@@ -19,6 +20,7 @@ import {
   type NodeConnectionOptions,
   type Subscription as NatsSubscription,
 } from '@nats-io/transport-node';
+import { retryTool } from '@leyyo/util-retry';
 import { PubsubNatsConfig, type PubsubNatsOptions } from './config/nats.config.ts';
 
 /** The library's own options of `.native(...)`: TLS, credentials files, timeouts, reconnects. */
@@ -43,24 +45,19 @@ interface Listening {
   subscriptions: NatsSubscription[];
 }
 
-/** The longest wait between two tries to open the connection again. */
-const MAX_BACKOFF_MS = 30_000;
+/**
+ * The waits between two tries to open the connection again (`retryTool` of `@leyyo/util-retry`):
+ * 1 s, doubled every time up to 30 s, spread by ±20 % so the pods that lost the server together do
+ * not come back together.
+ */
+const RECONNECT_RETRY = { times: 0, delayMs: 1000, maxDelayMs: 30_000, jitter: 0.2 } as const;
 
-/** The wait after the `failures`-th failure in a row: 1 s, doubled every time, up to 30 s. */
-const backoff = (failures: number): number =>
-  Math.min(1000 * 2 ** Math.min(failures - 1, 5), MAX_BACKOFF_MS);
-
-/** Waits `ms`, or less when `signal` aborts meanwhile. */
-const wait = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise((resolve) => {
-    const done = (): void => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, signal.aborted ? 0 : ms);
-    signal.addEventListener('abort', done, { once: true });
-  });
+/** The names of the client's errors for refused credentials or a subject the user may not use. */
+const AUTH_NAMES = new Set([
+  'AuthorizationError',
+  'PermissionViolationError',
+  'UserAuthenticationExpiredError',
+]);
 
 /**
  * A pub/sub connection to NATS (core NATS, without JetStream) through the official client:
@@ -184,7 +181,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     const isClosing = (): boolean => signal.aborted;
     void (async () => {
       for (let failures = 1; !isClosing() && !this.isConnected; failures++) {
-        await wait(backoff(failures), signal);
+        await retryTool.wait(retryTool.delayOf(RECONNECT_RETRY, failures), signal);
         if (isClosing()) {
           return;
         }
@@ -198,9 +195,8 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
           connections.find('pubsub', this.name)?.report();
           log.info('the connection is open again', { pubsub: this.name });
         } catch (e) {
-          log.warn('the connection could not open again; trying later', {
+          log.warn('the connection could not open again; trying later', e, {
             pubsub: this.name,
-            cause: e,
           });
         }
       }
@@ -223,11 +219,20 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
 
   /**
    * A timeout of the client (a flush, a subscribe that waits for the server) is
-   * `PubsubTimeoutError`; the rest is `PubsubUnavailableError`. A message over the server's
+   * `PubsubTimeoutError`; refused credentials or a subject the user may not use
+   * (`AuthorizationError`, `PermissionViolationError`, `UserAuthenticationExpiredError`)
+   * `PubsubAuthenticationError`; the rest is `PubsubUnavailableError`. A message over the server's
    * `max_payload` is refused before it is sent (`PubsubMessageTooLargeError`).
    */
   protected override errorClassOf(e: unknown): PubsubErrorClass | undefined {
-    return e instanceof Error && e.name === 'TimeoutError' ? PubsubTimeoutError : undefined;
+    if (!(e instanceof Error)) {
+      return undefined;
+    }
+    return e.name === 'TimeoutError'
+      ? PubsubTimeoutError
+      : AUTH_NAMES.has(e.name)
+        ? PubsubAuthenticationError
+        : undefined;
   }
 
   protected send(channel: string, message: WireMessage): Promise<void> {

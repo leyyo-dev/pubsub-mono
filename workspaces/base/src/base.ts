@@ -21,8 +21,10 @@ import {
   type MessagingTarget,
   type SourceSettings,
 } from '@leyyo/core';
+import { ChannelCache } from './channel-cache.ts';
+import type { PubsubAuthenticationError } from './errors/pubsub-authentication.error.ts';
 import type { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
-import type { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
+import { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
 import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
@@ -63,9 +65,25 @@ export interface PubsubOptions {
   readonly handlerTimeoutMs?: number | undefined;
   /**
    * How long the subscriber waits, after a handler timed out and its signal was aborted, for it to
-   * end, in milliseconds (0 to 600000); 10 % of `handlerTimeoutMs` by default, at least 1000.
+   * end, in milliseconds (0 to 600000); 5 % of `handlerTimeoutMs` by default, at least 1000 (the
+   * same rule in every messaging area of Leyyo).
    */
   readonly handlerGraceMs?: number | undefined;
+  /**
+   * The longest one call of the connection may take, in milliseconds (0 to 3600000): connecting, a
+   * publish, starting or resuming a subscriber, a health check (`dsr.10.3`). 120000 by default: a
+   * ceiling that only ends a call that would wait forever, never a slow one; `0` turns it off. A
+   * call past it fails with `PubsubTimeoutError` (504), which never marks the connection down (a
+   * health check past it is `PubsubUnavailableError`); a listener that starts later is stopped.
+   * The library's own timeouts (`.native(...)`) still apply within it.
+   */
+  readonly callTimeoutMs?: number | undefined;
+  /**
+   * The most channels the connection keeps a marker for, one per channel it published to (1 to
+   * 1000000); 1000 by default. Past it the least recently used one is dropped, with a warning the
+   * first time, and made again on its next publish (`prd.6.1`).
+   */
+  readonly maxChannels?: number | undefined;
 }
 
 /** The numbers of the options, with the smallest and the largest value each takes. */
@@ -74,7 +92,18 @@ const LIMITED_OPTIONS = {
   stopTimeoutMs: [0, 600_000],
   handlerTimeoutMs: [1, 3_600_000],
   handlerGraceMs: [0, 600_000],
+  callTimeoutMs: [0, 3_600_000],
+  maxChannels: [1, 1_000_000],
 } as const;
+
+/** The longest a call of the connection takes without `callTimeoutMs`. */
+const CALL_TIMEOUT_MS = 120_000;
+
+/** The most channels a connection keeps a marker for without `maxChannels`. */
+const MAX_CHANNELS = 1000;
+
+/** What `bounded` races a call with. */
+const LATE = Symbol('late');
 
 /** A connection of another repo's driver that a pub/sub driver builds on (`dsr.5`). */
 export interface PubsubRoot {
@@ -200,7 +229,10 @@ const PATTERN = new RegExp(`^(${SEGMENT}|\\*)(\\.(${SEGMENT}|\\*))+$`);
 
 /** The error classes a driver maps an error of its library to (`PubsubBase.errorClassOf`). */
 export type PubsubErrorClass =
-  typeof PubsubUnavailableError | typeof PubsubQuotaError | typeof PubsubTimeoutError;
+  | typeof PubsubUnavailableError
+  | typeof PubsubQuotaError
+  | typeof PubsubTimeoutError
+  | typeof PubsubAuthenticationError;
 
 const log = logger.named('leyyo.pubsub');
 
@@ -308,7 +340,12 @@ export abstract class PubsubBase<
   private readonly _running = new Set<Running>();
   private _pubsubOpenedAt: number | undefined;
   private _pubsubShared: { readonly area: string; readonly name: string } | undefined;
-  private readonly _pubsubWriters = new Map<string, () => void>();
+  /** The markers of the channels the connection published to (`_writerOf`), `maxChannels` of them. */
+  private readonly _pubsubWriters: ChannelCache<() => void>;
+  /** The open under way, shared by the callers of `connect` meanwhile. */
+  private _pubsubOpening: Promise<void> | undefined;
+  /** Grows with every close: an open that ends after a close closes again. */
+  private _pubsubEpoch = 0;
 
   /**
    * Takes the driver, the name, where the settings come from, what `.native(...)` gave and the
@@ -333,6 +370,10 @@ export abstract class PubsubBase<
     }
     this.tech = tech;
     this.name = given;
+    this._pubsubWriters = new ChannelCache(
+      { pubsub: given, cache: 'writer markers' },
+      () => this.resolved().maxChannels ?? MAX_CHANNELS,
+    );
     this._pubsubSettings = settings;
     this._pubsubLibrary = library;
     this._pubsubHooks = hooks;
@@ -444,10 +485,81 @@ export abstract class PubsubBase<
   /**
    * Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. Does
    * nothing when it is open. Once open, the hooks are told (`opened`): the connection's own, else
-   * those of every data source and of `pubsubs.hook(...)`.
+   * those of every data source and of `pubsubs.hook(...)`. It waits at most `callTimeoutMs`; an
+   * open that ends later still leaves the connection open.
+   * @throws {PubsubTimeoutError} When the open takes longer than `callTimeoutMs`.
    */
   async connect(): Promise<void> {
+    const epoch = this._pubsubEpoch;
+    await this.bounded('connect', () => {
+      this._pubsubOpening ??= this._pubsubOpen(epoch).finally(() => {
+        this._pubsubOpening = undefined;
+      });
+      return this._pubsubOpening;
+    });
+  }
+
+  /**
+   * Runs one call of the driver within `callTimeoutMs` (`dsr.10.3`). Past it the call's `signal`
+   * is aborted (for a library that takes one) and the call fails with `PubsubTimeoutError`; what
+   * it still answers later goes to `onLate` (a listener that started is stopped there), and a late
+   * failure is dropped.
+   * @param op the name of the call, for the error.
+   * @throws {PubsubTimeoutError} When the call took longer.
+   */
+  protected async bounded<T>(
+    op: string,
+    work: (signal: AbortSignal) => Promise<T>,
+    onLate?: (value: T) => Promise<void> | void,
+  ): Promise<T> {
+    const timeoutMs = this.resolved().callTimeoutMs ?? CALL_TIMEOUT_MS;
+    const controller = new AbortController();
+    const running = Promise.resolve().then(() => work(controller.signal));
+    if (timeoutMs === 0) {
+      return running;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const first = await Promise.race([
+        running.then((value) => ({ value })),
+        new Promise<typeof LATE>((resolve) => {
+          timer = setTimeout(() => {
+            resolve(LATE);
+          }, timeoutMs);
+        }),
+      ]);
+      if (first !== LATE) {
+        return first.value;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    const error = new PubsubTimeoutError({ pubsub: this.name, op, timeoutMs });
+    controller.abort(error);
+    running
+      .then(
+        (value) => onLate?.(value),
+        () => undefined,
+      )
+      .catch((e: unknown) => {
+        log.warn('what a timed-out call made later could not be released', e, {
+          pubsub: this.name,
+          op,
+        });
+      });
+    throw error;
+  }
+
+  /**
+   * Opens the driver, then tells the hooks once. A connection closed meanwhile (`epoch`) is closed
+   * again: a late open must not leave a connection behind.
+   */
+  private async _pubsubOpen(epoch: number): Promise<void> {
     await this.open();
+    if (epoch !== this._pubsubEpoch) {
+      await this.disconnect();
+      throw new PubsubUnavailableError({ pubsub: this.name, op: 'connect' });
+    }
     if (this._pubsubOpenedAt !== undefined) {
       return;
     }
@@ -470,6 +582,7 @@ export abstract class PubsubBase<
    * told (`closed`) when it was open, also when the driver fails to close it.
    */
   async close(): Promise<void> {
+    this._pubsubEpoch++;
     const running = [...this._running];
     this._running.clear();
     await Promise.allSettled(running.map((r) => this._stop(r)));
@@ -491,8 +604,9 @@ export abstract class PubsubBase<
   }
 
   /**
-   * Asks the server for an answer; the health check of the connection.
-   * @throws {PubsubUnavailableError} When it does not answer.
+   * Asks the server for an answer (`sendPing`), within `callTimeoutMs`; the health check of the
+   * connection.
+   * @throws {PubsubUnavailableError} When it does not answer, or not in time.
    */
   async ping(): Promise<void> {
     await this._run('ping', () => this.sendPing());
@@ -631,71 +745,88 @@ export abstract class PubsubBase<
       endpoints,
       isPaused: false,
       start: () =>
-        this._run('subscribe', () =>
-          this.listen({
-            channels: exact.map((c) => this._wirePrefix() + c),
-            patterns: patterns.map((p) => this._wirePrefix() + p),
-            onMessage: (wireChannel, wire) => {
-              if (!wireChannel.startsWith(this._wirePrefix())) {
-                return;
-              }
-              const channel = wireChannel.slice(this._wirePrefix().length);
-              const subscribed = subscribedOf(channel);
-              if (subscribed === undefined) {
-                return;
-              }
-              // One channel or pattern (the usual case): the message is its own, no second match.
-              if (single !== undefined) {
-                single.mark();
-              } else {
-                for (const reader of readers) {
-                  if (reader.matches(channel)) {
-                    reader.mark();
+        this._run(
+          'subscribe',
+          () =>
+            this.listen({
+              channels: exact.map((c) => this._wirePrefix() + c),
+              patterns: patterns.map((p) => this._wirePrefix() + p),
+              onMessage: (wireChannel, wire) => {
+                if (!wireChannel.startsWith(this._wirePrefix())) {
+                  return;
+                }
+                const channel = wireChannel.slice(this._wirePrefix().length);
+                const subscribed = subscribedOf(channel);
+                if (subscribed === undefined) {
+                  return;
+                }
+                // One channel or pattern (the usual case): the message is its own, no second match.
+                if (single !== undefined) {
+                  single.mark();
+                } else {
+                  for (const reader of readers) {
+                    if (reader.matches(channel)) {
+                      reader.mark();
+                    }
                   }
                 }
-              }
-              if (running.pending >= maxPending) {
-                // At most once: a subscriber that cannot keep up loses messages, never memory.
-                pubsubMetrics.received(this.name, subscribed, 'dropped');
-                if (!running.isOverflowing) {
-                  running.isOverflowing = true;
-                  log.warn('a subscriber holds too many messages; new ones are dropped', {
-                    pubsub: this.name,
-                    channel: subscribed,
-                    maxPending,
-                  });
-                }
-                return;
-              }
-              running.pending++;
-              running.chain = running.chain.then(async () => {
-                try {
-                  if (running.isDropping) {
-                    pubsubMetrics.received(this.name, subscribed, 'dropped');
-                    return;
+                if (running.pending >= maxPending) {
+                  // At most once: a subscriber that cannot keep up loses messages, never memory.
+                  pubsubMetrics.received(this.name, subscribed, 'dropped');
+                  if (!running.isOverflowing) {
+                    running.isOverflowing = true;
+                    log.warn('a subscriber holds too many messages; new ones are dropped', {
+                      pubsub: this.name,
+                      channel: subscribed,
+                      maxPending,
+                    });
                   }
-                  await this._handle(channel, subscribed, wire, options.handler);
-                } finally {
-                  running.pending--;
-                  if (running.pending < maxPending / 2) {
-                    running.isOverflowing = false;
-                  }
+                  return;
                 }
-              });
-            },
-          }),
+                running.pending++;
+                running.chain = running.chain.then(async () => {
+                  try {
+                    if (running.isDropping) {
+                      pubsubMetrics.received(this.name, subscribed, 'dropped');
+                      return;
+                    }
+                    await this._handle(channel, subscribed, wire, options.handler);
+                  } finally {
+                    running.pending--;
+                    if (running.pending < maxPending / 2) {
+                      running.isOverflowing = false;
+                    }
+                  }
+                });
+              },
+            }),
+          // A listener that started after its call timed out must not keep listening.
+          (late) => late.stop(),
         ),
     };
     // The hub may pause the subscriber (unsubscribe) and resume it (subscribe again); it starts
-    // paused when a pause holds.
+    // paused when a pause holds. It is known before it starts, so a pause or a close meanwhile
+    // reaches it.
+    this._running.add(running);
     const held = this._pauseOf(running);
     if (held === undefined) {
-      running.listener = await running.start();
+      let listener: WireListener;
+      try {
+        listener = await running.start();
+      } catch (e) {
+        this._running.delete(running);
+        throw e;
+      }
+      if (this._isWanted(running) && running.listener === undefined) {
+        running.listener = listener;
+      } else {
+        // Paused, stopped or closed while it started (or a resume started another listener).
+        await listener.stop();
+      }
     } else {
       running.isPaused = true;
       this._tellPaused(running, held, true);
     }
-    this._running.add(running);
     return {
       channels: given,
       stop: async () => {
@@ -737,7 +868,11 @@ export abstract class PubsubBase<
     }
   }
 
-  /** Subscribes again the paused subscriptions the command names, when no other pause holds them. */
+  /**
+   * Subscribes again the paused subscriptions the command names, when no other pause holds them.
+   * One that cannot start is logged and stays paused, so a later resume tries again; the others
+   * still resume.
+   */
   private async _resumeReaders(command: MessagingReaderCommand): Promise<void> {
     for (const running of [...this._running]) {
       if (
@@ -754,10 +889,13 @@ export abstract class PubsubBase<
       } catch (e) {
         // Still paused: a later resume tries again.
         running.isPaused = true;
-        throw e;
+        log.error('a paused subscriber could not start again; it stays paused', e, {
+          pubsub: this.name,
+        });
+        continue;
       }
       // Stopped or paused again meanwhile: the subscription, the connection or a pause came first.
-      if (!this._isWanted(running)) {
+      if (!this._isWanted(running) || running.listener !== undefined) {
         await listener.stop();
         continue;
       }
@@ -789,9 +927,10 @@ export abstract class PubsubBase<
   /**
    * The error class of an error of the library: `PubsubQuotaError` (429) for a call the server
    * throttled or a limit it reached, `PubsubTimeoutError` (504) for a call that ran out of time
-   * (`dsr.10.2`). `undefined` (and a driver without it) is `PubsubUnavailableError`, the only class
-   * that marks an optional connection down (`dsr.10.1`). Not asked for a failed ping: the ping
-   * tells whether the server answers, so any failure of it is `PubsubUnavailableError`.
+   * (`dsr.10.2`), `PubsubAuthenticationError` (500) for refused credentials or a grant.
+   * `undefined` (and a driver without it) is `PubsubUnavailableError`, the only class that marks an
+   * optional connection down (`dsr.10.1`). Not asked for a failed ping: the ping tells whether the
+   * server answers, so any failure of it is `PubsubUnavailableError`.
    */
   protected errorClassOf?(e: unknown): PubsubErrorClass | undefined;
 
@@ -801,10 +940,16 @@ export abstract class PubsubBase<
    * its cause.
    */
   protected mapError(e: unknown, op: string): BaseError {
+    if (op === 'ping') {
+      // A ping past `callTimeoutMs` is a server that does not answer.
+      return e instanceof PubsubUnavailableError
+        ? e
+        : PubsubUnavailableError.from(e, { pubsub: this.name, op });
+    }
     if (e instanceof BaseError) {
       return e;
     }
-    const cls = (op === 'ping' ? undefined : this.errorClassOf?.(e)) ?? PubsubUnavailableError;
+    const cls = this.errorClassOf?.(e) ?? PubsubUnavailableError;
     return cls.from(e, { pubsub: this.name, op });
   }
 
@@ -999,7 +1144,7 @@ export abstract class PubsubBase<
   ): Promise<void> {
     const own = this.resolved();
     const timeoutMs = own.handlerTimeoutMs ?? 60_000;
-    const graceMs = own.handlerGraceMs ?? Math.max(1000, Math.ceil(timeoutMs / 10));
+    const graceMs = own.handlerGraceMs ?? Math.max(1000, Math.ceil(timeoutMs / 20));
     const controller = new AbortController();
     // A handler that throws at once fails like one that rejects.
     const running = Promise.resolve().then(() => work(controller.signal));
@@ -1040,7 +1185,7 @@ export abstract class PubsubBase<
             pubsub: this.name,
             option,
             value,
-            hint: 'maxPending bounds the messages a subscriber holds, stopTimeoutMs how long a stop waits for them, handlerTimeoutMs and handlerGraceMs how long a handler may take; all are whole numbers within their limits.',
+            hint: 'maxPending bounds the messages a subscriber holds, stopTimeoutMs how long a stop waits for them, handlerTimeoutMs and handlerGraceMs how long a handler may take, callTimeoutMs how long a call may take, maxChannels the channels kept; all are whole numbers within their limits.',
             fix: `Give ${option} as a whole number from ${String(least)} to ${String(most)}, e.g. .configure({ ..., maxPending: 1000, stopTimeoutMs: 10000, handlerTimeoutMs: 60000 }), or leave it out for the default.`,
           },
         );
@@ -1079,11 +1224,16 @@ export abstract class PubsubBase<
 
   /**
    * Runs a call of the connection: an optional connection known to be down fails at once (not the
-   * ping, which tells whether it is back), and the result of the call tells its state
-   * (`connections` of `@leyyo/core`). An error of the library becomes the class of
-   * `errorClassOf`; only `PubsubUnavailableError` marks the connection down.
+   * ping, which tells whether it is back), the call ends within `callTimeoutMs` (`bounded`, with
+   * `onLate` for what it makes later), and the result of the call tells its state (`connections`
+   * of `@leyyo/core`). An error of the library becomes the class of `errorClassOf`; only
+   * `PubsubUnavailableError` marks the connection down.
    */
-  private async _run<T>(op: string, call: () => Promise<T>): Promise<T> {
+  private async _run<T>(
+    op: string,
+    call: () => Promise<T>,
+    onLate?: (value: T) => Promise<void> | void,
+  ): Promise<T> {
     const connection = connections.find('pubsub', this.name);
     if (op !== 'ping') {
       connection?.assertUp();
@@ -1092,7 +1242,7 @@ export abstract class PubsubBase<
       if (!this.isConnected) {
         throw new PubsubUnavailableError({ pubsub: this.name, op });
       }
-      const result = await call();
+      const result = await this.bounded(op, call, onLate);
       connection?.report();
       return result;
     } catch (e) {

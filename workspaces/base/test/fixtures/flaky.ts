@@ -1,9 +1,12 @@
 // A memory pub/sub that can fail to open, for the tests of this package.
 import {
+  PubsubAuthenticationError,
   type PubsubErrorClass,
   PubsubQuotaError,
   PubsubSetup,
   PubsubTimeoutError,
+  type WireListener,
+  type WireListenOptions,
   type WireMessage,
 } from '@leyyo/pubsub';
 import { PubsubMemory, type PubsubMemoryOptions } from '@leyyo/pubsub/testing';
@@ -26,9 +29,22 @@ export class FlakyPubsub extends PubsubMemory {
   }
 }
 
-/** A memory pub/sub whose publishes and pings fail with `failSend`, mapped by `code`. */
+/**
+ * A memory pub/sub whose publishes and pings fail with `failSend`, mapped by `code`; its sends,
+ * pings, opens and listeners may also wait for a gate, and its listeners may fail (`failListen`).
+ */
 export class RefusingPubsub extends PubsubMemory {
   failSend: Error | undefined;
+  /** When set, a send and a ping wait for it. */
+  sendGate: Promise<void> | undefined;
+  /** When set, an open waits for it. */
+  openGate: Promise<void> | undefined;
+  /** When set, a listener starts once it settles. */
+  listenGate: Promise<void> | undefined;
+  /** How many of the next listeners fail to start, as a lost connection would. */
+  failListens = 0;
+  /** Listeners started and not stopped. */
+  running = 0;
 
   /** The setup of a refusing pub/sub. */
   static refusing(name?: string): PubsubSetup<RefusingPubsub, PubsubMemoryOptions> {
@@ -39,14 +55,41 @@ export class RefusingPubsub extends PubsubMemory {
     );
   }
 
-  protected override send(channel: string, message: WireMessage): Promise<void> {
-    return this.failSend === undefined
-      ? super.send(channel, message)
-      : Promise.reject(this.failSend);
+  protected override async send(channel: string, message: WireMessage): Promise<void> {
+    await this.sendGate;
+    if (this.failSend !== undefined) {
+      throw this.failSend;
+    }
+    await super.send(channel, message);
   }
 
-  protected override sendPing(): Promise<void> {
-    return this.failSend === undefined ? super.sendPing() : Promise.reject(this.failSend);
+  protected override async sendPing(): Promise<void> {
+    await this.sendGate;
+    if (this.failSend !== undefined) {
+      throw this.failSend;
+    }
+    await super.sendPing();
+  }
+
+  protected override async open(): Promise<void> {
+    await this.openGate;
+    await super.open();
+  }
+
+  protected override async listen(options: WireListenOptions): Promise<WireListener> {
+    await this.listenGate;
+    if (this.failListens > 0) {
+      this.failListens--;
+      throw new Error('connection reset');
+    }
+    const listener = await super.listen(options);
+    this.running++;
+    return {
+      stop: async () => {
+        this.running--;
+        await listener.stop();
+      },
+    };
   }
 
   protected override errorClassOf(e: unknown): PubsubErrorClass | undefined {
@@ -55,6 +98,8 @@ export class RefusingPubsub extends PubsubMemory {
       ? PubsubQuotaError
       : code === 'timeout'
         ? PubsubTimeoutError
-        : undefined;
+        : code === 'auth'
+          ? PubsubAuthenticationError
+          : undefined;
   }
 }
