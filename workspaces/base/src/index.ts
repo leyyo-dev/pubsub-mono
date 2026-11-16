@@ -7,12 +7,7 @@ export { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
 export { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 export { pubsubEnvelope, type PubsubEnvelope } from './envelope.ts';
 export { PubsubHost } from './host.ts';
-export {
-  pubsubMetrics,
-  type MetricFactory,
-  type PubsubMetrics,
-  type ReceiveResult,
-} from './metrics.ts';
+export { pubsubMetrics, type PubsubMetrics, type ReceiveResult } from './metrics.ts';
 export { pubsubs, type PubsubPool } from './pool.ts';
 export {
   PUBSUB_DEFAULT_NAME,

@@ -180,9 +180,11 @@ meanwhile are not received; pub/sub keeps none). Its health check shows `require
 
 ## Health and metrics
 
-When the application has imported `@leyyo/app-infra`, `PubsubHost` gives every connection a
-non-critical health check, `pubsub-<name>` (`PubsubBase.ping`), and `pubsubMetrics` measures the
-messages on the metrics endpoint. The check asks the server within `callTimeoutMs`: Redis a
+`PubsubHost` gives every connection a non-critical health check, `pubsub-<name>`
+(`PubsubBase.ping`), through `healthChecks` of `@leyyo/core`, and `pubsubMetrics` measures the
+messages through `metricFactory` of the core. `@leyyo/app-infra` plugs into these contracts when
+the application imports it, so the checks show on `/infra/ready` and the metrics on
+`/infra/metrics`; the package never imports it. The check asks the server within `callTimeoutMs`: Redis a
 `PING`, NATS a PING answered with a PONG (`flush`), PostgreSQL `SELECT 1`; the memory connection
 only its state. A host probes a connection known to be down with `ping` while its client is
 connected, else with `connect`.
@@ -195,7 +197,8 @@ connected, else with `connect`.
 
 `channel` is the channel the message was published to, also for a subscriber with a pattern.
 `result` is `ok`, `failed` (the handler threw, `@Input` included), `invalid` (not JSON) or
-`dropped` (over `maxPending`, or still held when a stop gave up); the last two have no duration. Without `@leyyo/app-infra` nothing is measured.
+`dropped` (over `maxPending`, or still held when a stop gave up); the last two have no duration. Without a metrics package plugged into the core (the application
+imports no `@leyyo/app-infra`) nothing is measured.
 
 ## Subscribers and publishers
 

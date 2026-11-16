@@ -52,11 +52,6 @@ export interface PubsubPool {
 export class PubsubPoolImpl implements PubsubPool {
   private readonly _connections = new Map<string, PubsubBase>();
   private readonly _pending = new Set<object>();
-  /**
-   * Names of the health checks the host registered; a check is registered once per process.
-   * `$testReset` forgets them with the connections, so a test that resets the checks gets new ones.
-   */
-  readonly checked = new Set<string>();
 
   get(name = PUBSUB_DEFAULT_NAME): PubsubBase {
     const found = this._connections.get(name);
@@ -83,7 +78,6 @@ export class PubsubPoolImpl implements PubsubPool {
   }
 
   $testReset(): void {
-    this.checked.clear();
     this._connections.clear();
     this._pending.clear();
     pubsubHooks.$testReset();

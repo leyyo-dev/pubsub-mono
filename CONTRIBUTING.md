@@ -54,8 +54,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - A driver says what it cannot do (`hasPatterns`), and the base refuses it when it is asked for.
 - `@Subscriber` / `@OnChannel` and `@Publisher` / `@Emit` are stereotypes (`subscriber`,
   `publisher`), the pub/sub side of the broker's `@Listener` and `@Producer`.
-- When the application has imported `@leyyo/app-infra`, `PubsubHost` registers a non-critical
-  health check per connection (`pubsub-<name>`); the package never loads it itself.
+- `PubsubHost` registers a non-critical health check per connection (`pubsub-<name>`) through
+  `healthChecks` of `@leyyo/core`, and `pubsubMetrics` creates its metrics through `metricFactory`
+  at their first use (`inf.8`); `@leyyo/app-infra` plugs into these contracts when the application
+  imports it. The package never depends on it or imports it, not even in its tests: they plug
+  `testTool.infra()` of `@leyyo/core/testing` (`infra: true` of the contract suite).
 - Hooks (`docs/hooks.md` of leyyo/common-mono): `pubsubs.hook(...)` attaches a `PubsubHook`
   (`SourceHook` of `@leyyo/core`) or a transport to `pubsubHooks` (`src/hooks.ts`, not exported).
   `PubsubBase.connect()` calls `sourceHookTool.opened(...)` after a successful open and `close()`

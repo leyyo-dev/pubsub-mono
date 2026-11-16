@@ -1,6 +1,4 @@
 import { connections } from '@leyyo/core';
-import '@leyyo/app-infra';
-import { health, metrics, MetricsService } from '@leyyo/app-infra';
 import { PubsubHost, pubsubMetrics, pubsubs, PubsubUnavailableError } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 import { dataSourceContractSuite } from '@leyyo/test/vitest';
@@ -33,19 +31,9 @@ dataSourceContractSuite(11, {
       ? new PubsubUnavailableError({ pubsub: pubsub.name, op: 'connect' })
       : undefined;
   },
-  health,
-  metrics: {
-    service: () => new MetricsService(),
-    attach: (service) => {
-      pubsubMetrics.attach(service);
-    },
-    render: (service) => service.render(),
-  },
+  infra: true,
   reset: () => {
     connections.$testReset();
-    health.$testReset();
-    pubsubMetrics.$testReset();
-    // The host attaches the metrics to the service of the process; a new attach needs it empty.
-    metrics.registry.clear();
+    pubsubMetrics.$testReset(); // forgets its metrics; they are created again at their first use
   },
 });

@@ -3,13 +3,12 @@ import {
   Injectable,
   type Connection,
   OnBootstrap,
+  healthChecks,
   OnShutdown,
-  packageGuard,
   tasks,
 } from '@leyyo/core';
 import type { PubsubBase } from './base.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
-import { pubsubMetrics } from './metrics.ts';
 import { pubsubs, type PubsubPoolImpl } from './pool.ts';
 import { publishers } from './publisher.ts';
 import { subscribers } from './subscriber.ts';
@@ -19,8 +18,10 @@ const pubsubPool = pubsubs as PubsubPoolImpl;
 
 /**
  * Puts the pub/sub connections into the lifecycle: they open at bootstrap and close at shutdown.
- * When the application has imported `@leyyo/app-infra`, every connection gets a non-critical
- * health check, `pubsub-<name>`, and `pubsubMetrics` measures the messages. Joins the application when the package is imported; never call it yourself.
+ * Every connection gets a non-critical health check, `pubsub-<name>`, through `healthChecks` of
+ * `@leyyo/core`, and `pubsubMetrics` measures the messages; both reach the endpoints once the
+ * application plugs a health and metrics package into the core. Joins the application when the
+ * package is imported; never call it yourself.
  */
 @Injectable()
 export class PubsubHost {
@@ -47,7 +48,7 @@ export class PubsubHost {
         }),
       ),
     );
-    await this._attachInfra();
+    this._registerChecks();
     publishers.declare();
     if (!tasks.isTask) {
       await subscribers.mount();
@@ -62,26 +63,17 @@ export class PubsubHost {
     await Promise.allSettled(pubsubPool.list().map((c) => c.close()));
   }
 
-  /**
-   * A check per connection and the metrics of `pubsubMetrics`, when the application has imported
-   * `@leyyo/app-infra`; it is never loaded from here, so an application without it gets no infra endpoints.
-   */
-  private async _attachInfra(): Promise<void> {
-    if (!packageGuard.has('@leyyo/app-infra')) {
-      return;
-    }
-    const infra = await import('@leyyo/app-infra');
-    pubsubMetrics.attach(infra.metrics);
+  /** A non-critical health check per connection, once per process. */
+  private _registerChecks(): void {
     for (const connection of pubsubPool.list()) {
       const name = `pubsub-${connection.name}`;
-      if (!pubsubPool.checked.has(name)) {
-        infra.health.register({
+      if (!healthChecks.has(name)) {
+        healthChecks.register({
           name,
           critical: false,
           ...this._connectionOf(connection.name),
           check: () => connection.ping(),
         });
-        pubsubPool.checked.add(name);
       }
     }
   }

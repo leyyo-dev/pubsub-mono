@@ -7,10 +7,9 @@ import {
   logger,
   ServiceUnavailableError,
   tasks,
+  testResets,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import '@leyyo/app-infra';
-import { health } from '@leyyo/app-infra';
 import {
   Emit,
   emitted,
@@ -34,8 +33,8 @@ afterEach(async () => {
   connections.$testReset();
   subscribers.$testReset();
   pubsubs.$testReset();
-  health.$testReset();
   config.$testReset();
+  await testResets.$testRun();
 });
 
 describe('[8.1] health checks', () => {
@@ -59,17 +58,17 @@ describe('[8.1] health checks', () => {
         return emitted(data);
       }
     }
+    const infra = testTool.infra();
     const events = FlakyPubsub.flaky('events').configure({}).optional().attach();
     events.failOpen = new PubsubUnavailableError({ pubsub: 'events', op: 'connect' });
     const host = new PubsubHost();
     await host.connect();
     assert.equal(subscribers.list().length, 0);
-    testMatch.like((await health.check()).components['pubsub-events'], {
-      status: 'DOWN',
-      critical: false,
-      required: false,
-      usedBy: [PricePublisher.name, PriceSubscriber.name],
-    });
+    const check = infra.checks.get('pubsub-events');
+    assert.equal(check?.critical, false);
+    assert.equal(check.connection?.isRequired, false);
+    testMatch.same(check.connection.users, [PricePublisher.name, PriceSubscriber.name]);
+    await assert.rejects(check.check(new AbortController().signal));
     await assert.rejects(
       events.publish('prices.price-changed', { data: 1 }),
       PubsubUnavailableError,
