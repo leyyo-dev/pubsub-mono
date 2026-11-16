@@ -178,3 +178,40 @@ describe('[3.7] refused credentials', () => {
     }
   });
 });
+
+describe('[3.8] a listener that cannot start', () => {
+  test('[3.8.1] a listener whose flush fails leaves its subscriptions and is never subscribed again', async () => {
+    const pubsub = PubsubNats.create('unflushed')
+      .configure({ servers: ['localhost:1'] })
+      .attach();
+    const left: string[] = [];
+    const inner = pubsub as unknown as {
+      _connection: unknown;
+      _listening: Set<unknown>;
+      listen(options: object): Promise<unknown>;
+    };
+    inner._connection = {
+      isClosed: () => false,
+      subscribe: (subject: string) => ({
+        unsubscribe: () => {
+          left.push(subject);
+        },
+      }),
+      flush: () => Promise.reject(new TimeoutError()),
+    };
+    try {
+      await assert.rejects(
+        inner.listen({
+          channels: ['orders.order-placed'],
+          patterns: ['orders.*'],
+          onMessage: () => undefined,
+        }),
+        TimeoutError,
+      );
+      testMatch.same(left, ['orders.order-placed', 'orders.*']);
+      assert.equal(inner._listening.size, 0);
+    } finally {
+      inner._connection = undefined;
+    }
+  });
+});

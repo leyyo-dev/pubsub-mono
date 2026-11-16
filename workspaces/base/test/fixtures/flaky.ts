@@ -41,6 +41,8 @@ export class RefusingPubsub extends PubsubMemory {
   openGate: Promise<void> | undefined;
   /** When set, a listener starts once it settles. */
   listenGate: Promise<void> | undefined;
+  /** When set, closing the connection waits for it (the connection counts as closed meanwhile). */
+  closeGate: Promise<void> | undefined;
   /** How many of the next listeners fail to start, as a lost connection would. */
   failListens = 0;
   /** Listeners started and not stopped. */
@@ -74,6 +76,12 @@ export class RefusingPubsub extends PubsubMemory {
   protected override async open(): Promise<void> {
     await this.openGate;
     await super.open();
+  }
+
+  /** Forgets the connection at once, as a driver does, then waits for `closeGate`. */
+  protected override async disconnect(): Promise<void> {
+    await super.disconnect();
+    await this.closeGate;
   }
 
   protected override async listen(options: WireListenOptions): Promise<WireListener> {

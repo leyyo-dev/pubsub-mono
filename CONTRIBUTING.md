@@ -69,6 +69,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (`sql` for postgres, `cache` for redis); the shared connection goes out as `sharedWith`.
   A driver implements `open()` (does nothing when open) and `disconnect()`; `connect()` is the
   base's.
+- A handler may stop its own subscription, drain or close its own connection (`[n.4]` of
+  `pubsubSuite`, last since it closes the suite's connection): the base knows from an
+  `AsyncLocalStorage` which subscriber's handler calls and never waits for that subscriber's
+  chain, which holds the calling handler (until 2026-11-16 it waited `stopTimeoutMs` and dropped
+  the messages held). A call from anywhere else still waits.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 
@@ -85,6 +90,19 @@ to one of them is made in all four:
   a driver within it (`bounded`); past it the call fails with `PubsubTimeoutError` (504), which
   never marks the connection down (a ping past it is `PubsubUnavailableError`), and what the call
   makes later (a listener) is stopped.
+- Fencing (2026-11-16): a driver whose server lends a message or a job for a while (a visibility,
+  a lock, an ack deadline, a claim) and that cannot keep it (no extension worked for the lease
+  less one interval, or the library says the lease is gone) aborts the `leaseLost` signal of the
+  wire message; the base aborts the handler's signal with that reason, stops waiting like at the
+  timeout and fails the try back without retrying it here, so it never runs next to the consumer
+  that has it now. SQS (broker and queue), NATS `working()`, RabbitMQ (the channel of the
+  message closed), BullMQ (`lockRenewalFailed`, or no `locksRenewed` in time) and the pg-boss
+  claim do it; GCP, Service Bus and Kafka keep their leases inside the library; pub/sub and MQTT
+  lend nothing.
+- A close gives the driver's close of the connection `callTimeoutMs` too: past it the close is
+  given up with one warning, so a half-open socket never holds the shutdown. A call a driver makes
+  on its own, outside the base (a receive, a delete or a visibility change of an SQS loop), gets
+  the same limit through its library's abort signal; a library without one is bounded by the base.
 - Health check (`inf.8.2`, `inf.3.4`): `ping` asks the server one cheap question (`sendPing`)
   that reads and writes no data. The host probes a connection known to be down with
   `isConnected ? ping() : connect()`.

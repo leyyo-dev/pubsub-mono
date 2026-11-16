@@ -1,6 +1,13 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, connections, DeveloperError, ServiceUnavailableError, tasks } from '@leyyo/core';
+import {
+  config,
+  connections,
+  DeveloperError,
+  logger,
+  ServiceUnavailableError,
+  tasks,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
@@ -244,6 +251,28 @@ describe('[8.4] the time limit of a call', () => {
     } finally {
       events.failSend = undefined;
       await host.close();
+    }
+  });
+  test('[8.4.7] a close whose connection never closes ends within callTimeoutMs and says so once', async () => {
+    const lines = logger.$testCapture();
+    try {
+      const pubsub = RefusingPubsub.refusing('stuck-close')
+        .configure({ callTimeoutMs: 30 })
+        .attach();
+      await pubsub.connect();
+      pubsub.closeGate = new Promise(() => undefined);
+      const started = Date.now();
+      await pubsub.close();
+      assert.ok(Date.now() - started < 1000);
+      assert.equal(pubsub.isConnected, false);
+      assert.equal(
+        lines.filter((l) =>
+          l.message.startsWith('a pub/sub connection did not close within callTimeoutMs'),
+        ).length,
+        1,
+      );
+    } finally {
+      logger.$testReset();
     }
   });
 });

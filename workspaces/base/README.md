@@ -75,6 +75,9 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   (of a subscriber, or at close) waits for the messages held at most `stopTimeoutMs` (10000 by
   default, 0 to 600000, `PUBSUB_{DRIVER}_STOP_TIMEOUT_MS`); the rest are dropped. A handler under
   way is not stopped, only no longer waited for.
+- A handler may stop its own subscription, or drain or close its own connection: that waits for
+  the other subscribers, never for the handler's own (which would wait for itself); the messages
+  its subscriber held are still handled after it.
 - A handler takes at most `handlerTimeoutMs` with one message (60000 by default, 1 to 3600000,
   `PUBSUB_{DRIVER}_HANDLER_TIMEOUT_MS`). When it passes, the message's `signal` is aborted with
   `HandlerTimeoutError` of `@leyyo/core`, and the subscriber waits up to `handlerGraceMs` (5 % of

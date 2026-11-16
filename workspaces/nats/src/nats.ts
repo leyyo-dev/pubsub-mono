@@ -255,18 +255,31 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     const listening: Listening = { options, subscriptions: this._subscribe(connection, options) };
     this._listening.add(listening);
     // The server knows the subscriptions once the client's buffer is flushed.
-    await connection.flush();
+    try {
+      await connection.flush();
+    } catch (e) {
+      // The caller gets no listener to stop: its subscriptions must not keep running the handler,
+      // nor be subscribed again after a reconnect.
+      this._listening.delete(listening);
+      this._unsubscribe(listening);
+      throw e;
+    }
     return {
       stop: () => {
         this._listening.delete(listening);
-        if (this._connection !== undefined && !this._connection.isClosed()) {
-          listening.subscriptions.forEach((s) => {
-            s.unsubscribe();
-          });
-        }
+        this._unsubscribe(listening);
         return Promise.resolve();
       },
     };
+  }
+
+  /** Leaves the subscriptions of a listener while the connection is open. */
+  private _unsubscribe(listening: Listening): void {
+    if (this._connection !== undefined && !this._connection.isClosed()) {
+      listening.subscriptions.forEach((s) => {
+        s.unsubscribe();
+      });
+    }
   }
 
   /** Subscribes to the channels and patterns of a listener on a connection. */

@@ -225,4 +225,53 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       assert.equal(pubsub.isConnected, true);
     });
   });
+  // Last: it closes the connection of the suite.
+  describe(`[${n}.4] from a handler`, () => {
+    test(`[${n}.4.1] a handler stops its own subscription without waiting for itself`, async () => {
+      const name = channel('order-stopped');
+      const got: number[] = [];
+      const finished: number[] = [];
+      const started = Date.now();
+      const sub = await pubsub.subscribe<number>({
+        channels: name,
+        handler: async (m) => {
+          got.push(m.data);
+          await sub.stop();
+          finished.push(Date.now() - started);
+        },
+      });
+      await pubsub.publish(name, { data: 1 });
+      await until(() => finished.length === 1, waitMs);
+      // A stop that waited for itself would end only after stopTimeoutMs (10 s).
+      assert.ok((finished[0] ?? Infinity) < 5000);
+      await pubsub.publish(name, { data: 2 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      testMatch.same(got, [1]);
+    });
+
+    test(`[${n}.4.2] a handler drains and closes its own connection without waiting for itself`, async () => {
+      const name = channel('order-closing');
+      const done: string[] = [];
+      const started = Date.now();
+      await pubsub.subscribe<number>({
+        channels: name,
+        handler: async (m) => {
+          if (m.data === 1) {
+            await pubsub.drain();
+            done.push('drained');
+            return;
+          }
+          await pubsub.close();
+          done.push('closed');
+        },
+      });
+      await pubsub.publish(name, { data: 1 });
+      await until(() => done.length === 1, waitMs);
+      await pubsub.publish(name, { data: 2 });
+      await until(() => done.length === 2, waitMs);
+      testMatch.same(done, ['drained', 'closed']);
+      assert.ok(Date.now() - started < 5000);
+      assert.equal(pubsub.isConnected, false);
+    });
+  });
 }

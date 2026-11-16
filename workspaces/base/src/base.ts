@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
   asl,
@@ -183,7 +184,11 @@ export interface SubscribeOptions<D = unknown> {
 export interface Subscription {
   /** The channels and patterns, by their names. */
   readonly channels: readonly string[];
-  /** Stops receiving, then waits for the messages already received. */
+  /**
+   * Stops receiving, then waits for the messages already received. Called from its own handler it
+   * does not wait for them (they wait for that handler): the messages held are still handled after
+   * the handler.
+   */
   stop(): Promise<void>;
 }
 
@@ -294,6 +299,13 @@ interface Running {
   readonly start: () => Promise<WireListener>;
   /** Whether a command of the hub paused it. */
   isPaused: boolean;
+  /** The message its chain waits for now, while its handler runs within the time limit. */
+  turn: Turn | undefined;
+}
+
+/** One message of a subscriber being handled: what its handler's calls run inside. */
+interface Turn {
+  readonly running: Running;
 }
 
 /**
@@ -338,6 +350,8 @@ export abstract class PubsubBase<
   private _pubsubResolved: O | undefined;
   private _pubsubLeyyo: PubsubBaseLeyyo<O> | undefined;
   private readonly _running = new Set<Running>();
+  /** The message whose handler makes a call: a subscriber that stops itself never waits for itself. */
+  private readonly _turns = new AsyncLocalStorage<Turn>();
   private _pubsubOpenedAt: number | undefined;
   private _pubsubShared: { readonly area: string; readonly name: string } | undefined;
   /** The markers of the channels the connection published to (`_writerOf`), `maxChannels` of them. */
@@ -551,6 +565,33 @@ export abstract class PubsubBase<
   }
 
   /**
+   * Closes the driver's connection within `callTimeoutMs` (`dsr.10.3`): a close that waits on a
+   * half-open socket would hold the shutdown until SIGKILL. Past the limit it is given up with one
+   * warning; the driver forgot its client already, so a later `connect` opens a new one. A
+   * connection whose options were never read (never opened) closes without a limit.
+   */
+  private async _disconnectWithin(): Promise<void> {
+    if (this._pubsubResolved === undefined) {
+      await this.disconnect();
+      return;
+    }
+    try {
+      await this.bounded('close', () => this.disconnect());
+    } catch (e) {
+      if (!(e instanceof PubsubTimeoutError)) {
+        throw e;
+      }
+      log.warn(
+        'a pub/sub connection did not close within callTimeoutMs; the close is given up',
+        e,
+        {
+          pubsub: this.name,
+        },
+      );
+    }
+  }
+
+  /**
    * Opens the driver, then tells the hooks once. A connection closed meanwhile (`epoch`) is closed
    * again: a late open must not leave a connection behind.
    */
@@ -579,7 +620,9 @@ export abstract class PubsubBase<
 
   /**
    * Stops the subscribers, waits for their messages, then closes the connection. The hooks are
-   * told (`closed`) when it was open, also when the driver fails to close it.
+   * told (`closed`) when it was open, also when the driver fails to close it. Called from a
+   * handler, it does not wait for that handler's own subscriber (that would wait for itself). The
+   * driver's close of the connection is given up after `callTimeoutMs`, with a warning.
    */
   async close(): Promise<void> {
     this._pubsubEpoch++;
@@ -587,7 +630,7 @@ export abstract class PubsubBase<
     this._running.clear();
     await Promise.allSettled(running.map((r) => this._stop(r)));
     try {
-      await this.disconnect();
+      await this._disconnectWithin();
     } finally {
       const openedAt = this._pubsubOpenedAt;
       if (openedAt !== undefined) {
@@ -612,9 +655,21 @@ export abstract class PubsubBase<
     await this._run('ping', () => this.sendPing());
   }
 
-  /** Waits until every subscriber handled the messages it received so far. */
+  /**
+   * Waits until every subscriber handled the messages it received so far. Called from a handler,
+   * it does not wait for that handler's own subscriber (that would wait for itself).
+   */
   async drain(): Promise<void> {
-    await Promise.all([...this._running].map((r) => r.chain));
+    await Promise.all([...this._running].filter((r) => !this._isOwnTurn(r)).map((r) => r.chain));
+  }
+
+  /**
+   * Whether the caller runs inside the handler of the subscriber's current message: a call of that
+   * handler, not one it left behind after it ended or timed out.
+   */
+  private _isOwnTurn(running: Running): boolean {
+    const turn = this._turns.getStore();
+    return turn?.running === running && running.turn === turn;
   }
 
   /**
@@ -744,6 +799,7 @@ export abstract class PubsubBase<
       isOverflowing: false,
       endpoints,
       isPaused: false,
+      turn: undefined,
       start: () =>
         this._run(
           'subscribe',
@@ -790,7 +846,17 @@ export abstract class PubsubBase<
                       pubsubMetrics.received(this.name, subscribed, 'dropped');
                       return;
                     }
-                    await this._handle(channel, subscribed, wire, options.handler);
+                    const turn: Turn = { running };
+                    running.turn = turn;
+                    try {
+                      await this._turns.run(turn, () =>
+                        this._handle(channel, subscribed, wire, options.handler),
+                      );
+                    } finally {
+                      if (running.turn === turn) {
+                        running.turn = undefined;
+                      }
+                    }
                   } finally {
                     running.pending--;
                     if (running.pending < maxPending / 2) {
@@ -998,28 +1064,38 @@ export abstract class PubsubBase<
    * by then are dropped (a handler under way is not stopped, only no longer waited for).
    */
   private async _stop(running: Running): Promise<void> {
+    // From its own handler the chain holds that handler: waiting for it would wait for itself until
+    // `stopTimeoutMs` and drop the messages held. The messages held are still handled after it.
+    const isOwn = this._isOwnTurn(running);
     try {
       await running.listener?.stop();
     } finally {
-      const timeoutMs = this.resolved().stopTimeoutMs ?? 10_000;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const isLate = await Promise.race([
-        running.chain.then(() => false),
-        new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => {
-            resolve(true);
-          }, timeoutMs);
-        }),
-      ]);
-      clearTimeout(timer);
-      if (isLate) {
-        running.isDropping = true;
-        log.warn('a subscriber stopped before it handled the messages it held; they are dropped', {
-          pubsub: this.name,
-          pending: running.pending,
-          waitedMs: timeoutMs,
-        });
+      if (!isOwn) {
+        await this._waitHeld(running);
       }
+    }
+  }
+
+  /** Waits for the messages a stopped subscriber holds, at most `stopTimeoutMs`; then drops them. */
+  private async _waitHeld(running: Running): Promise<void> {
+    const timeoutMs = this.resolved().stopTimeoutMs ?? 10_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const isLate = await Promise.race([
+      running.chain.then(() => false),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(true);
+        }, timeoutMs);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (isLate) {
+      running.isDropping = true;
+      log.warn('a subscriber stopped before it handled the messages it held; they are dropped', {
+        pubsub: this.name,
+        pending: running.pending,
+        waitedMs: timeoutMs,
+      });
     }
   }
 
