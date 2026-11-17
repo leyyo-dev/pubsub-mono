@@ -1,0 +1,351 @@
+# Use cases
+
+The reasons behind features, written down when they were decided, so the examples, the tutorials
+and the getting-started guide (Phase 6 of leyyo/common-mono's `todo.md`) can tell the story behind
+each API. One section per feature: the situation, what NestJS does, what Leyyo offers, what it
+brings and why it is shaped this way.
+
+## Signals every pod must see, on Redis, NATS or PostgreSQL
+
+**Situation.** A service runs on several pods, each with a local cache. When an entry changes, every
+pod has to drop its copy. Losing one such signal is fine (the cache expires anyway), but every pod
+listening at that moment must get it, and the team does not want a broker with consumer groups,
+acknowledgements and retention for it.
+
+**In NestJS.** The Redis and NATS transports of `@nestjs/microservices` publish and receive events
+(`@EventPattern`, `ClientProxy.emit`), so the basics are there. But a transport is a microservice
+of its own (`connectMicroservice`), the API differs per transport, and the team has to make sure
+not to use the request/reply side for signals. Whether a message is lost or kept is left to the
+transport.
+
+**What Leyyo offers.** One base, `@leyyo/pubsub`, with named connections and the same API on every
+driver (`PubsubRedis`, `PubsubNats`, `PubsubPostgres`): at-most-once delivery to every subscriber
+listening at that moment, nothing kept.
+
+```ts
+PubsubRedis.configure(PUBSUB_REDIS_CONFIG); // PUBSUB_REDIS_*, at bootstrap
+
+@Subscriber()
+export class LocalCacheSubscriber {
+  @OnChannel('caches.entry-changed')
+  @Input(EntryChangedDto)
+  async changed(data: EntryChangedDto): Promise<void> {
+    localCache.delete(data.key);
+  }
+}
+
+@Publisher()
+export class LocalCachePublisher {
+  @Emit('caches.entry-changed')
+  @Input(EntryChangedDto)
+  changed(data: EntryChangedDto, options?: EmitOptions): Promise<void> {
+    return emitted(data, options);
+  }
+}
+```
+
+**What it brings.**
+
+- A team picks the server it already runs and changes it later without touching its handlers.
+- The semantics are written into the area: pub/sub never retries or keeps, so nobody mistakes it
+  for a work queue; work that must not be lost goes to leyyo/broker-mono.
+- Patterns mean the same on every driver: `*` is one dot-separated segment. Redis matches wider,
+  so the base drops the channels a pattern matches only by Redis's rule.
+- Messages of one subscription are handled one after the other, in the order they came.
+
+**Why it is shaped this way.** The cloud systems, JetStream and NATS queue groups keep or share
+out messages; that is broker work and lives in broker-mono (`workspaces.md`). Pub/sub keeps only
+what fits "every listener, at most once".
+
+## Pub/sub on PostgreSQL, for services without Redis
+
+**Situation.** A small service has PostgreSQL and nothing else. It needs the same "tell every pod"
+signal, and adding Redis only for that is a new server to run, secure and monitor.
+
+**In NestJS.** There is no PostgreSQL transport in `@nestjs/microservices`. Community packages such
+as `nestjs-pg-notify` add one as a custom transport; otherwise a team writes LISTEN / NOTIFY code
+by hand, including the reconnect and the re-LISTEN after a server restart.
+
+**What Leyyo offers.** `@leyyo/pubsub-postgres`: LISTEN / NOTIFY behind the same pub/sub API, on a
+database of `@leyyo/sql-postgres`.
+
+```ts
+PubsubPostgres.configure(PUBSUB_POSTGRES_CONFIG); // PUBSUB_POSTGRES_*, or SQL_POSTGRES_*
+await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } });
+```
+
+**What it brings.**
+
+- No new server; the same handlers move to Redis later when the load asks for it.
+- One listening client, taken from the pool; when it breaks, another one is taken with a growing
+  wait (0.5 s up to 30 s, spread by ±20 %) and listens on the same channels again. Only one client
+  ever delivers, so a message never comes twice.
+- NOTIFY has no headers, so the message travels in a JSON envelope (`pubsubEnvelope`); the
+  correlation id and the data version still arrive. A notification sent inside a transaction is
+  delivered when the transaction commits.
+- The limits are explicit: no patterns (refused at subscribe), channels of at most 63 bytes, a
+  message under 8000 bytes (`PubsubMessageTooLargeError` otherwise).
+
+## Sharing the connection of the cache or the database
+
+**Situation.** A service already connects to Redis for its cache or to PostgreSQL for its data.
+Pub/sub on the same server should not need a second set of host, user and password variables, and
+should not open a second pool when the parameters are the same.
+
+**In NestJS.** The Redis transport and the cache module are configured separately, each with its
+own options and its own clients; the team repeats the connection settings in both.
+
+**What Leyyo offers.** `PubsubRedis` builds on `@leyyo/cache-redis` and `PubsubPostgres` on
+`@leyyo/sql-postgres`. Their configs (`PUBSUB_REDIS_*`, `PUBSUB_POSTGRES_*`) fall back to
+`CACHE_REDIS_*` and `SQL_POSTGRES_*` for every key that is not set (secrets excepted), and an
+attached root connection with the same parameters is shared instead of opening another.
+
+**What it brings.**
+
+- One place for where the server is; pub/sub inherits it.
+- Fewer connections: Redis publishes on the cache's client and listens on a copy of it (a
+  subscriber-mode connection takes no other commands); PostgreSQL publishes through the pool and
+  listens on one client of it.
+- The secrets never fall back, so a pub/sub that should use other credentials does not silently
+  take the cache's.
+- A shared Redis set up as a cluster or behind Twemproxy is refused at the start
+  (`leyyo.cache.redis.not-single-server`): pub/sub does not span the shards of a cluster, and a
+  proxy does not pass it.
+
+## Correlation id, data version and baggage in headers
+
+**Situation.** A signal published by one service triggers work in another. When something goes
+wrong, the logs of both must share the correlation id. When the payload changes shape, old and new
+pods run side by side for a while and must tell the versions apart. Context fields such as the
+tenant should travel too, but a channel anyone can publish to must not set them.
+
+**In NestJS.** Nothing carries a correlation id or a payload version over a transport; teams add
+fields to the payload or write interceptors on both sides. OpenTelemetry instrumentation can carry
+`traceparent` and baggage, but trusting the received baggage is not a decision the framework makes.
+
+**What Leyyo offers.** Every publish writes `correlation-id`, `data-version` and the W3C `baggage`
+header; every received message runs in an `event` context of its own with the publisher's
+correlation id.
+
+```ts
+await pubsub.publish('caches.entry-changed', { data, dataVersion: 2 });
+```
+
+**What it brings.**
+
+- Logs of the publisher and the subscriber join on the correlation id without any code.
+- The version is in a header, never in the channel name, so channels stay stable
+  (`caches.entry-changed`, not `...-v2`). A missing version is 1; a bad one is dropped and counted
+  as `invalid`, never handed to the handler.
+- Received baggage enters the context only with `isBaggageTrusted: true`
+  (`PUBSUB_{DRIVER}_IS_BAGGAGE_TRUSTED`), off by default: whoever can publish could set a tenant
+  otherwise. A server inside the platform turns it on.
+- Redis and NOTIFY carry no headers; the envelope carries them there, so the behaviour is the same
+  on every driver.
+
+## A time limit for every handler, with an abort signal
+
+**Situation.** A handler calls a slow downstream service and hangs. Its subscription handles
+messages one after the other, so every later message waits behind it, and memory grows.
+
+**In NestJS.** An event handler has no time limit and no signal; a team adds a timeout operator in
+an interceptor, but the work under way is not told to stop, and the next message still waits.
+
+**What Leyyo offers.** `handlerTimeoutMs` (60000 by default) per connection. When it passes, the
+message's `signal` aborts with `HandlerTimeoutError`, the subscriber waits `handlerGraceMs` (5 % of
+the timeout, at least 1 s) and then goes on, logging the handler it left behind.
+
+```ts
+await pubsub.subscribe({
+  channels: 'caches.entry-changed',
+  handler: async (message) => {
+    await cache.reload(message.data, { signal: message.signal });
+  },
+});
+```
+
+**What it brings.**
+
+- One hung handler never blocks its subscriber.
+- Handlers that pass the signal on (`fetch`, the Leyyo drivers) really stop their work.
+- The same grace rule holds in broker, queue, pub/sub and MQTT (decided 2026-11-16), so a team
+  learns it once.
+
+**Why it is shaped this way.** A promise cannot be cancelled; the signal is the only honest way to
+ask the work to stop, and the grace gives it a moment to clean up.
+
+## Bounded memory: pending messages and channel markers
+
+**Situation.** A burst of signals arrives faster than a handler can take them. Without a limit, the
+process holds them all and runs out of memory.
+
+**In NestJS.** The transports hand messages to handlers as they come; there is no per-subscriber
+bound, so the backlog lives in the event loop and in memory.
+
+**What Leyyo offers.** Each subscriber holds at most `maxPending` messages (1000 by default,
+`PUBSUB_{DRIVER}_MAX_PENDING`); one more is dropped, counted as `dropped` and warned about once per
+overflow. A stop waits for the held messages at most `stopTimeoutMs` (10 s by default). The
+markers of the channels a connection published to are kept for at most `maxChannels` (1000).
+
+**What it brings.**
+
+- A flood degrades into dropped signals, which pub/sub allows, instead of a crashed pod.
+- The drops are visible in `pubsub_messages_received_total{result="dropped"}`.
+- A shutdown never hangs on a long backlog.
+
+## Every call has a ceiling
+
+**Situation.** A half-open socket makes a publish or a connect wait forever, and the shutdown with
+it.
+
+**In NestJS.** The client libraries have their own timeouts, each configured differently; the
+framework adds none around them.
+
+**What Leyyo offers.** `callTimeoutMs` (120000 by default, `0` turns it off,
+`PUBSUB_{DRIVER}_CALL_TIMEOUT_MS`) bounds every call of a connection: connecting, a publish,
+starting or resuming a subscriber, a ping, and the close. Past it the call fails with
+`PubsubTimeoutError` (504), which does not mark the connection down.
+
+**What it brings.**
+
+- No call waits forever; the close is given up with one warning, so a pod always stops.
+- A listener that starts after its call timed out is stopped, so nothing runs that the caller
+  believes failed.
+- Library errors arrive as the same classes on every driver: `PubsubUnavailableError` (503),
+  `PubsubQuotaError` (429), `PubsubTimeoutError` (504), `PubsubMessageTooLargeError` (413),
+  `PubsubAuthenticationError` (500).
+
+## Optional connections
+
+**Situation.** Pub/sub is a convenience for a service (it clears caches faster), not a must. When
+Redis is down at start, the service should still start and serve requests.
+
+**In NestJS.** A microservice that cannot connect fails `app.listen()` or
+`startAllMicroservices()`, so the whole start fails; making it optional means catching and
+retrying by hand.
+
+**What Leyyo offers.** A connection marked `.optional()` where it is defined.
+
+```ts
+PubsubNats.create('events').configure(PUBSUB_NATS_CONFIG).optional();
+```
+
+When it cannot open, it is logged once as down and tried again in the background; its publishes
+fail at once with `PubsubUnavailableError`; its subscribers subscribe once it is back.
+
+**What it brings.**
+
+- A missing optional server never stops the start.
+- Fast failures instead of hanging publishes while it is down.
+- The ready report shows it with `required: false` and lists its `@Subscriber` and `@Publisher`
+  classes in `usedBy`, so an operator sees what is degraded.
+- Only an unavailable server marks it down; a quota, a timeout or refused credentials fail that
+  call only.
+
+## Pausing subscribers from the hub, on every pod
+
+**Situation.** A downstream system is in maintenance, or a bad message pattern floods a service.
+The operator wants to stop one subscriber on every pod for a while, without a deploy.
+
+**In NestJS.** There is no runtime control of event handlers; a team adds a feature flag checked in
+every handler, or redeploys.
+
+**What Leyyo offers.** With `HUB_MESSAGING_COMMANDS=pubsub` (`@leyyo/app-hub`), the subscribers take
+the hub's `pubsub.pause-reader` and `pubsub.resume-reader` commands. A command names subscribers by
+`service`, `pod`, `source` (the connection) and `target` (a channel or a pattern).
+
+**What it brings.**
+
+- One command pauses a subscriber on every pod; a pod that starts later takes the pauses that
+  hold, and a subscriber subscribed later starts paused.
+- The new state goes up as `pubsub.endpoint-paused` / `pubsub.endpoint-resumed`, with the reason
+  and who did it.
+- A resume that fails is logged and leaves the subscriber paused for the next resume; the others
+  still resume.
+
+**Why it is shaped this way.** Pub/sub keeps nothing, so a pause unsubscribes: what is published
+while paused is lost for that subscriber, even after the resume. When a pause must not lose
+messages, the work belongs on a broker.
+
+## Channel policies and endpoint reports
+
+**Situation.** Over time nobody knows which services publish to `caches.entry-changed` and which
+listen. A new service starts listening to a channel it should not see, and nobody notices.
+
+**In NestJS.** Patterns are strings in decorators; there is no inventory of who reads or writes
+what, and no check of who may.
+
+**What Leyyo offers.** A channel may be given by its `MessagingPolicy` (from `@leyyo/core`) wherever
+it is given by name, kept by its owner in its types package. Every connection reports its
+endpoints through hooks: declared at subscribe or at bootstrap for every `@Emit`, observed at the
+first message.
+
+```ts
+export const EntryChanged = {
+  target: 'caches.entry-changed',
+  owner: 'cache-service',
+  access: { readers: ['order-service', 'billing-service'] },
+  category: 'cache',
+} as const satisfies MessagingPolicy;
+
+@OnChannel(EntryChanged)
+```
+
+**What it brings.**
+
+- A subscriber, or a declared publisher, outside the policy fails at start
+  (`leyyo.core.messaging.not-allowed`); a publish outside it still goes, with one warning.
+- A registry learns the real map of readers and writers from `pubsub.endpoint-declared` and
+  `pubsub.endpoint-observed`, each sent once per process and endpoint and again every 7 days.
+- Endpoint records carry `isOutsidePolicy`, so drift shows up without breaking production.
+
+## Connection hooks
+
+**Situation.** A platform team wants to know which pub/sub connections each service opens, with
+which settings, without reading every repository, and without seeing any secret.
+
+**In NestJS.** Nothing reports transports; a team would have to log the options itself and take
+care not to log the password.
+
+**What Leyyo offers.** `pubsubs.hook(...)` attaches a hook or a transport that is told when a
+connection opens (`pubsub.opened`) and closes (`pubsub.closed`), at the level of every data source,
+the pub/sub area or one connection.
+
+```ts
+pubsubs.hook({ opened: (e) => registry.add(e), closed: (e) => registry.remove(e) });
+pubsubs.hook(httpHookTransport(client), { digestKey: { id: 'k1', secret } });
+```
+
+**What it brings.**
+
+- The resolved options and where each key came from, with every `@Secret()` field as an
+  HMAC-SHA256 digest (left out without a key): a registry can tell two services use the same
+  password without seeing it.
+- `sharedWith` says when the connection shares a cache or SQL connection.
+- Hooks run after the work and never fail it; nothing is built while none is attached.
+
+## A memory pub/sub and the shared suite for tests
+
+**Situation.** Unit tests of code that publishes or subscribes should not need a Redis. A new
+driver should behave exactly like the others.
+
+**In NestJS.** Tests mock `ClientProxy`; there is no in-memory transport with the same semantics,
+and no shared test suite for transports.
+
+**What Leyyo offers.** `@leyyo/pubsub/testing` has `PubsubMemory`
+(`PubsubMemory.create().configure({}).attach()`), whose `native` keeps every published message, and
+`pubsubSuite`, which every driver runs against a real server when its keys are set.
+
+**What it brings.**
+
+- Tests run the real subscribe, envelope and context code, only without a server.
+- Redis, NATS and PostgreSQL pass the same suite, so switching drivers keeps the behaviour.
+
+## At parity with NestJS
+
+Publishing and receiving events on Redis and NATS (`@nestjs/microservices`), Redis patterns,
+named connections and the open and close with the application lifecycle are available in both.
+Health checks exist in both (`@nestjs/terminus` needs a check written per transport; Leyyo
+registers `pubsub-<name>` for every connection), and metrics need `@willsoto/nestjs-prometheus`
+and hand-written counters in Nest where Leyyo has `pubsub_messages_published_total`,
+`pubsub_messages_received_total` and `pubsub_message_duration_seconds` built in.
