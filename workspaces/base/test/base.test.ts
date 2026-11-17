@@ -88,7 +88,7 @@ describe('[5.2] delivery', () => {
 describe('[5.3] propagation', () => {
   test('[5.3.1] the propagated context fields reach a trusting subscriber, in the baggage header', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant', {
-      tenantId: { type: 'text', propagate: true },
+      tenantId: { type: 'leyyo.core.PlainText', propagate: true },
     });
     const pubsub = await open(undefined, true);
     const seen: (string | undefined)[] = [];
@@ -110,7 +110,7 @@ describe('[5.3] propagation', () => {
   });
   test('[5.3.2] without isBaggageTrusted the baggage header is written but never read', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant2', {
-      tenantId: { type: 'text', propagate: true },
+      tenantId: { type: 'leyyo.core.PlainText', propagate: true },
     });
     const pubsub = await open();
     const seen: (string | undefined)[] = [];

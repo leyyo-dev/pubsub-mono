@@ -27,27 +27,27 @@ export interface PubsubNatsOptions extends PubsubOptions {
 @Config(PUBSUB_NATS_CONFIG, { prefix: 'PUBSUB_NATS', onDemand: true })
 export class PubsubNatsConfig implements PubsubNatsOptions {
   /** `PUBSUB_NATS_SERVERS`: `host:port` of the servers, separated by `;`. */
-  @Field('List<text>') @Sealed() servers!: string[];
+  @Field('List<leyyo.core.PlainText>') @Sealed() servers!: string[];
   /** `PUBSUB_NATS_USER`: the user, with `PUBSUB_NATS_PASSWORD`. */
-  @Field('text | undefined') @Sealed() user: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() user: string | undefined;
   /** `PUBSUB_NATS_PASSWORD`: the password of the user. */
-  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() password: string | undefined;
   /** `PUBSUB_NATS_TOKEN`: a token, instead of a user and a password. */
-  @Field('text | undefined') @Secret() @Sealed() token: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() token: string | undefined;
   /** `PUBSUB_NATS_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
-  @Field('text | undefined') @Sealed() channelPrefix: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() channelPrefix: string | undefined;
   /** `PUBSUB_NATS_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header; off when missing. */
   @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
   /** `PUBSUB_NATS_MAX_PENDING`: messages a subscriber holds before new ones are dropped; 1000 when missing. */
-  @Field('integer | undefined') maxPending: number | undefined;
+  @Field('leyyo.core.Integer | undefined') maxPending: number | undefined;
   /** `PUBSUB_NATS_STOP_TIMEOUT_MS`: how long a stop waits for the messages held; 10000 when missing. */
-  @Field('integer | undefined') stopTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') stopTimeoutMs: number | undefined;
   /** `PUBSUB_NATS_HANDLER_TIMEOUT_MS`: how long a handler may take with one message; 60000 when missing. */
-  @Field('integer | undefined') handlerTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') handlerTimeoutMs: number | undefined;
   /** `PUBSUB_NATS_HANDLER_GRACE_MS`: how long a timed-out handler may take to end; 5 % of the timeout (at least 1000) when missing. */
-  @Field('integer | undefined') handlerGraceMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') handlerGraceMs: number | undefined;
   /** `PUBSUB_NATS_CALL_TIMEOUT_MS`: the longest one call of the connection may take; 120000 when missing, 0 turns it off. */
-  @Field('integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
   /** `PUBSUB_NATS_MAX_CHANNELS`: the most channels the connection keeps a marker for; 1000 when missing. */
-  @Field('integer | undefined') maxChannels: number | undefined;
+  @Field('leyyo.core.Integer | undefined') maxChannels: number | undefined;
 }

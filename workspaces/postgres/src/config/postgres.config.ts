@@ -24,19 +24,19 @@ export interface PubsubPostgresOptions extends SqlPostgresOptions, PubsubOptions
 })
 export class PubsubPostgresConfig extends SqlPostgresConfig implements PubsubPostgresOptions {
   /** `PUBSUB_POSTGRES_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
-  @Field('text | undefined') @Sealed() channelPrefix: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Sealed() channelPrefix: string | undefined;
   /** `PUBSUB_POSTGRES_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header; off when missing. */
   @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
   /** `PUBSUB_POSTGRES_MAX_PENDING`: messages a subscriber holds before new ones are dropped; 1000 when missing. */
-  @Field('integer | undefined') maxPending: number | undefined;
+  @Field('leyyo.core.Integer | undefined') maxPending: number | undefined;
   /** `PUBSUB_POSTGRES_STOP_TIMEOUT_MS`: how long a stop waits for the messages held; 10000 when missing. */
-  @Field('integer | undefined') stopTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') stopTimeoutMs: number | undefined;
   /** `PUBSUB_POSTGRES_HANDLER_TIMEOUT_MS`: how long a handler may take with one message; 60000 when missing. */
-  @Field('integer | undefined') handlerTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') handlerTimeoutMs: number | undefined;
   /** `PUBSUB_POSTGRES_HANDLER_GRACE_MS`: how long a timed-out handler may take to end; 5 % of the timeout (at least 1000) when missing. */
-  @Field('integer | undefined') handlerGraceMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') handlerGraceMs: number | undefined;
   /** `PUBSUB_POSTGRES_CALL_TIMEOUT_MS`: the longest one call of the connection may take; 120000 when missing, 0 turns it off. */
-  @Field('integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
   /** `PUBSUB_POSTGRES_MAX_CHANNELS`: the most channels the connection keeps a marker for; 1000 when missing. */
-  @Field('integer | undefined') maxChannels: number | undefined;
+  @Field('leyyo.core.Integer | undefined') maxChannels: number | undefined;
 }

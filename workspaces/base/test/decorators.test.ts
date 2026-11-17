@@ -28,10 +28,10 @@ import {
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 
 class EntryChanged {
-  @Field('text')
+  @Field('leyyo.core.PlainText')
   key!: string;
 
-  @Field('integer')
+  @Field('leyyo.core.Integer')
   revision!: number;
 }
 
