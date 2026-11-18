@@ -57,6 +57,27 @@ describe('[3.1] setup without a server', () => {
       }),
     );
   });
+
+  test('[3.1.5] the connection pings every 20 s and drops after 2 unanswered pings; .native(...) wins', () => {
+    const optionsOf = (pubsub: PubsubNats): Record<string, unknown> =>
+      (pubsub as unknown as { _connectOptions(): Record<string, unknown> })._connectOptions();
+    const own = optionsOf(
+      PubsubNats.create('pinging')
+        .configure({ servers: ['localhost:1'] })
+        .attach(),
+    );
+    assert.equal(own['pingInterval'], 20_000);
+    assert.equal(own['maxPingOut'], 2);
+    assert.equal(own['maxReconnectAttempts'], -1);
+    const native = optionsOf(
+      PubsubNats.create('tuned')
+        .configure({ servers: ['localhost:1'] })
+        .native({ pingInterval: 5_000, maxPingOut: 3 })
+        .attach(),
+    );
+    assert.equal(native['pingInterval'], 5_000);
+    assert.equal(native['maxPingOut'], 3);
+  });
 });
 
 describe('[3.2] stereotype', () => {

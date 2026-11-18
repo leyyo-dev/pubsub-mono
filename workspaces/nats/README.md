@@ -28,7 +28,7 @@ The NATS driver of the Leyyo pub/sub (core NATS, without JetStream), through the
 (`@nats-io/transport-node`).
 
 ```bash
-npm install @leyyo/core @leyyo/pubsub @leyyo/pubsub-nats
+npm install @leyyo/core @leyyo/util-retry @leyyo/pubsub @leyyo/pubsub-nats
 ```
 
 ```ts

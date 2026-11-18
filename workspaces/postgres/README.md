@@ -30,7 +30,7 @@ The PostgreSQL driver of the Leyyo pub/sub: LISTEN / NOTIFY on a database of `@l
 for services that have PostgreSQL and no Redis. It installs no PostgreSQL client of its own.
 
 ```bash
-npm install @leyyo/core @leyyo/sql @leyyo/sql-postgres @leyyo/pubsub @leyyo/pubsub-postgres
+npm install @leyyo/core @leyyo/util-retry @leyyo/sql @leyyo/sql-postgres @leyyo/pubsub @leyyo/pubsub-postgres
 ```
 
 ```ts

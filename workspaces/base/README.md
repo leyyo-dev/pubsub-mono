@@ -20,7 +20,7 @@ The pub/sub base of the Leyyo platform for Node.js: named connections, channels 
 at-most-once delivery to every subscriber, a memory pub/sub and the shared driver tests.
 
 ```bash
-npm install @leyyo/core @leyyo/cache @leyyo/cache-redis @leyyo/pubsub @leyyo/pubsub-redis
+npm install @leyyo/core @leyyo/util-retry @leyyo/cache @leyyo/cache-redis @leyyo/pubsub @leyyo/pubsub-redis
 ```
 
 ```ts

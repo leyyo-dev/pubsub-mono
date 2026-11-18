@@ -28,7 +28,7 @@ The Redis driver of the Leyyo pub/sub. It builds on `@leyyo/cache-redis` (`dsr.5
 node-redis, its config and its connections; it installs no Redis client of its own.
 
 ```bash
-npm install @leyyo/core @leyyo/cache @leyyo/cache-redis @leyyo/pubsub @leyyo/pubsub-redis
+npm install @leyyo/core @leyyo/util-retry @leyyo/cache @leyyo/cache-redis @leyyo/pubsub @leyyo/pubsub-redis
 ```
 
 ```ts

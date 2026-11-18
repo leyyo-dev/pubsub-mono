@@ -1,6 +1,7 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  logger,
   messagingHookTool,
   messagingPolicyTool,
   sourceHooks,
@@ -315,5 +316,35 @@ describe('[10.3] pause and resume while subscribers start', () => {
     await pubsub.$leyyo.resumeReaders({ source: 'starting' });
     assert.equal(pubsub.running, 1);
     await pubsub.close();
+  });
+
+  test('[10.3.3] a resume that cannot start is tried again in the background until the subscriber listens', async () => {
+    const pubsub = RefusingPubsub.refusing('resume-retry').configure({}).attach();
+    await pubsub.connect();
+    await pubsub.subscribe({ channels: 'orders.order-created', handler: () => Promise.resolve() });
+    await pubsub.$leyyo.pauseReaders({ source: 'resume-retry' });
+    assert.equal(pubsub.running, 0);
+    // The resume and the first try in the background fail.
+    pubsub.failListens = 2;
+    const lines = logger.$testCapture();
+    vi.useFakeTimers();
+    try {
+      await pubsub.$leyyo.resumeReaders({ source: 'resume-retry' });
+      assert.equal(pubsub.running, 0);
+      // No other resume comes: the waits of the tries (about 1 s, then 2 s) start it.
+      await vi.advanceTimersByTimeAsync(5_000);
+      assert.equal(pubsub.running, 1);
+      assert.equal(pubsub.failListens, 0);
+      assert.equal(
+        lines.filter((l) => l.message === 'a paused subscriber could not start again; trying later')
+          .length,
+        2,
+      );
+    } finally {
+      vi.useRealTimers();
+      logger.$testReset();
+    }
+    await pubsub.close();
+    assert.equal(pubsub.running, 0);
   });
 });

@@ -52,6 +52,14 @@ interface Listening {
  */
 const RECONNECT_RETRY = { times: 0, delayMs: 1000, maxDelayMs: 30_000, jitter: 0.2 } as const;
 
+/**
+ * How often the client pings the server, and how many pings may stay unanswered before it drops
+ * the connection and reconnects: a half-open connection is found in about 40 s instead of the
+ * library's 4 to 6 minutes (2 minutes x 2), while publishes on it time out. `.native(...)` wins.
+ */
+const PING_INTERVAL_MS = 20_000;
+const MAX_PING_OUT = 2;
+
 /** The names of the client's errors for refused credentials or a subject the user may not use. */
 const AUTH_NAMES = new Set([
   'AuthorizationError',
@@ -65,10 +73,11 @@ const AUTH_NAMES = new Set([
  * `.configure({ servers: ['localhost:4222'] })` takes the options. Channels are subjects; headers travel as
  * NATS headers.
  *
- * The client reconnects without end (`maxReconnectAttempts: -1`, unless `.native(...)` says
- * otherwise). When the connection closes for good anyway (e.g. its credentials were refused), it
- * is reported down, a new one is opened with a growing wait, and every running subscriber listens
- * on it again; what was published meanwhile is lost (at most once).
+ * The client reconnects without end (`maxReconnectAttempts: -1`) and pings the server every 20 s,
+ * dropping a connection after 2 unanswered pings (`pingInterval`, `maxPingOut`), unless
+ * `.native(...)` says otherwise. When the connection closes for good anyway (e.g. its credentials
+ * were refused), it is reported down, a new one is opened with a growing wait, and every running
+ * subscriber listens on it again; what was published meanwhile is lost (at most once).
  */
 export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   private readonly _library: PubsubNatsNative;
@@ -146,20 +155,32 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
         log.warn(`${key} of .native(...) is overridden by the options`, { pubsub: this.name });
       }
     }
-    const connection = await connect({
+    const connection = await connect(this._connectOptions());
+    this._connection = connection;
+    void connection.closed().then((e) => {
+      this._lost(connection, e);
+    });
+  }
+
+  /**
+   * The options of the connection: the defaults of the connection (reconnects without end, pings
+   * every `PING_INTERVAL_MS`), then `.native(...)`, then the servers and the credentials of the
+   * config.
+   */
+  private _connectOptions(): PubsubNatsNative {
+    const { servers, user, password, token } = this.resolved();
+    return {
       name: systemInfo.serviceName ?? 'leyyo',
       // The library gives up after 10 tries by default; a connection of a service never does.
       maxReconnectAttempts: -1,
+      pingInterval: PING_INTERVAL_MS,
+      maxPingOut: MAX_PING_OUT,
       ...this._library,
       servers: [...servers],
       ...(user === undefined ? {} : { user }),
       ...(password === undefined ? {} : { pass: password }),
       ...(token === undefined ? {} : { token }),
-    });
-    this._connection = connection;
-    void connection.closed().then((e) => {
-      this._lost(connection, e);
-    });
+    };
   }
 
   /**

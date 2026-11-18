@@ -22,6 +22,7 @@ import {
   type MessagingTarget,
   type SourceSettings,
 } from '@leyyo/core';
+import { retryTool } from '@leyyo/util-retry';
 import { ChannelCache } from './channel-cache.ts';
 import type { PubsubAuthenticationError } from './errors/pubsub-authentication.error.ts';
 import type { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
@@ -99,6 +100,9 @@ const LIMITED_OPTIONS = {
 
 /** The longest a call of the connection takes without `callTimeoutMs`. */
 const CALL_TIMEOUT_MS = 120_000;
+
+/** The waits between the tries of a resume that failed: 1 s doubled up to 30 s, spread by ±20 %. */
+const RESUME_RETRY = { times: 0, delayMs: 1000, maxDelayMs: 30_000, jitter: 0.2 } as const;
 
 /** The most channels a connection keeps a marker for without `maxChannels`. */
 const MAX_CHANNELS = 1000;
@@ -301,6 +305,8 @@ interface Running {
   isPaused: boolean;
   /** The message its chain waits for now, while its handler runs within the time limit. */
   turn: Turn | undefined;
+  /** Ends the tries in the background after a resume that failed (`_retryResume`). */
+  resuming?: AbortController | undefined;
 }
 
 /** One message of a subscriber being handled: what its handler's calls run inside. */
@@ -628,6 +634,7 @@ export abstract class PubsubBase<
     this._pubsubEpoch++;
     const running = [...this._running];
     this._running.clear();
+    running.forEach((r) => r.resuming?.abort());
     await Promise.allSettled(running.map((r) => this._stop(r)));
     try {
       await this._disconnectWithin();
@@ -896,6 +903,7 @@ export abstract class PubsubBase<
     return {
       channels: given,
       stop: async () => {
+        running.resuming?.abort();
         if (this._running.delete(running)) {
           await this._stop(running);
         }
@@ -920,10 +928,12 @@ export abstract class PubsubBase<
    */
   private async _pauseReaders(command: MessagingReaderCommand): Promise<void> {
     for (const running of [...this._running]) {
-      if (
-        running.isPaused ||
-        !running.endpoints.some((e) => messagingCommandTool.matches(command, e))
-      ) {
+      if (!running.endpoints.some((e) => messagingCommandTool.matches(command, e))) {
+        continue;
+      }
+      // A pause ends the tries of a failed resume; the next resume begins them again.
+      running.resuming?.abort();
+      if (running.isPaused) {
         continue;
       }
       running.isPaused = true;
@@ -936,38 +946,97 @@ export abstract class PubsubBase<
 
   /**
    * Subscribes again the paused subscriptions the command names, when no other pause holds them.
-   * One that cannot start is logged and stays paused, so a later resume tries again; the others
-   * still resume.
+   * One that cannot start is logged, stays paused and is tried again in the background with a
+   * growing wait (`_retryResume`), so it never stays paused once nothing holds it; the others still
+   * resume.
    */
   private async _resumeReaders(command: MessagingReaderCommand): Promise<void> {
     for (const running of [...this._running]) {
-      if (
-        !running.isPaused ||
-        !running.endpoints.some((e) => messagingCommandTool.matches(command, e)) ||
-        this._pauseOf(running) !== undefined
-      ) {
+      if (!running.endpoints.some((e) => messagingCommandTool.matches(command, e))) {
         continue;
       }
-      running.isPaused = false;
-      let listener: WireListener;
-      try {
-        listener = await running.start();
-      } catch (e) {
-        // Still paused: a later resume tries again.
-        running.isPaused = true;
-        log.error('a paused subscriber could not start again; it stays paused', e, {
+      const result = await this._tryResume(running, command);
+      if (result !== undefined) {
+        log.error('a paused subscriber could not start again; trying later', result, {
           pubsub: this.name,
         });
-        continue;
+        this._retryResume(running, command);
       }
-      // Stopped or paused again meanwhile: the subscription, the connection or a pause came first.
-      if (!this._isWanted(running) || running.listener !== undefined) {
-        await listener.stop();
-        continue;
-      }
-      running.listener = listener;
-      this._tellPaused(running, command, false);
     }
+  }
+
+  /**
+   * One try to subscribe a paused subscription again: `undefined` when it listens or need not (it
+   * is not paused, gone, or a pause holds it), otherwise why it could not start. It stays paused
+   * then.
+   */
+  private async _tryResume(running: Running, command: MessagingReaderCommand): Promise<unknown> {
+    if (!running.isPaused || !this._running.has(running) || this._pauseOf(running) !== undefined) {
+      return undefined;
+    }
+    running.isPaused = false;
+    let listener: WireListener;
+    try {
+      listener = await running.start();
+    } catch (e) {
+      running.isPaused = true;
+      return e ?? new PubsubUnavailableError({ pubsub: this.name, op: 'resume' });
+    }
+    // Stopped or paused again meanwhile: the subscription, the connection or a pause came first.
+    if (!this._isWanted(running) || running.listener !== undefined) {
+      await listener.stop();
+      return undefined;
+    }
+    running.listener = listener;
+    this._tellPaused(running, command, false);
+    return undefined;
+  }
+
+  /**
+   * Tries to subscribe again a subscription whose resume failed, in the background, with the
+   * growing wait of `RESUME_RETRY` (`@leyyo/util-retry`), until it listens, a pause holds it, it is
+   * stopped or the connection closes. Each failure is logged.
+   */
+  private _retryResume(running: Running, command: MessagingReaderCommand): void {
+    if (running.resuming !== undefined && !running.resuming.signal.aborted) {
+      return;
+    }
+    const controller = new AbortController();
+    running.resuming = controller;
+    const signal = controller.signal;
+    // Read anew after every await: the compiler would narrow `signal.aborted`.
+    const isStopped = (): boolean => signal.aborted;
+    void (async () => {
+      for (let failures = 1; !isStopped(); failures++) {
+        await retryTool.wait(retryTool.delayOf(RESUME_RETRY, failures), signal);
+        if (isStopped()) {
+          return;
+        }
+        let result: unknown;
+        try {
+          result = await this._tryResume(running, command);
+        } catch (e) {
+          result = e;
+        }
+        if (result === undefined) {
+          if (!running.isPaused) {
+            log.info('a paused subscriber started again', { pubsub: this.name });
+          }
+          return;
+        }
+        if (isStopped()) {
+          return;
+        }
+        log.warn('a paused subscriber could not start again; trying later', result, {
+          pubsub: this.name,
+          failures,
+        });
+      }
+    })().finally(() => {
+      if (running.resuming === controller) {
+        running.resuming = undefined;
+      }
+    });
   }
 
   /** Whether a subscription still runs and is not paused; read anew after an await. */
