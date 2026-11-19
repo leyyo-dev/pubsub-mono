@@ -20,7 +20,7 @@ import type { PubsubMessage, SubscribeOptions, Subscription } from './base.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubs } from './pool.ts';
 
-const log = logger.named('leyyo.pubsub.subscribers');
+const log = logger.named('leyyo.pubsub.SubscriberPool');
 
 /** A subscriber method of an optional connection that is down, subscribed once it is back. */
 interface WaitingSubscriber {

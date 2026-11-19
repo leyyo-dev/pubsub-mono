@@ -157,6 +157,7 @@ describe('[5.4] invalid messages', () => {
     assert.equal(calls, 0);
     const line = lines.find((l) => l.message === 'a pub/sub message is not JSON');
     testMatch.same(line?.fields, {
+      driver: 'memory',
       channel: 'orders.order-created',
       error: 'SyntaxError',
       sizeBytes: value.length,

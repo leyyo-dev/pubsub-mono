@@ -51,7 +51,7 @@ interface Connections {
   readonly subscriber: RedisClient;
 }
 
-const log = logger.named('leyyo.pubsub.redis');
+const log = logger.named('leyyo.pubsub.PubsubRedis');
 
 /**
  * The start of a Redis reply for a limit of the server: no memory left under `maxmemory` (OOM), the

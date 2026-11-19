@@ -1,6 +1,6 @@
 import { logger } from '@leyyo/core';
 
-const log = logger.named('leyyo.pubsub');
+const log = logger.named('leyyo.pubsub.ChannelCache');
 
 /**
  * What a connection keeps per channel, with a bound (`prd.6.1`): at most `max()` entries, the

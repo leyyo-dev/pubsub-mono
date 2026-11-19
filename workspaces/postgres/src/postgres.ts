@@ -43,7 +43,7 @@ const MAX_PAYLOAD_BYTES = 7999;
  */
 const RETAKE_RETRY = { times: 0, delayMs: 500, maxDelayMs: 30_000, jitter: 0.2 } as const;
 
-const log = logger.named('leyyo.pubsub.postgres');
+const log = logger.named('leyyo.pubsub.PubsubPostgres');
 
 /**
  * SQLSTATEs of a limit of the server: too many connections (53300), configuration limit exceeded

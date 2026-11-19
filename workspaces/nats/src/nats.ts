@@ -37,7 +37,7 @@ export class PubsubNatsSetup extends PubsubSetup<
   PubsubNatsNative
 > {}
 
-const log = logger.named('leyyo.pubsub.nats');
+const log = logger.named('leyyo.pubsub.PubsubNats');
 
 /** A running `listen`: what it listens on and its subscriptions on the current connection. */
 interface Listening {

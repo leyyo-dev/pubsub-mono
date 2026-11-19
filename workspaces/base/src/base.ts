@@ -243,7 +243,7 @@ export type PubsubErrorClass =
   | typeof PubsubTimeoutError
   | typeof PubsubAuthenticationError;
 
-const log = logger.named('leyyo.pubsub');
+const log = logger.named('leyyo.pubsub.PubsubBase');
 
 /** Waits for `work` to settle, at most `ms`; answers whether the time ran out first. */
 const within = async (work: Promise<unknown>, ms: number): Promise<boolean> => {
@@ -478,6 +478,7 @@ export abstract class PubsubBase<
     if (shared !== undefined) {
       log.info('a pub/sub connection shares a connection', {
         pubsub: this.name,
+        driver: this.tech,
         connection: shared.name,
       });
     }
@@ -564,6 +565,7 @@ export abstract class PubsubBase<
       .catch((e: unknown) => {
         log.warn('what a timed-out call made later could not be released', e, {
           pubsub: this.name,
+          driver: this.tech,
           op,
         });
       });
@@ -592,6 +594,7 @@ export abstract class PubsubBase<
         e,
         {
           pubsub: this.name,
+          driver: this.tech,
         },
       );
     }
@@ -840,6 +843,7 @@ export abstract class PubsubBase<
                     running.isOverflowing = true;
                     log.warn('a subscriber holds too many messages; new ones are dropped', {
                       pubsub: this.name,
+                      driver: this.tech,
                       channel: subscribed,
                       maxPending,
                     });
@@ -959,6 +963,7 @@ export abstract class PubsubBase<
       if (result !== undefined) {
         log.error('a paused subscriber could not start again; trying later', result, {
           pubsub: this.name,
+          driver: this.tech,
         });
         this._retryResume(running, command);
       }
@@ -1020,7 +1025,7 @@ export abstract class PubsubBase<
         }
         if (result === undefined) {
           if (!running.isPaused) {
-            log.info('a paused subscriber started again', { pubsub: this.name });
+            log.info('a paused subscriber started again', { pubsub: this.name, driver: this.tech });
           }
           return;
         }
@@ -1029,6 +1034,7 @@ export abstract class PubsubBase<
         }
         log.warn('a paused subscriber could not start again; trying later', result, {
           pubsub: this.name,
+          driver: this.tech,
           failures,
         });
       }
@@ -1162,6 +1168,7 @@ export abstract class PubsubBase<
       running.isDropping = true;
       log.warn('a subscriber stopped before it handled the messages it held; they are dropped', {
         pubsub: this.name,
+        driver: this.tech,
         pending: running.pending,
         waitedMs: timeoutMs,
       });
@@ -1224,6 +1231,7 @@ export abstract class PubsubBase<
     ) {
       log.warn('a pub/sub message with an invalid data-version is dropped', {
         pubsub: this.name,
+        driver: this.tech,
         channel,
         dataVersion: version.slice(0, 32),
       });
@@ -1241,6 +1249,7 @@ export abstract class PubsubBase<
     } catch (e) {
       // The native message of a parse error quotes the payload; only its name and the size go out.
       log.error('a pub/sub message is not JSON', {
+        driver: this.tech,
         channel,
         error: e instanceof Error ? e.name : typeof e,
         sizeBytes: Buffer.byteLength(wire.value),
@@ -1273,7 +1282,7 @@ export abstract class PubsubBase<
       );
     } catch (e) {
       result = 'failed';
-      log.error('a pub/sub message could not be handled', e, { channel });
+      log.error('a pub/sub message could not be handled', e, { driver: this.tech, channel });
     }
     pubsubMetrics.received(this.name, subscribed, result, (performance.now() - startedAt) / 1000);
   }
@@ -1303,7 +1312,7 @@ export abstract class PubsubBase<
       log.error(
         'a timed-out handler did not end within its grace; the subscriber takes the next message while it runs',
         error,
-        { pubsub: this.name, channel, timeoutMs, graceMs },
+        { pubsub: this.name, driver: this.tech, channel, timeoutMs, graceMs },
       );
     }
     throw error;
