@@ -36,7 +36,11 @@ export class PubsubNatsConfig implements PubsubNatsOptions {
   @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() token: string | undefined;
   /** `PUBSUB_NATS_CHANNEL_PREFIX`: a first segment before every channel on the wire. */
   @Field('leyyo.core.PlainText | undefined') @Sealed() channelPrefix: string | undefined;
-  /** `PUBSUB_NATS_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header; off when missing. */
+  /**
+   * `PUBSUB_NATS_IS_BAGGAGE_TRUSTED`: subscribers read the `baggage` header. The connection's own
+   * setting wins; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by
+   * default).
+   */
   @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
   /** `PUBSUB_NATS_MAX_PENDING`: messages a subscriber holds before new ones are dropped; 1000 when missing. */
   @Field('leyyo.core.Integer | undefined') maxPending: number | undefined;

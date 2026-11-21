@@ -40,8 +40,9 @@ export interface PubsubOptions {
   readonly channelPrefix?: string | undefined;
   /**
    * Whether a subscriber takes the context fields of a message's W3C `baggage` header (the fields
-   * marked `propagate`, `propagation` of `@leyyo/core`); off by default, so whoever can publish
-   * cannot set them. Turn it on only for a server inside the platform, where every publisher is a
+   * marked `propagate`, `propagation` of `@leyyo/core`). The connection's own setting wins;
+   * without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default), so whoever
+   * can publish cannot set them. Turn it on only for a server inside the platform, where every publisher is a
    * service of it. The connection writes the header when it publishes either way.
    */
   readonly isBaggageTrusted?: boolean | undefined;
@@ -1260,7 +1261,8 @@ export abstract class PubsubBase<
     const startedAt = performance.now();
     let result: ReceiveResult = 'ok';
     const correlationId = correlation.fromEvent(wire.headers);
-    const isBaggageTrusted = this.resolved().isBaggageTrusted === true;
+    // The connection's own setting, or `undefined` to leave it to `PROPAGATION_TRUSTED_KINDS`.
+    const trusted = this.resolved().isBaggageTrusted;
     try {
       await asl.run(
         'event',
@@ -1272,9 +1274,7 @@ export abstract class PubsubBase<
             attempt: 1,
             ...(wire.messageId === undefined ? {} : { messageId: wire.messageId }),
           });
-          if (isBaggageTrusted) {
-            propagation.fromHeaders(wire.headers);
-          }
+          propagation.fromInbound(wire.headers, { trusted });
           wire.writeCallFields?.();
           return this._timed((signal) => handler({ ...message, signal }), channel);
         },

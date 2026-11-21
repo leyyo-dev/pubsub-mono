@@ -1,6 +1,13 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { asl, defineAslRules, DeveloperError, HandlerTimeoutError, logger } from '@leyyo/core';
+import {
+  asl,
+  config,
+  defineAslRules,
+  DeveloperError,
+  HandlerTimeoutError,
+  logger,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { pubsubEnvelope, pubsubs } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
@@ -129,6 +136,34 @@ describe('[5.3] propagation', () => {
     testMatch.same(seen, [undefined]);
     const [sent] = pubsub.native.get('orders.order-created') ?? [];
     assert.equal(sent?.headers['baggage'], 'test.pubsub.Tenant2.tenantId=%22t-7%22');
+  });
+  test('[5.3.3] without a setting of the connection, PROPAGATION_TRUSTED_KINDS decides by the subscriber kind', async () => {
+    const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.KindTenant', {
+      tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+    });
+    const pubsub = await open();
+    const seen: (string | undefined)[] = [];
+    await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: () => {
+        seen.push(tenant.tenantId);
+        return Promise.resolve();
+      },
+    });
+    try {
+      for (const kinds of ['grpc;event', 'grpc']) {
+        config.$testReset();
+        config.load({ sources: [testTool.source({ PROPAGATION_TRUSTED_KINDS: kinds }, 'env')] });
+        await asl.run('test', async () => {
+          tenant.set('tenantId', 't-7');
+          await pubsub.publish('orders.order-created', { data: 1 });
+        });
+        await pubsub.drain();
+      }
+    } finally {
+      config.$testReset();
+    }
+    testMatch.same(seen, ['t-7', undefined]);
   });
 });
 

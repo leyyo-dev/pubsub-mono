@@ -46,9 +46,9 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   `@leyyo/core`), which the connection always writes; the correlation id travels in
   `correlation-id` (`correlation.toEvent`). A subscriber sets the baggage fields again in its
   context only when the connection trusts it: `isBaggageTrusted: true`
-  (`PUBSUB_{DRIVER}_IS_BAGGAGE_TRUSTED`), off by default, since whoever can publish to a channel
-  could set them otherwise. A server inside the platform, where every publisher is a service of
-  it, turns it on.
+  (`PUBSUB_{DRIVER}_IS_BAGGAGE_TRUSTED`). The connection's own setting wins; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default); subscribers run in the `event` kind
+  (`PROPAGATION_TRUSTED_KINDS=event`). Whoever can publish to a channel could set them otherwise,
+  so only a server inside the platform, where every publisher is a service of it, turns it on.
 - A message that is not JSON is dropped and logged with its channel, the error's name and its size;
   never with the parse error's own text, which quotes the payload.
 - The metrics (`pubsub_messages_received_total`, `pubsub_message_duration_seconds`) label a

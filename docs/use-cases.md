@@ -138,7 +138,7 @@ await pubsub.publish('caches.entry-changed', { data, dataVersion: 2 });
   (`caches.entry-changed`, not `...-v2`). A missing version is 1; a bad one is dropped and counted
   as `invalid`, never handed to the handler.
 - Received baggage enters the context only with `isBaggageTrusted: true`
-  (`PUBSUB_{DRIVER}_IS_BAGGAGE_TRUSTED`), off by default: whoever can publish could set a tenant
+  (`PUBSUB_{DRIVER}_IS_BAGGAGE_TRUSTED`); the connection's own setting wins; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default), subscribers running in the `event` kind: whoever can publish could set a tenant
   otherwise. A server inside the platform turns it on.
 - Redis and NOTIFY carry no headers; the envelope carries them there, so the behaviour is the same
   on every driver.
