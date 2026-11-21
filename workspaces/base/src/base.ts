@@ -7,20 +7,21 @@ import {
   correlation,
   DeveloperError,
   HandlerTimeoutError,
+  type HookSet,
   logger,
   messaging,
   messagingCommandTool,
+  type MessagingEndpointInput,
   messagingHookTool,
+  type MessagingPolicy,
   messagingPolicyTool,
+  type MessagingReaderCommand,
+  type MessagingTarget,
   propagation,
   sourceHookTool,
   sourceSettings,
-  type HookSet,
-  type MessagingEndpointInput,
-  type MessagingPolicy,
-  type MessagingReaderCommand,
-  type MessagingTarget,
   type SourceSettings,
+  timeLimits,
 } from '@leyyo/core';
 import { retryTool } from '@leyyo/util-retry';
 import { ChannelCache } from './channel-cache.ts';
@@ -245,26 +246,6 @@ export type PubsubErrorClass =
   | typeof PubsubAuthenticationError;
 
 const log = logger.named('leyyo.pubsub.PubsubBase');
-
-/** Waits for `work` to settle, at most `ms`; answers whether the time ran out first. */
-const within = async (work: Promise<unknown>, ms: number): Promise<boolean> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work.then(
-        () => false,
-        () => false,
-      ),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => {
-          resolve(true);
-        }, ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
 
 /**
  * The values of options as plain data, to compare them: no class, no `undefined` field and no
@@ -1298,17 +1279,17 @@ export abstract class PubsubBase<
   ): Promise<void> {
     const own = this.resolved();
     const timeoutMs = own.handlerTimeoutMs ?? 60_000;
-    const graceMs = own.handlerGraceMs ?? Math.max(1000, Math.ceil(timeoutMs / 20));
+    const graceMs = own.handlerGraceMs ?? timeLimits.graceOf(timeoutMs);
     const controller = new AbortController();
     // A handler that throws at once fails like one that rejects.
     const running = Promise.resolve().then(() => work(controller.signal));
-    if (!(await within(running, timeoutMs))) {
+    if (!(await timeLimits.outlasts(running, timeoutMs))) {
       // Ended in time: its result, or its failure.
       return running;
     }
     const error = new HandlerTimeoutError({ timeoutMs });
     controller.abort(error);
-    if (await within(running, graceMs)) {
+    if (await timeLimits.outlasts(running, graceMs)) {
       log.error(
         'a timed-out handler did not end within its grace; the subscriber takes the next message while it runs',
         error,

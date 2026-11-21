@@ -1,9 +1,10 @@
 import {
-  connections,
-  Injectable,
+  closing,
   type Connection,
-  OnBootstrap,
+  connections,
   healthChecks,
+  Injectable,
+  OnBootstrap,
   OnShutdown,
   tasks,
 } from '@leyyo/core';
@@ -60,7 +61,12 @@ export class PubsubHost {
   async close(): Promise<void> {
     connections.stop('pubsub');
     await subscribers.stop();
-    await Promise.allSettled(pubsubPool.list().map((c) => c.close()));
+    // One failed close never stops the others, and it is logged, never swallowed.
+    await Promise.all(
+      pubsubPool
+        .list()
+        .map((c) => closing.quietly(() => c.close(), { area: 'pubsub', connection: c.name })),
+    );
   }
 
   /** A non-critical health check per connection, once per process. */
@@ -83,7 +89,7 @@ export class PubsubHost {
    * for it subscribe (not in a task of `leyyo run`).
    */
   private async _probe(pubsub: PubsubBase): Promise<void> {
-    await (pubsub.isConnected ? pubsub.ping() : pubsub.connect());
+    await connections.probe(pubsub);
     // Up before the subscribers subscribe, or their calls would fail at once again.
     connections.find('pubsub', pubsub.name)?.report();
     if (!tasks.isTask) {
