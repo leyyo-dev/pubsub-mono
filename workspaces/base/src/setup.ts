@@ -11,10 +11,9 @@ import {
 } from '@leyyo/core';
 import { PUBSUB_DEFAULT_NAME, type PubsubBase, type PubsubSettings } from './base.ts';
 import type { PubsubHook } from './hooks.ts';
-import { pubsubs, type PubsubPoolImpl } from './pool.ts';
+import { pubsubs } from './pool.ts';
 
 // The pool with the methods the package uses itself.
-const pubsubPool = pubsubs as PubsubPoolImpl;
 
 /**
  * Creates a pub/sub connection from where its settings come from, its name, `.native(...)` and
@@ -76,7 +75,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
       owner: '@leyyo/pubsub',
       skipCreator: true,
     });
-    pubsubPool.track(this);
+    pubsubs.$leyyo.track(this);
   }
 
   /**
@@ -147,7 +146,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
     this._assertOpen();
     attachGuard.check({ kind: 'pub/sub connection', name: this._name, owner: '@leyyo/pubsub' });
     const pubsub = this._build();
-    pubsubPool.add(this, pubsub);
+    pubsubs.$leyyo.add(this, pubsub);
     return pubsub;
   }
 
@@ -160,7 +159,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
       build: () => {
         this._assertOpen();
         const pubsub = this._build();
-        pubsubPool.untrack(this);
+        pubsubs.$leyyo.untrack(this);
         return pubsub;
       },
     };

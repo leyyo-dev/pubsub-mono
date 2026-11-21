@@ -10,12 +10,11 @@ import {
 } from '@leyyo/core';
 import type { PubsubBase } from './base.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
-import { pubsubs, type PubsubPoolImpl } from './pool.ts';
+import { pubsubs } from './pool.ts';
 import { publishers } from './publisher.ts';
 import { subscribers } from './subscriber.ts';
 
 // The pool with the methods the package uses itself.
-const pubsubPool = pubsubs as PubsubPoolImpl;
 
 /**
  * Puts the pub/sub connections into the lifecycle: they open at bootstrap and close at shutdown.
@@ -37,9 +36,9 @@ export class PubsubHost {
    */
   @OnBootstrap()
   async connect(): Promise<void> {
-    pubsubPool.verify();
+    pubsubs.$leyyo.verify();
     await Promise.all(
-      pubsubPool.list().map((p) =>
+      pubsubs.list().map((p) =>
         connections.open({
           area: 'pubsub',
           name: p.name,
@@ -63,7 +62,7 @@ export class PubsubHost {
     await subscribers.stop();
     // One failed close never stops the others, and it is logged, never swallowed.
     await Promise.all(
-      pubsubPool
+      pubsubs
         .list()
         .map((c) => closing.quietly(() => c.close(), { area: 'pubsub', connection: c.name })),
     );
@@ -71,7 +70,7 @@ export class PubsubHost {
 
   /** A non-critical health check per connection, once per process. */
   private _registerChecks(): void {
-    for (const connection of pubsubPool.list()) {
+    for (const connection of pubsubs.list()) {
       const name = `pubsub-${connection.name}`;
       if (!healthChecks.has(name)) {
         healthChecks.register({
