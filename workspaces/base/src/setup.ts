@@ -1,12 +1,13 @@
 import {
   attachGuard,
+  type ConfigClass,
+  type ConfigRef,
   connections,
   DeveloperError,
   HookSet,
-  sourceSettings,
-  type ConfigClass,
-  type ConfigRef,
   type HookTransport,
+  setupChecks,
+  sourceSettings,
   type TransportHookOptions,
 } from '@leyyo/core';
 import { PUBSUB_DEFAULT_NAME, type PubsubBase, type PubsubSettings } from './base.ts';
@@ -35,7 +36,7 @@ export interface PubsubSetupLeyyo<D extends PubsubBase> {
    * Creates the pubsub without adding it to the pool, for a package that owns it: no
    * `attachGuard`, no name in `pubsubs`; the package opens and closes it.
    * @throws {DeveloperError} `leyyo.pubsub.missing-options`, `leyyo.pubsub.no-config`,
-   * `leyyo.pubsub.attached`.
+   * `leyyo.core.setup.attached`.
    */
   build(): D;
 }
@@ -83,7 +84,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
    * read at bootstrap from the environment and the config files: the FQN token
    * (`PUBSUB_NATS_CONFIG`), the config class, or an arrow returning it. A connection named other
    * than `main` reads `<PREFIX>_<NAME>_*` (`PUBSUB_NATS_EVENTS_SERVERS`).
-   * @throws {DeveloperError} `leyyo.pubsub.repeated-option`, `leyyo.pubsub.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   configure(value: O | ConfigRef<C>): this {
     this._assertOpen();
@@ -95,7 +96,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
   /**
    * The library's own options, which no environment variable carries (TLS objects, credentials,
    * timeouts of the client). Leyyo's own settings win over them; the driver says which.
-   * @throws {DeveloperError} `leyyo.pubsub.repeated-option`, `leyyo.pubsub.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   native(options: L): this {
     this._assertOpen();
@@ -109,7 +110,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
    * logged once as down and tried again in the background; its publishes fail at once with
    * `PubsubUnavailableError` until it is back, and its subscribers subscribe once it is back. Every
    * connection is required otherwise.
-   * @throws {DeveloperError} `leyyo.pubsub.repeated-option`, `leyyo.pubsub.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   optional(): this {
     this._assertOpen();
@@ -126,7 +127,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
    * hooks of its own sends only to them, not to those of `pubsubs.hook(...)` or of every data
    * source, unless one of those was attached with `override: true`. Only the application attaches.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
-   * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.pubsub.attached`.
+   * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.core.setup.attached`.
    */
   hook(value: PubsubHook | HookTransport, options?: TransportHookOptions): this {
     this._assertOpen();
@@ -139,7 +140,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
    * Creates the pubsub and adds it to the pool; it opens at bootstrap.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.pubsub.missing-options` without
-   * `.configure(...)`, `leyyo.pubsub.no-config`, `leyyo.pubsub.attached`,
+   * `.configure(...)`, `leyyo.pubsub.no-config`, `leyyo.core.setup.attached`,
    * `leyyo.pubsub.duplicate-name` and the checks of the pubsub.
    */
   attach(): D {
@@ -191,30 +192,10 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
   }
 
   private _assertOnce(value: unknown, method: string): void {
-    if (value !== undefined) {
-      throw new DeveloperError(
-        'leyyo.pubsub.repeated-option',
-        `.${method}() can be called once on a pubsub setup`,
-        {
-          method,
-          hint: `Each setup method sets one group of settings; a second .${method}(...) would silently replace the first.`,
-          fix: `Pass everything in one .${method}(...) call on the "${this._name}" setup; for a second connection create another setup: PubsubRedis.named('other-name').configure(...).`,
-        },
-      );
-    }
+    setupChecks.once(value, method, { area: 'pubsub', name: this._name, className: 'PubsubRedis' });
   }
 
   private _assertOpen(): void {
-    if (this._isUsed) {
-      throw new DeveloperError(
-        'leyyo.pubsub.attached',
-        'This pubsub setup is already attached; create a new one',
-        {
-          name: this._name,
-          hint: 'A setup builds its connection once, at .attach() or at the start; changing it afterwards would not reach the connection.',
-          fix: `Call .configure(...), .native(...) and .hook(...) before .attach() on the "${this._name}" setup; for another connection create a new setup: PubsubRedis.named('other-name').configure(...).`,
-        },
-      );
-    }
+    setupChecks.open(this._isUsed, { area: 'pubsub', name: this._name, className: 'PubsubRedis' });
   }
 }

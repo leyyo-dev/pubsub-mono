@@ -14,7 +14,7 @@ describe('[3.2] setup', () => {
     const setup = PubsubMemory.create('a').configure({ channelPrefix: 'dev' });
     assert.equal(
       testTool.codeOf(() => setup.configure({ channelPrefix: 'prod' })),
-      'leyyo.pubsub.repeated-option',
+      'leyyo.core.setup.repeated-option',
     );
   });
 
