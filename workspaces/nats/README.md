@@ -22,6 +22,15 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 pubsub
+🟩 nats
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/pubsub-nats
 
 The NATS driver of the Leyyo pub/sub (core NATS, without JetStream), through the official client

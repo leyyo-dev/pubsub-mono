@@ -22,6 +22,15 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 pubsub
+🟩 redis
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/pubsub-redis
 
 The Redis driver of the Leyyo pub/sub. It builds on `@leyyo/cache-redis` (`dsr.5`): its

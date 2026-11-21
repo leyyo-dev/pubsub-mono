@@ -20,6 +20,13 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 monorepo
+
+🟦 typescript
+
+🟥 x-monorepo
+
 # @leyyo/pubsub-mono
 
 Pub/sub of the Leyyo platform for Node.js: the pub/sub base and its drivers. A pub/sub connection

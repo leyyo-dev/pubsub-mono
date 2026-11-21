@@ -14,6 +14,15 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 pubsub
+🟩 events
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/pubsub
 
 The pub/sub base of the Leyyo platform for Node.js: named connections, channels and patterns,

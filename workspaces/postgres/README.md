@@ -24,6 +24,15 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 pubsub
+🟩 postgres
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/pubsub-postgres
 
 The PostgreSQL driver of the Leyyo pub/sub: LISTEN / NOTIFY on a database of `@leyyo/sql-postgres`,
