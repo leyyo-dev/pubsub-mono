@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { asl, DeveloperError, messaging } from '@leyyo/core';
 import { PubsubUnavailableError, type PubsubBase, type PubsubMessage } from '@leyyo/pubsub';
 
@@ -14,15 +14,6 @@ export interface PubsubSuiteTarget {
 export type PubsubSuiteFactory = (prefix: string) => Promise<PubsubSuiteTarget>;
 
 /** Waits until the check passes or the time is up. */
-async function until(check: () => boolean, timeoutMs: number): Promise<void> {
-  const end = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > end) {
-      throw new Error('timed out');
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
 
 /**
  * The behaviour every pub/sub driver must have:
@@ -68,7 +59,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
           pubsub.publish(name, { data: { orderId: 1 }, dataVersion: 2, headers: { tenant: 't1' } }),
         { correlationId: 'corr-1' },
       );
-      await until(() => got.length === 1, waitMs);
+      await testTool.until(() => got.length === 1, { timeoutMs: waitMs, intervalMs: 20 });
       testMatch.like(got[0], { channel: name, data: { orderId: 1 }, dataVersion: 2 });
       testMatch.like(got[0]?.headers, { tenant: 't1', 'correlation-id': 'corr-1' });
       testMatch.same(correlations, ['corr-1']);
@@ -98,7 +89,10 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       for (const data of [1, 2, 3]) {
         await pubsub.publish(name, { data });
       }
-      await until(() => a.length === 3 && b.length === 3, waitMs);
+      await testTool.until(() => a.length === 3 && b.length === 3, {
+        timeoutMs: waitMs,
+        intervalMs: 20,
+      });
       testMatch.same(a, [1, 2, 3]);
       testMatch.same(b, [1, 2, 3]);
       await subA.stop();
@@ -125,7 +119,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       await pubsub.publish(channel('orders.order-placed.late'), { data: 2 });
       await pubsub.publish(channel('payments.order-placed'), { data: 3 });
       await pubsub.publish(channel('orders.order-sent'), { data: 4 });
-      await until(() => got.length === 2, waitMs);
+      await testTool.until(() => got.length === 2, { timeoutMs: waitMs, intervalMs: 20 });
       testMatch.same(got, [channel('orders.order-placed'), channel('orders.order-sent')]);
       await sub.stop();
     });
@@ -145,7 +139,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
         },
       });
       await pubsub.publish(name, { data: 1 });
-      await until(() => seen.length === 1, waitMs);
+      await testTool.until(() => seen.length === 1, { timeoutMs: waitMs, intervalMs: 20 });
       testMatch.same(seen, [{ system: pubsub.tech, destination: name, attempt: 1 }]);
       await sub.stop();
     });
@@ -164,7 +158,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       });
       await pubsub.publish(name, { data: 1 });
       await pubsub.publish(name, { data: 2 });
-      await until(() => got.length === 2, waitMs);
+      await testTool.until(() => got.length === 2, { timeoutMs: waitMs, intervalMs: 20 });
       testMatch.same(got, [1, 2]);
       await sub.stop();
     });
@@ -190,7 +184,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       });
       await early.stop();
       await pubsub.publish(name, { data: 'after' });
-      await until(() => live.length === 1, waitMs);
+      await testTool.until(() => live.length === 1, { timeoutMs: waitMs, intervalMs: 20 });
       testMatch.same(live, ['after']);
       testMatch.same(stopped, []);
       await sub.stop();
@@ -241,7 +235,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
         },
       });
       await pubsub.publish(name, { data: 1 });
-      await until(() => finished.length === 1, waitMs);
+      await testTool.until(() => finished.length === 1, { timeoutMs: waitMs, intervalMs: 20 });
       // A stop that waited for itself would end only after stopTimeoutMs (10 s).
       assert.ok((finished[0] ?? Infinity) < 5000);
       await pubsub.publish(name, { data: 2 });
@@ -266,9 +260,9 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
         },
       });
       await pubsub.publish(name, { data: 1 });
-      await until(() => done.length === 1, waitMs);
+      await testTool.until(() => done.length === 1, { timeoutMs: waitMs, intervalMs: 20 });
       await pubsub.publish(name, { data: 2 });
-      await until(() => done.length === 2, waitMs);
+      await testTool.until(() => done.length === 2, { timeoutMs: waitMs, intervalMs: 20 });
       testMatch.same(done, ['drained', 'closed']);
       assert.ok(Date.now() - started < 5000);
       assert.equal(pubsub.isConnected, false);
