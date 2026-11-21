@@ -152,7 +152,10 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     const own = { servers, user, pass: password, token };
     for (const key of ['servers', 'user', 'pass', 'token'] as const) {
       if (own[key] !== undefined && this._library[key] !== undefined) {
-        log.warn(`${key} of .native(...) is overridden by the options`, { pubsub: this.name });
+        log.warn('an option of .native(...) is overridden by the options', {
+          option: key,
+          pubsub: this.name,
+        });
       }
     }
     const connection = await connect(this._connectOptions());
