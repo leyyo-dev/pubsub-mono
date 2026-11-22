@@ -2,6 +2,7 @@ import {
   closing,
   type Connection,
   connections,
+  containerOf,
   healthChecks,
   Injectable,
   OnBootstrap,
@@ -49,9 +50,11 @@ export class PubsubHost {
       ),
     );
     this._registerChecks();
-    publishers.declare();
+    // The handlers of the application this host runs in, not every class of the process.
+    const container = containerOf(this);
+    publishers.declare(container);
     if (!tasks.isTask) {
-      await subscribers.mount();
+      await subscribers.mount({ container });
     }
   }
 

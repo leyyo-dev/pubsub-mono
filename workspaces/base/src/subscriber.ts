@@ -2,6 +2,7 @@ import {
   builtin,
   compileHandler,
   connections,
+  container as globalContainer,
   defineEndpoint,
   defineHost,
   DeveloperError,
@@ -109,7 +110,10 @@ export const OnChannel = onChannelDef.factory(
 
 /** Options of `subscribers.mount`. */
 export interface SubscriberMountOptions extends CompileOptions {
-  /** The subscriber classes; every `@Subscriber` class by default. */
+  /**
+   * The subscriber classes; by default every `@Subscriber` class of `container` (the global one by
+   * default), so an application with its own `classes` mounts only its own.
+   */
   readonly subscribers?: readonly AnyClass[];
 }
 
@@ -141,7 +145,12 @@ class SubscriberPoolImpl implements SubscriberPool {
   private readonly _waiting: WaitingSubscriber[] = [];
 
   async mount(options: SubscriberMountOptions = {}): Promise<void> {
-    const { subscribers = registry.classesBy(subscriberDef), ...compile } = options;
+    const {
+      container = globalContainer,
+      subscribers = container.classesBy(subscriberDef),
+      ...given
+    } = options;
+    const compile = { ...given, container };
     for (const cls of subscribers) {
       this._subscriptions.push(...(await this._subscribe(cls, compile)));
     }

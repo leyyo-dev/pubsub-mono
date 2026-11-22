@@ -1,6 +1,7 @@
 import {
   builtin,
   connections,
+  container as globalContainer,
   defineEndpoint,
   defineHost,
   DeveloperError,
@@ -8,6 +9,7 @@ import {
   registry,
   stereotypes,
   type AnyClass,
+  type Container,
   type IoOptions,
   type MessagingTarget,
   type UniversalDecorator,
@@ -118,14 +120,16 @@ export interface PublisherPool {
    * Declares the channel of every `@Emit` method to its connection, so the central application
    * learns of the publishers at start. `PubsubHost` calls it at bootstrap, after the connections
    * open.
+   * Only the `@Publisher` classes of `container` (the global one by default) are declared, so an
+   * application with its own `classes` declares only its own.
    * @throws {DeveloperError} `leyyo.pubsub.not-found`, `leyyo.core.messaging.not-allowed`.
    */
-  declare(): void;
+  declare(container?: Container): void;
 }
 
 class PublisherPoolImpl implements PublisherPool {
-  declare(): void {
-    for (const cls of registry.classesBy(publisherDef)) {
+  declare(container: Container = globalContainer): void {
+    for (const cls of container.classesBy(publisherDef)) {
       const [host] = registry.decoratorsOf(cls, { def: publisherDef });
       const pubsub = pubsubs.get((host?.options as PublisherOptions | undefined)?.pubsub);
       // The class publishes to the connection (`usedBy` of /infra/ready).
