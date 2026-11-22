@@ -30,8 +30,8 @@ async function open(prefix?: string, isBaggageTrusted?: boolean): Promise<Pubsub
   return pubsub;
 }
 
-describe('[5.1] prefix', () => {
-  test('[5.1.1] the prefix is on the wire, never in the received channel', async () => {
+describe('prefix', () => {
+  test('[pubsub-t34] the prefix is on the wire, never in the received channel', async () => {
     const pubsub = await open('dev');
     const got: string[] = [];
     await pubsub.subscribe({
@@ -48,8 +48,8 @@ describe('[5.1] prefix', () => {
   });
 });
 
-describe('[5.2] delivery', () => {
-  test('[5.2.1] a channel matched by two entries of one subscription comes twice', async () => {
+describe('delivery', () => {
+  test('[pubsub-t35] a channel matched by two entries of one subscription comes twice', async () => {
     const pubsub = await open();
     let count = 0;
     await pubsub.subscribe({
@@ -64,7 +64,7 @@ describe('[5.2] delivery', () => {
     assert.equal(count, 2);
   });
 
-  test('[5.2.2] a failing handler is logged with its channel', async () => {
+  test('[pubsub-t36] a failing handler is logged with its channel', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();
     await pubsub.subscribe({
@@ -76,7 +76,7 @@ describe('[5.2] delivery', () => {
     assert.ok(lines.map((l) => l.message).includes('a pub/sub message could not be handled'));
   });
 
-  test('[5.2.3] close waits for the messages already received', async () => {
+  test('[pubsub-t37] close waits for the messages already received', async () => {
     const pubsub = await open();
     const done: number[] = [];
     await pubsub.subscribe<number>({
@@ -92,8 +92,8 @@ describe('[5.2] delivery', () => {
   });
 });
 
-describe('[5.3] propagation', () => {
-  test('[5.3.1] the propagated context fields reach a trusting subscriber, in the baggage header', async () => {
+describe('propagation', () => {
+  test('[pubsub-t38] the propagated context fields reach a trusting subscriber, in the baggage header', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant', {
       tenantId: { type: 'leyyo.core.PlainText', propagate: true },
     });
@@ -115,7 +115,7 @@ describe('[5.3] propagation', () => {
     const [sent] = pubsub.native.get('orders.order-created') ?? [];
     assert.equal(sent?.headers['baggage'], 'test.pubsub.Tenant.tenantId=%22t-7%22');
   });
-  test('[5.3.2] without isBaggageTrusted the baggage header is written but never read', async () => {
+  test('[pubsub-t39] without isBaggageTrusted the baggage header is written but never read', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant2', {
       tenantId: { type: 'leyyo.core.PlainText', propagate: true },
     });
@@ -137,7 +137,7 @@ describe('[5.3] propagation', () => {
     const [sent] = pubsub.native.get('orders.order-created') ?? [];
     assert.equal(sent?.headers['baggage'], 'test.pubsub.Tenant2.tenantId=%22t-7%22');
   });
-  test('[5.3.3] without a setting of the connection, PROPAGATION_TRUSTED_KINDS decides by the subscriber kind', async () => {
+  test('[pubsub-t40] without a setting of the connection, PROPAGATION_TRUSTED_KINDS decides by the subscriber kind', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.KindTenant', {
       tenantId: { type: 'leyyo.core.PlainText', propagate: true },
     });
@@ -167,8 +167,8 @@ describe('[5.3] propagation', () => {
   });
 });
 
-describe('[5.4] invalid messages', () => {
-  test('[5.4.1] a message that is not JSON is logged with its size, never its payload', async () => {
+describe('invalid messages', () => {
+  test('[pubsub-t41] a message that is not JSON is logged with its size, never its payload', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();
     let calls = 0;
@@ -201,8 +201,8 @@ describe('[5.4] invalid messages', () => {
   });
 });
 
-describe('[5.5] backlog', () => {
-  test('[5.5.1] a subscriber holds at most maxPending messages; more are dropped, logged once', async () => {
+describe('backlog', () => {
+  test('[pubsub-t42] a subscriber holds at most maxPending messages; more are dropped, logged once', async () => {
     const pubsub = PubsubMemory.create().configure({ maxPending: 2 }).attach();
     await pubsub.connect();
     const lines = logger.$testCapture();
@@ -231,7 +231,7 @@ describe('[5.5] backlog', () => {
     await pubsub.close();
   });
 
-  test('[5.5.2] a stop waits for the held messages at most stopTimeoutMs, then drops them', async () => {
+  test('[pubsub-t43] a stop waits for the held messages at most stopTimeoutMs, then drops them', async () => {
     const pubsub = PubsubMemory.create().configure({ stopTimeoutMs: 50 }).attach();
     await pubsub.connect();
     let calls = 0;
@@ -251,7 +251,7 @@ describe('[5.5] backlog', () => {
     assert.equal(calls, 1);
   });
 
-  test('[5.5.3] maxPending and stopTimeoutMs out of their limits are refused', () => {
+  test('[pubsub-t44] maxPending and stopTimeoutMs out of their limits are refused', () => {
     for (const options of [{ maxPending: 0 }, { maxPending: 100_001 }, { stopTimeoutMs: -1 }]) {
       assert.throws(() => PubsubMemory.create().configure(options).attach());
       pubsubs.$testReset();
@@ -259,8 +259,8 @@ describe('[5.5] backlog', () => {
   });
 });
 
-describe('[5.6] envelope', () => {
-  test('[5.6.1] packs headers and value; unpacks only an envelope, and only text header values', () => {
+describe('envelope', () => {
+  test('[pubsub-t45] packs headers and value; unpacks only an envelope, and only text header values', () => {
     const text = pubsubEnvelope.pack({ value: '{"a":1}', headers: { 'data-version': '2' } });
     testMatch.same(pubsubEnvelope.unpack(text), {
       value: '{"a":1}',
@@ -275,12 +275,12 @@ describe('[5.6] envelope', () => {
   });
 });
 
-describe('[5.7] handler timeout', () => {
+describe('handler timeout', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  test('[5.7.1] a handler that ignores its signal is aborted; the next message waits for its grace, then runs', async () => {
+  test('[pubsub-t46] a handler that ignores its signal is aborted; the next message waits for its grace, then runs', async () => {
     vi.useFakeTimers();
     const pubsub = PubsubMemory.create()
       .configure({ handlerTimeoutMs: 1000, handlerGraceMs: 500 })
@@ -314,7 +314,7 @@ describe('[5.7] handler timeout', () => {
     await pubsub.close();
   });
 
-  test('[5.7.2] a handler that honours its signal ends within the grace; the next one starts then', async () => {
+  test('[pubsub-t47] a handler that honours its signal ends within the grace; the next one starts then', async () => {
     vi.useFakeTimers();
     const pubsub = PubsubMemory.create().configure({ handlerTimeoutMs: 1000 }).attach();
     await pubsub.connect();
@@ -345,7 +345,7 @@ describe('[5.7] handler timeout', () => {
     await pubsub.close();
   });
 
-  test('[5.7.3] handlerTimeoutMs and handlerGraceMs out of their limits are refused', () => {
+  test('[pubsub-t48] handlerTimeoutMs and handlerGraceMs out of their limits are refused', () => {
     for (const options of [
       { handlerTimeoutMs: 0 },
       { handlerTimeoutMs: 3_600_001 },
@@ -358,8 +358,8 @@ describe('[5.7] handler timeout', () => {
   });
 });
 
-describe('[5.8] data versions', () => {
-  test('[5.8.1] publish refuses a data version that is not a positive integer', async () => {
+describe('data versions', () => {
+  test('[pubsub-t49] publish refuses a data version that is not a positive integer', async () => {
     const pubsub = await open();
     for (const dataVersion of [0, -1, 1.5, Number.NaN]) {
       await assert.rejects(
@@ -369,7 +369,7 @@ describe('[5.8] data versions', () => {
     }
   });
 
-  test('[5.8.2] a message with an invalid data-version is dropped; a missing one is 1', async () => {
+  test('[pubsub-t50] a message with an invalid data-version is dropped; a missing one is 1', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();
     const got: [unknown, number][] = [];
@@ -407,8 +407,8 @@ describe('[5.8] data versions', () => {
   });
 });
 
-describe('[5.9] channels the connection keeps', () => {
-  test('[5.9.1] maxChannels bounds the publisher markers; publishing to many channels never grows them without end', async () => {
+describe('channels the connection keeps', () => {
+  test('[pubsub-t51] maxChannels bounds the publisher markers; publishing to many channels never grows them without end', async () => {
     const pubsub = PubsubMemory.create('few-channels').configure({ maxChannels: 2 }).attach();
     await pubsub.connect();
     for (const channel of ['devices.reading-a', 'devices.reading-b', 'devices.reading-c']) {
@@ -420,7 +420,7 @@ describe('[5.9] channels the connection keeps', () => {
     await pubsub.close();
   });
 
-  test('[5.9.2] a maxChannels out of its range is refused', () => {
+  test('[pubsub-t52] a maxChannels out of its range is refused', () => {
     for (const maxChannels of [0, 1_000_001, 2.5]) {
       assert.throws(
         () => PubsubMemory.create('bad-channels').configure({ maxChannels }).attach(),

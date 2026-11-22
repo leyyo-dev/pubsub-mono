@@ -20,8 +20,7 @@ export type PubsubSuiteFactory = (prefix: string) => Promise<PubsubSuiteTarget>;
  * `pubsubSuite(2, async (prefix) => ({ pubsub: ..., dispose: ... }), 10_000)`. The suite closes the
  * connection at the end, before `dispose`.
  */
-export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5000): void {
-  const n = String(file);
+export function pubsubSuite(_file: number, create: PubsubSuiteFactory, waitMs = 5000): void {
   const prefix = `t${String(process.pid)}x${String(Date.now())}`;
   const channel = (name: string): string => `${prefix}.${name}`;
   let target: PubsubSuiteTarget | undefined;
@@ -40,8 +39,8 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
     await target.dispose?.();
   });
 
-  describe(`[${n}.1] publish and subscribe`, () => {
-    test(`[${n}.1.1] delivers the data, version, headers and correlation id`, async () => {
+  describe(`publish and subscribe`, () => {
+    test(`[pubsub-t20] delivers the data, version, headers and correlation id`, async () => {
       const name = channel('order-created');
       const got: PubsubMessage<{ orderId: number }>[] = [];
       const correlations: (string | undefined)[] = [];
@@ -67,7 +66,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       await sub.stop();
     });
 
-    test(`[${n}.1.2] every subscriber gets every message, in order`, async () => {
+    test(`[pubsub-t21] every subscriber gets every message, in order`, async () => {
       const name = channel('order-paid');
       const a: number[] = [];
       const b: number[] = [];
@@ -99,7 +98,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       await subB.stop();
     });
 
-    test(`[${n}.1.3] a pattern matches one segment, or is refused without patterns`, async () => {
+    test(`[pubsub-t22] a pattern matches one segment, or is refused without patterns`, async () => {
       if (!pubsub.hasPatterns) {
         await assert.rejects(
           pubsub.subscribe({ channels: `${prefix}.orders.*`, handler: () => Promise.resolve() }),
@@ -124,7 +123,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       await sub.stop();
     });
 
-    test(`[${n}.1.4] writes the messaging fields`, async () => {
+    test(`[pubsub-t23] writes the messaging fields`, async () => {
       const name = channel('order-shipped');
       const seen: Record<string, string | number | undefined>[] = [];
       const sub = await pubsub.subscribe({
@@ -145,8 +144,8 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
     });
   });
 
-  describe(`[${n}.2] at most once`, () => {
-    test(`[${n}.2.1] a failing handler drops its message and gets the next one`, async () => {
+  describe(`at most once`, () => {
+    test(`[pubsub-t24] a failing handler drops its message and gets the next one`, async () => {
       const name = channel('order-failed');
       const got: number[] = [];
       const sub = await pubsub.subscribe<number>({
@@ -163,7 +162,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       await sub.stop();
     });
 
-    test(`[${n}.2.2] nothing is kept: neither for later subscribers nor after a stop`, async () => {
+    test(`[pubsub-t25] nothing is kept: neither for later subscribers nor after a stop`, async () => {
       const name = channel('stock-changed');
       await pubsub.publish(name, { data: 'before' });
       const stopped: string[] = [];
@@ -191,8 +190,8 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
     });
   });
 
-  describe(`[${n}.3] checks`, () => {
-    test(`[${n}.3.1] refuses bad channels and reserved headers`, async () => {
+  describe(`checks`, () => {
+    test(`[pubsub-t26] refuses bad channels and reserved headers`, async () => {
       await assert.rejects(pubsub.publish('Orders.x', { data: 1 }), DeveloperError);
       await assert.rejects(pubsub.publish('orders', { data: 1 }), DeveloperError);
       await assert.rejects(pubsub.publish(channel('*'), { data: 1 }), DeveloperError);
@@ -210,7 +209,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       );
     });
 
-    test(`[${n}.3.2] answers a ping, and fails with PubsubUnavailableError once closed`, async () => {
+    test(`[pubsub-t27] answers a ping, and fails with PubsubUnavailableError once closed`, async () => {
       await pubsub.ping();
       await pubsub.close();
       await assert.rejects(pubsub.ping(), PubsubUnavailableError);
@@ -221,8 +220,8 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
   });
 
   // Before [n.4], which closes the connection of the suite.
-  describe(`[${n}.5] iterate`, () => {
-    test(`[${n}.5.1] yields the messages of its channels in order, until the signal aborts`, async () => {
+  describe(`iterate`, () => {
+    test(`[pubsub-t28] yields the messages of its channels in order, until the signal aborts`, async () => {
       const created = channel('item-created');
       const removed = channel('item-removed');
       const controller = new AbortController();
@@ -250,7 +249,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       ]);
     });
 
-    test(`[${n}.5.2] leaving the loop stops the subscription`, async () => {
+    test(`[pubsub-t29] leaving the loop stops the subscription`, async () => {
       const name = channel('item-moved');
       const events = await pubsub.iterate<number>(name);
       await pubsub.publish(name, { data: 1 });
@@ -265,8 +264,8 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
   });
 
   // Last: it closes the connection of the suite.
-  describe(`[${n}.4] from a handler`, () => {
-    test(`[${n}.4.1] a handler stops its own subscription without waiting for itself`, async () => {
+  describe(`from a handler`, () => {
+    test(`[pubsub-t30] a handler stops its own subscription without waiting for itself`, async () => {
       const name = channel('order-stopped');
       const got: number[] = [];
       const finished: number[] = [];
@@ -288,7 +287,7 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       testMatch.same(got, [1]);
     });
 
-    test(`[${n}.4.2] a handler drains and closes its own connection without waiting for itself`, async () => {
+    test(`[pubsub-t31] a handler drains and closes its own connection without waiting for itself`, async () => {
       const name = channel('order-closing');
       const done: string[] = [];
       const started = Date.now();

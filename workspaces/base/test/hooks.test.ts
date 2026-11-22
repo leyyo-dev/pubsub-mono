@@ -61,8 +61,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('[10.1] hooks of the pub/sub connections', () => {
-  test('[10.1.1] a hook object gets opened and closed with the fields of the connection', async () => {
+describe('hooks of the pub/sub connections', () => {
+  test('[pubsub-t73] a hook object gets opened and closed with the fields of the connection', async () => {
     const opened: SourceOpened[] = [];
     const closed: SourceClosed[] = [];
     const hook: PubsubHook = {
@@ -98,7 +98,7 @@ describe('[10.1] hooks of the pub/sub connections', () => {
     assert.ok(!Number.isNaN(Date.parse(closed[0]?.closedAt ?? '')));
   });
 
-  test('[10.1.6] a connection that shares a root connection names it in sharedWith', async () => {
+  test('[pubsub-t74] a connection that shares a root connection names it in sharedWith', async () => {
     const opened: SourceOpened[] = [];
     pubsubs.hook({ opened: (e) => void opened.push(e) });
     const root: PubsubRoot = {
@@ -122,8 +122,8 @@ describe('[10.1] hooks of the pub/sub connections', () => {
   });
 });
 
-describe('[10.2] endpoints', () => {
-  test('[10.2.1] a subscriber declares its channels and patterns and is observed at its first message; a publisher at its first publish', async () => {
+describe('endpoints', () => {
+  test('[pubsub-t75] a subscriber declares its channels and patterns and is observed at its first message; a publisher at its first publish', async () => {
     const declared: object[] = [];
     const observed: object[] = [];
     pubsubs.hook({
@@ -174,7 +174,7 @@ describe('[10.2] endpoints', () => {
     messagingHookTool.$testReset();
   });
 
-  test('[10.2.2] a channel or pattern given by its policy: readers and declared publishers outside it are refused, the endpoints carry it', async () => {
+  test('[pubsub-t76] a channel or pattern given by its policy: readers and declared publishers outside it are refused, the endpoints carry it', async () => {
     const declared: object[] = [];
     pubsubs.hook({ endpointDeclared: (e) => void declared.push(e) });
     const self = systemInfo.serviceName ?? 'unknown';
@@ -229,7 +229,7 @@ describe('[10.2] endpoints', () => {
     messagingPolicyTool.$testReset();
   });
 
-  test('[10.2.4] a command of the hub pauses a subscriber and a resume subscribes it again; messages of the pause are lost', async () => {
+  test('[pubsub-t77] a command of the hub pauses a subscriber and a resume subscribes it again; messages of the pause are lost', async () => {
     const changes: string[] = [];
     pubsubs.hook({
       endpointPaused: (e) => void changes.push(`paused ${e.target} ${e.change?.reason ?? ''}`),
@@ -267,8 +267,8 @@ describe('[10.2] endpoints', () => {
   });
 });
 
-describe('[10.3] pause and resume while subscribers start', () => {
-  test('[10.3.1] a resume that cannot start is logged and keeps that subscriber paused; the others still resume', async () => {
+describe('pause and resume while subscribers start', () => {
+  test('[pubsub-t78] a resume that cannot start is logged and keeps that subscriber paused; the others still resume', async () => {
     const pubsub = RefusingPubsub.refusing('resuming').configure({}).attach();
     await pubsub.connect();
     const got: string[] = [];
@@ -296,7 +296,7 @@ describe('[10.3] pause and resume while subscribers start', () => {
     await pubsub.close();
   });
 
-  test('[10.3.2] a pause that comes while a subscriber starts reaches it: the new listener is stopped', async () => {
+  test('[pubsub-t79] a pause that comes while a subscriber starts reaches it: the new listener is stopped', async () => {
     const pubsub = RefusingPubsub.refusing('starting').configure({}).attach();
     await pubsub.connect();
     let open: () => void = () => undefined;
@@ -318,7 +318,7 @@ describe('[10.3] pause and resume while subscribers start', () => {
     await pubsub.close();
   });
 
-  test('[10.3.3] a resume that cannot start is tried again in the background until the subscriber listens', async () => {
+  test('[pubsub-t80] a resume that cannot start is tried again in the background until the subscriber listens', async () => {
     const pubsub = RefusingPubsub.refusing('resume-retry').configure({}).attach();
     await pubsub.connect();
     await pubsub.subscribe({ channels: 'orders.order-created', handler: () => Promise.resolve() });

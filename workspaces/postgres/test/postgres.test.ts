@@ -11,7 +11,7 @@ import { server } from './server.ts';
 // PUBSUB_POSTGRES_PASSWORD; skipped otherwise. Channels of a run carry a prefix of their own.
 const options = server ?? { host: '', database: '', user: '' };
 
-describe.skipIf(server === undefined)('[2] postgres', () => {
+describe.skipIf(server === undefined)('postgres', () => {
   pubsubSuite(2, async (prefix) => {
     const database = SqlPostgres.create(`${prefix}-db`).configure(options).attach();
     await database.connect();
@@ -28,8 +28,8 @@ describe.skipIf(server === undefined)('[2] postgres', () => {
   });
 });
 
-describe.skipIf(server === undefined)('[4.1] postgres listener', () => {
-  test('[4.1.1] a broken listener is taken again and listens on the same channels', async () => {
+describe.skipIf(server === undefined)('postgres listener', () => {
+  test('[pubsub-t110] a broken listener is taken again and listens on the same channels', async () => {
     const prefix = `r${String(process.pid)}x${String(Date.now())}`;
     const channel = `${prefix}.order-created`;
     const database = SqlPostgres.create(`${prefix}-db`).configure(options).attach();
@@ -74,8 +74,8 @@ describe.skipIf(server === undefined)('[4.1] postgres listener', () => {
     }
   }, 30_000);
 
-  test('[4.1.2] an open while the listener is taken again shares that take: one client, each message once', async () => {
-    // The database of [4.1.1] has the same parameters; only one may be attached to share.
+  test('[pubsub-t111] an open while the listener is taken again shares that take: one client, each message once', async () => {
+    // The database of pubsub-t110 has the same parameters; only one may be attached to share.
     sqls.$testReset();
     const prefix = `t${String(process.pid)}x${String(Date.now())}`;
     const channel = `${prefix}.order-created`;

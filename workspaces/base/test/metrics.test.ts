@@ -26,8 +26,8 @@ function measured(
   return { sum: calls.reduce((total, c) => total + c.value, 0), count: calls.length };
 }
 
-describe('[9.1] metrics', () => {
-  test('[9.1.1] published messages are counted by channel, received ones by the subscribed pattern and how their handling ended', async () => {
+describe('metrics', () => {
+  test('[pubsub-t88] published messages are counted by channel, received ones by the subscribed pattern and how their handling ended', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const pubsub = PubsubMemory.create('main').configure({}).attach();
@@ -75,7 +75,7 @@ describe('[9.1] metrics', () => {
     );
     await pubsub.close();
   });
-  test('[9.1.2] channels a pattern matches share its label', async () => {
+  test('[pubsub-t89] channels a pattern matches share its label', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const pubsub = PubsubMemory.create('main').configure({}).attach();

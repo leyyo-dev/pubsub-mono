@@ -9,6 +9,8 @@ import {
   Input,
   logger,
   messaging,
+  NoInput,
+  Output,
   stereotypes,
   ValidationError,
   type HandlerContext,
@@ -42,13 +44,15 @@ const seen: Record<string, unknown>[] = [];
 class LocalCacheSubscriber {
   @OnChannel('caches.entry-changed')
   @Input(EntryChanged)
+  @Output('undefined')
   changed(data: EntryChanged, ctx: HandlerContext): Promise<void> {
     got.push({ data, message: ctx.get(CHANNEL_MESSAGE), correlationId: asl.correlationId });
     return Promise.resolve();
   }
 
   @OnChannel('settings.*')
-  setting(_data: unknown, ctx: HandlerContext): Promise<void> {
+  @NoInput()
+  setting(_input: undefined, ctx: HandlerContext): Promise<void> {
     seen.push({
       system: messaging.system,
       destination: messaging.destination,
@@ -105,8 +109,8 @@ afterEach(async () => {
   seen.length = 0;
 });
 
-describe('[7.1] subscriber', () => {
-  test('[7.1.1] handles a message with its input, message and correlation id', async () => {
+describe('subscriber', () => {
+  test('[pubsub-t53] handles a message with its input, message and correlation id', async () => {
     const pubsub = await open();
     await subscribers.mount({ subscribers: [LocalCacheSubscriber] });
     await asl.run(
@@ -121,7 +125,7 @@ describe('[7.1] subscriber', () => {
     assert.equal(got[0].correlationId, 'c-1');
   });
 
-  test('[7.1.2] one subscription per method; patterns work', async () => {
+  test('[pubsub-t54] one subscription per method; patterns work', async () => {
     const pubsub = await open();
     await subscribers.mount({ subscribers: [LocalCacheSubscriber] });
     testMatch.same(
@@ -140,7 +144,7 @@ describe('[7.1] subscriber', () => {
     ]);
   });
 
-  test('[7.1.3] data that does not pass its input is logged and dropped', async () => {
+  test('[pubsub-t55] data that does not pass its input is logged and dropped', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();
     await subscribers.mount({ subscribers: [LocalCacheSubscriber] });
@@ -150,17 +154,17 @@ describe('[7.1] subscriber', () => {
     assert.ok(lines.map((l) => l.message).includes('a pub/sub message could not be handled'));
   });
 
-  test('[7.1.4] a subscriber class is a `subscriber` and is injectable', () => {
+  test('[pubsub-t56] a subscriber class is a `subscriber` and is injectable', () => {
     assert.equal(stereotypes.of(LocalCacheSubscriber)?.kind, 'subscriber');
     assert.ok(container.get(LocalCacheSubscriber) instanceof LocalCacheSubscriber);
   });
 
-  test('[7.1.5] a missing connection stops the mount', async () => {
+  test('[pubsub-t57] a missing connection stops the mount', async () => {
     await open();
     await assert.rejects(subscribers.mount({ subscribers: [ElsewhereSubscriber] }), DeveloperError);
   });
 
-  test('[7.1.6] a channel handled by two methods of a class stops the mount', async () => {
+  test('[pubsub-t58] a channel handled by two methods of a class stops the mount', async () => {
     await open();
     await assert.rejects(
       subscribers.mount({ subscribers: [TwiceSubscriber] }),
@@ -169,8 +173,8 @@ describe('[7.1] subscriber', () => {
   });
 });
 
-describe('[7.2] publisher', () => {
-  test('[7.2.1] publishes its data with the version and headers', async () => {
+describe('publisher', () => {
+  test('[pubsub-t59] publishes its data with the version and headers', async () => {
     const pubsub = await open();
     await container
       .get(LocalCachePublisher)
@@ -181,7 +185,7 @@ describe('[7.2] publisher', () => {
     assert.equal(sent.headers['tenant'], 't-1');
   });
 
-  test('[7.2.2] data that does not pass its input is not sent', async () => {
+  test('[pubsub-t60] data that does not pass its input is not sent', async () => {
     const pubsub = await open();
     await assert.rejects(
       container
@@ -192,11 +196,11 @@ describe('[7.2] publisher', () => {
     assert.equal(pubsub.native.get('caches.entry-changed'), undefined);
   });
 
-  test('[7.2.3] a publisher class is a `publisher`', () => {
+  test('[pubsub-t61] a publisher class is a `publisher`', () => {
     assert.equal(stereotypes.of(LocalCachePublisher)?.kind, 'publisher');
   });
 
-  test('[7.2.4] an @Emit method outside a publisher throws', () => {
+  test('[pubsub-t62] an @Emit method outside a publisher throws', () => {
     assert.throws(() => emitted(), DeveloperError);
   });
 });

@@ -8,7 +8,7 @@ import { PubsubNats } from '@leyyo/pubsub-nats';
 // skipped otherwise. Subjects of a run carry a prefix of their own.
 const servers = testTool.envOf('PUBSUB_NATS')['servers'];
 
-describe.skipIf(servers === undefined)('[2] nats', () => {
+describe.skipIf(servers === undefined)('nats', () => {
   pubsubSuite(2, async (prefix) => {
     const pubsub = PubsubNats.create(prefix)
       .configure({ servers: (servers ?? '').split(';') })
@@ -17,8 +17,8 @@ describe.skipIf(servers === undefined)('[2] nats', () => {
     return { pubsub };
   });
 
-  describe('[2.4] connection', () => {
-    test('[2.4.1] the client reconnects without end; a connection that closed is opened again and its subscribers listen on it', async () => {
+  describe('connection', () => {
+    test('[pubsub-t96] the client reconnects without end; a connection that closed is opened again and its subscribers listen on it', async () => {
       const prefix = `r${String(process.pid)}x${String(Date.now())}`;
       const pubsub = PubsubNats.create(prefix)
         .configure({ servers: (servers ?? '').split(';'), channelPrefix: prefix })

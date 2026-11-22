@@ -27,36 +27,36 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('[3.1] setup without a server', () => {
-  test('[3.1.1] nothing works before connecting', () => {
+describe('setup without a server', () => {
+  test('[pubsub-t112] nothing works before connecting', () => {
     const postgres = PubsubPostgres.create('early').configure(NOWHERE).attach();
     assert.equal(postgres.isConnected, false);
     assert.equal(postgres.hasPatterns, false);
     assert.throws(() => postgres.native, testMatch.error({ code: 'leyyo.pubsub.not-open' }));
   });
 
-  test('[3.1.2] connecting without the keys of the config fails on the config', async () => {
+  test('[pubsub-t113] connecting without the keys of the config fails on the config', async () => {
     config.load({ sources: [testTool.source()] });
     const postgres = PubsubPostgres.create('none').configure(PUBSUB_POSTGRES_CONFIG).attach();
     await assert.rejects(postgres.connect(), ConfigLoadError);
   });
 
-  test('[3.1.3] closing a connection that never opened does nothing', async () => {
+  test('[pubsub-t114] closing a connection that never opened does nothing', async () => {
     const postgres = PubsubPostgres.create('idle').configure(NOWHERE).attach();
     await assert.doesNotReject(postgres.close());
   });
 });
 
-describe('[3.2] stereotype', () => {
-  test('[3.2.1] an attached PostgreSQL connection is a `pubsub:postgres`', () => {
+describe('stereotype', () => {
+  test('[pubsub-t115] an attached PostgreSQL connection is a `pubsub:postgres`', () => {
     const postgres = PubsubPostgres.create('typed').configure(NOWHERE).attach();
     assert.equal(stereotypes.of(postgres)?.kind, 'pubsub');
     assert.equal(stereotypes.of(postgres)?.sub, 'postgres');
   });
 });
 
-describe('[3.4] config and sharing (dsr.5)', () => {
-  test('[3.4.1] the config falls back to SQL_POSTGRES_*, except the secret password', () => {
+describe('config and sharing (dsr.5)', () => {
+  test('[pubsub-t116] the config falls back to SQL_POSTGRES_*, except the secret password', () => {
     vi.stubEnv('SQL_POSTGRES_HOST', 'db');
     vi.stubEnv('SQL_POSTGRES_DATABASE', 'app');
     vi.stubEnv('SQL_POSTGRES_USER', 'app');
@@ -80,7 +80,7 @@ describe('[3.4] config and sharing (dsr.5)', () => {
     assert.equal(options.password, undefined);
   });
 
-  test('[3.4.2] an attached PostgreSQL connection with the same parameters is shared', async () => {
+  test('[pubsub-t117] an attached PostgreSQL connection with the same parameters is shared', async () => {
     const root = SqlPostgres.create('app').configure(NOWHERE).attach();
     const opened = vi.spyOn(root, 'connect').mockResolvedValue();
     const postgres = PubsubPostgres.create()
@@ -92,7 +92,7 @@ describe('[3.4] config and sharing (dsr.5)', () => {
     assert.equal(opened.mock.calls.length, 1);
   });
 
-  test('[3.4.3] several matching connections stop the start', async () => {
+  test('[pubsub-t118] several matching connections stop the start', async () => {
     SqlPostgres.create('one').configure(NOWHERE).attach();
     SqlPostgres.create('two').configure(NOWHERE).attach();
     const postgres = PubsubPostgres.create().configure(NOWHERE).attach();
@@ -105,8 +105,8 @@ describe('[3.4] config and sharing (dsr.5)', () => {
   });
 });
 
-describe('[3.5] sealed fields', () => {
-  test('[3.5.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[pubsub-t119] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(PubsubPostgresConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -119,8 +119,8 @@ describe('[3.5] sealed fields', () => {
   });
 });
 
-describe('[3.6] failures of the server', () => {
-  test('[3.6.1] a limit of the server and a timed-out statement fail the call only, by SQLSTATE', () => {
+describe('failures of the server', () => {
+  test('[pubsub-t120] a limit of the server and a timed-out statement fail the call only, by SQLSTATE', () => {
     const pubsub = PubsubPostgres.create('limits').configure(NOWHERE).attach();
     const map = (e: unknown, op = 'publish'): unknown =>
       (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
@@ -134,8 +134,8 @@ describe('[3.6] failures of the server', () => {
   });
 });
 
-describe('[3.7] refused credentials', () => {
-  test('[3.7.1] SQLSTATE 28000, 28P01 and 42501 are PubsubAuthenticationError and fail the call only', () => {
+describe('refused credentials', () => {
+  test('[pubsub-t121] SQLSTATE 28000, 28P01 and 42501 are PubsubAuthenticationError and fail the call only', () => {
     const pubsub = PubsubPostgres.create('refused').configure(NOWHERE).attach();
     const map = (e: unknown, op = 'publish'): unknown =>
       (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
@@ -148,8 +148,8 @@ describe('[3.7] refused credentials', () => {
   });
 });
 
-describe('[3.8] a listening client taken again during a LISTEN', () => {
-  test('[3.8.1] a channel LISTENed while the client was taken again is LISTENed on the new client too', async () => {
+describe('a listening client taken again during a LISTEN', () => {
+  test('[pubsub-t122] a channel LISTENed while the client was taken again is LISTENed on the new client too', async () => {
     const pubsub = PubsubPostgres.create('retaken').configure(NOWHERE).attach();
     const queries: string[] = [];
     const inner = pubsub as unknown as {

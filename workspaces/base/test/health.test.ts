@@ -4,7 +4,9 @@ import {
   config,
   connections,
   DeveloperError,
+  Input,
   logger,
+  Output,
   ServiceUnavailableError,
   tasks,
   testResets,
@@ -37,16 +39,18 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[8.1] health checks', () => {
+describe('health checks', () => {
   // Last: its subscriber and publisher stay in the registry, bound to the connection `events`.
-  test('[8.1.3] an optional connection that cannot open lets the start go on, fails fast, comes back and subscribes its subscribers', async () => {
+  test('[pubsub-t63] an optional connection that cannot open lets the start go on, fails fast, comes back and subscribes its subscribers', async () => {
     vi.useFakeTimers();
     config.load({ sources: [testTool.source()] });
     const got: unknown[] = [];
     @Subscriber({ pubsub: 'events' })
     class PriceSubscriber {
       @OnChannel('prices.price-changed')
-      changed(data: unknown): Promise<void> {
+      @Input('leyyo.core.Integer')
+      @Output('undefined')
+      changed(data: number): Promise<void> {
         got.push(data);
         return Promise.resolve();
       }
@@ -84,15 +88,17 @@ describe('[8.1] health checks', () => {
   });
 });
 
-describe('[8.2] tasks of leyyo run', () => {
-  // After [8.1.3]: its subscriber and publisher stay in the registry, bound to the connection `events`.
-  test('[8.2.1] a task run opens the connection and declares the publishers but subscribes no subscriber', async () => {
+describe('tasks of leyyo run', () => {
+  // After pubsub-t63: its subscriber and publisher stay in the registry, bound to the connection `events`.
+  test('[pubsub-t64] a task run opens the connection and declares the publishers but subscribes no subscriber', async () => {
     config.load({ sources: [testTool.source()] });
     const got: unknown[] = [];
     @Subscriber({ pubsub: 'events' })
     class StockSubscriber {
       @OnChannel('stocks.stock-changed')
-      changed(data: unknown): Promise<void> {
+      @Input('leyyo.core.Integer')
+      @Output('undefined')
+      changed(data: number): Promise<void> {
         got.push(data);
         return Promise.resolve();
       }
@@ -117,9 +123,9 @@ describe('[8.2] tasks of leyyo run', () => {
   });
 });
 
-describe('[8.3] what a failed call tells of the connection', () => {
-  // After [8.2.1]: its subscribers stay in the registry, bound to the connection `events`.
-  test('[8.3.1] a throttled or timed-out publish fails that call only; a failed ping or another error marks the connection down', async () => {
+describe('what a failed call tells of the connection', () => {
+  // After pubsub-t64: its subscribers stay in the registry, bound to the connection `events`.
+  test('[pubsub-t65] a throttled or timed-out publish fails that call only; a failed ping or another error marks the connection down', async () => {
     config.load({ sources: [testTool.source()] });
     const events = RefusingPubsub.refusing('events').configure({}).optional().attach();
     const host = new PubsubHost();
@@ -148,8 +154,8 @@ describe('[8.3] what a failed call tells of the connection', () => {
   });
 });
 
-describe('[8.4] the time limit of a call', () => {
-  test('[8.4.1] a publish past callTimeoutMs fails with PubsubTimeoutError (504); the connection stays up', async () => {
+describe('the time limit of a call', () => {
+  test('[pubsub-t66] a publish past callTimeoutMs fails with PubsubTimeoutError (504); the connection stays up', async () => {
     config.load({ sources: [testTool.source()] });
     const events = RefusingPubsub.refusing('events')
       .configure({ callTimeoutMs: 20 })
@@ -172,7 +178,7 @@ describe('[8.4] the time limit of a call', () => {
     }
   });
 
-  test('[8.4.2] a listener that starts after its call timed out is stopped at once', async () => {
+  test('[pubsub-t67] a listener that starts after its call timed out is stopped at once', async () => {
     const pubsub = RefusingPubsub.refusing('late').configure({ callTimeoutMs: 20 }).attach();
     await pubsub.connect();
     let open: () => void = () => undefined;
@@ -189,7 +195,7 @@ describe('[8.4] the time limit of a call', () => {
     await pubsub.close();
   });
 
-  test('[8.4.3] a ping past callTimeoutMs is PubsubUnavailableError: the server does not answer', async () => {
+  test('[pubsub-t68] a ping past callTimeoutMs is PubsubUnavailableError: the server does not answer', async () => {
     const pubsub = RefusingPubsub.refusing('pinged').configure({ callTimeoutMs: 20 }).attach();
     await pubsub.connect();
     await pubsub.ping();
@@ -199,7 +205,7 @@ describe('[8.4] the time limit of a call', () => {
     await pubsub.close();
   });
 
-  test('[8.4.4] an open past callTimeoutMs fails with PubsubTimeoutError; the open that ends later leaves the connection open', async () => {
+  test('[pubsub-t69] an open past callTimeoutMs fails with PubsubTimeoutError; the open that ends later leaves the connection open', async () => {
     const pubsub = RefusingPubsub.refusing('slow-open').configure({ callTimeoutMs: 20 }).attach();
     let open: () => void = () => undefined;
     pubsub.openGate = new Promise((resolve) => {
@@ -213,7 +219,7 @@ describe('[8.4] the time limit of a call', () => {
     await pubsub.close();
   });
 
-  test('[8.4.5] callTimeoutMs 0 turns the limit off; a value out of its range is refused', async () => {
+  test('[pubsub-t70] callTimeoutMs 0 turns the limit off; a value out of its range is refused', async () => {
     const pubsub = RefusingPubsub.refusing('unbounded').configure({ callTimeoutMs: 0 }).attach();
     await pubsub.connect();
     let open: () => void = () => undefined;
@@ -234,7 +240,7 @@ describe('[8.4] the time limit of a call', () => {
     }
   });
 
-  test('[8.4.6] refused credentials or grants fail the call with PubsubAuthenticationError; the connection stays up', async () => {
+  test('[pubsub-t71] refused credentials or grants fail the call with PubsubAuthenticationError; the connection stays up', async () => {
     config.load({ sources: [testTool.source()] });
     const events = RefusingPubsub.refusing('events').configure({}).optional().attach();
     const host = new PubsubHost();
@@ -252,7 +258,7 @@ describe('[8.4] the time limit of a call', () => {
       await host.close();
     }
   });
-  test('[8.4.7] a close whose connection never closes ends within callTimeoutMs and says so once', async () => {
+  test('[pubsub-t72] a close whose connection never closes ends within callTimeoutMs and says so once', async () => {
     const lines = logger.$testCapture();
     try {
       const pubsub = RefusingPubsub.refusing('stuck-close')

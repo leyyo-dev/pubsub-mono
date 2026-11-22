@@ -57,6 +57,12 @@ export class LocalCachePublisher {
 out messages; that is broker work and lives in broker-mono (`workspaces.md`). Pub/sub keeps only
 what fits "every listener, at most once".
 
+**pubsub-u4** pubsub-t53, pubsub-t54, pubsub-t59, pubsub-t92, pubsub-t126, pubsub-t102, pubsub-t103, pubsub-t115
+
+**pubsub-e138** pubsub-t34, pubsub-t35, pubsub-t36, pubsub-t37, pubsub-t64, pubsub-t33
+
+**pubsub-d139** pubsub-t57, pubsub-t58, pubsub-t60, pubsub-t62, pubsub-t100
+
 ## Pub/sub on PostgreSQL, for services without Redis
 
 **Situation.** A small service has PostgreSQL and nothing else. It needs the same "tell every pod"
@@ -86,6 +92,10 @@ await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } 
 - The limits are explicit: no patterns (refused at subscribe), channels of at most 63 bytes, a
   message under 8000 bytes (`PubsubMessageTooLargeError` otherwise).
 
+**pubsub-u5** pubsub-t116, pubsub-t110
+
+**pubsub-e140** pubsub-t111, pubsub-t122, pubsub-t45
+
 ## Sharing the connection of the cache or the database
 
 **Situation.** A service already connects to Redis for its cache or to PostgreSQL for its data.
@@ -111,6 +121,10 @@ attached root connection with the same parameters is shared instead of opening a
 - A shared Redis set up as a cluster or behind Twemproxy is refused at the start
   (`leyyo.cache.redis.not-single-server`): pub/sub does not span the shards of a cluster, and a
   proxy does not pass it.
+
+**pubsub-u6** pubsub-t127, pubsub-t117, pubsub-t74
+
+**pubsub-d141** pubsub-t128, pubsub-t129, pubsub-t130, pubsub-t118
 
 ## Correlation id, data version and baggage in headers
 
@@ -143,6 +157,12 @@ await pubsub.publish('caches.entry-changed', { data, dataVersion: 2 });
 - Redis and NOTIFY carry no headers; the envelope carries them there, so the behaviour is the same
   on every driver.
 
+**pubsub-u7** pubsub-t53, pubsub-t38
+
+**pubsub-e142** pubsub-t39, pubsub-t40, pubsub-t41, pubsub-t50
+
+**pubsub-d143** pubsub-t49
+
 ## A time limit for every handler, with an abort signal
 
 **Situation.** A handler calls a slow downstream service and hangs. Its subscription handles
@@ -174,6 +194,10 @@ await pubsub.subscribe({
 **Why it is shaped this way.** A promise cannot be cancelled; the signal is the only honest way to
 ask the work to stop, and the grace gives it a moment to clean up.
 
+**pubsub-u8** pubsub-t46, pubsub-t47
+
+**pubsub-d144** pubsub-t48
+
 ## Bounded memory: pending messages and channel markers
 
 **Situation.** A burst of signals arrives faster than a handler can take them. Without a limit, the
@@ -192,6 +216,12 @@ markers of the channels a connection published to are kept for at most `maxChann
 - A flood degrades into dropped signals, which pub/sub allows, instead of a crashed pod.
 - The drops are visible in `pubsub_messages_received_total{result="dropped"}`.
 - A shutdown never hangs on a long backlog.
+
+**pubsub-u9** pubsub-t42, pubsub-t51
+
+**pubsub-e145** pubsub-t43
+
+**pubsub-d146** pubsub-t44, pubsub-t52
 
 ## Every call has a ceiling
 
@@ -214,6 +244,10 @@ starting or resuming a subscriber, a ping, and the close. Past it the call fails
 - Library errors arrive as the same classes on every driver: `PubsubUnavailableError` (503),
   `PubsubQuotaError` (429), `PubsubTimeoutError` (504), `PubsubMessageTooLargeError` (413),
   `PubsubAuthenticationError` (500).
+
+**pubsub-u10** pubsub-t66, pubsub-t69, pubsub-t72
+
+**pubsub-e147** pubsub-t67, pubsub-t68, pubsub-t70, pubsub-t71, pubsub-t136, pubsub-t108, pubsub-t121
 
 ## Optional connections
 
@@ -242,6 +276,10 @@ fail at once with `PubsubUnavailableError`; its subscribers subscribe once it is
 - Only an unavailable server marks it down; a quota, a timeout or refused credentials fail that
   call only.
 
+**pubsub-u11** pubsub-t63
+
+**pubsub-e148** pubsub-t65, pubsub-t107, pubsub-t135, pubsub-t120
+
 ## Pausing subscribers from the hub, on every pod
 
 **Situation.** A downstream system is in maintenance, or a bad message pattern floods a service.
@@ -266,6 +304,10 @@ the hub's `pubsub.pause-reader` and `pubsub.resume-reader` commands. A command n
 **Why it is shaped this way.** Pub/sub keeps nothing, so a pause unsubscribes: what is published
 while paused is lost for that subscriber, even after the resume. When a pause must not lose
 messages, the work belongs on a broker.
+
+**pubsub-u12** pubsub-t77
+
+**pubsub-e149** pubsub-t78, pubsub-t79, pubsub-t80
 
 ## Channel policies and endpoint reports
 
@@ -299,6 +341,10 @@ export const EntryChanged = {
   `pubsub.endpoint-observed`, each sent once per process and endpoint and again every 7 days.
 - Endpoint records carry `isOutsidePolicy`, so drift shows up without breaking production.
 
+**pubsub-u13** pubsub-t75
+
+**pubsub-d150** pubsub-t76
+
 ## Connection hooks
 
 **Situation.** A platform team wants to know which pub/sub connections each service opens, with
@@ -324,6 +370,10 @@ pubsubs.hook(httpHookTransport(client), { digestKey: { id: 'k1', secret } });
 - `sharedWith` says when the connection shares a cache or SQL connection.
 - Hooks run after the work and never fail it; nothing is built while none is attached.
 
+**pubsub-u14** pubsub-t73, pubsub-t74, pubsub-t104
+
+**pubsub-e151** pubsub-t105
+
 ## A memory pub/sub and the shared suite for tests
 
 **Situation.** Unit tests of code that publishes or subscribes should not need a Redis. A new
@@ -341,6 +391,30 @@ and no shared test suite for transports.
 - Tests run the real subscribe, envelope and context code, only without a server.
 - Redis, NATS and PostgreSQL pass the same suite, so switching drivers keeps the behaviour.
 
+**pubsub-u15** pubsub-t93, pubsub-t94
+
+## Connection fields a change while running cannot touch
+
+**Situation.** The config of a running service changes. A new handler timeout should apply to the
+next message; a new server list must not swap the connection under the running subscribers.
+
+**In NestJS.** The transport options are read once at bootstrap; any change needs a restart.
+
+**What Leyyo offers.** Each driver marks its connection fields `@Sealed` (the servers, the URL,
+the channel prefix, the credentials); a change while running never touches them. The tuning
+fields (timeouts, bounds) stay open.
+
+**What it brings.**
+
+- Timeouts and bounds are tuned without a deploy.
+- A wrong value pushed while running cannot cut every pod off its server.
+- A NATS connection that closed is opened again and its subscribers listen on it, without a
+  restart of the pod.
+
+**pubsub-u16** pubsub-t134, pubsub-t106, pubsub-t119
+
+**pubsub-e152** pubsub-t96, pubsub-t101
+
 ## At parity with NestJS
 
 Publishing and receiving events on Redis and NATS (`@nestjs/microservices`), Redis patterns,
@@ -349,6 +423,8 @@ Health checks exist in both (`@nestjs/terminus` needs a check written per transp
 registers `pubsub-<name>` for every connection), and metrics need `@willsoto/nestjs-prometheus`
 and hand-written counters in Nest where Leyyo has `pubsub_messages_published_total`,
 `pubsub_messages_received_total` and `pubsub_message_duration_seconds` built in.
+
+**pubsub-u17** pubsub-t88, pubsub-t89
 
 ## Reading a channel in a loop, for GraphQL subscriptions
 
@@ -381,3 +457,7 @@ async *commentAdded(@Ctx() ctx: GraphqlContext) {
   as `dropped`), never the pod's memory.
 - `leyyo convert nest` turns `pubSub.asyncIterableIterator(...)` into this loop, with no helper
   file in the converted project.
+
+**pubsub-u18** pubsub-t81, pubsub-t82, pubsub-t87
+
+**pubsub-e153** pubsub-t83, pubsub-t84, pubsub-t85, pubsub-t86

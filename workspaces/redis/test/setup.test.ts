@@ -23,36 +23,36 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('[3.1] setup without a server', () => {
-  test('[3.1.1] the client does not exist before connecting', () => {
+describe('setup without a server', () => {
+  test('[pubsub-t123] the client does not exist before connecting', () => {
     const redis = PubsubRedis.create('early').configure({ url: NOWHERE }).attach();
     assert.equal(redis.isConnected, false);
     assert.equal(redis.hasPatterns, true);
     assert.throws(() => redis.native, testMatch.error({ code: 'leyyo.pubsub.not-open' }));
   });
 
-  test('[3.1.2] connecting without the URL of the config fails on the config', async () => {
+  test('[pubsub-t124] connecting without the URL of the config fails on the config', async () => {
     config.load({ sources: [testTool.source()] });
     const redis = PubsubRedis.create('no-url').configure(PUBSUB_REDIS_CONFIG).attach();
     await assert.rejects(redis.connect(), ConfigLoadError);
   });
 
-  test('[3.1.3] closing a connection that never opened does nothing', async () => {
+  test('[pubsub-t125] closing a connection that never opened does nothing', async () => {
     const redis = PubsubRedis.create('idle').configure({ url: NOWHERE }).attach();
     await assert.doesNotReject(redis.close());
   });
 });
 
-describe('[3.2] stereotype', () => {
-  test('[3.2.1] an attached Redis connection is a `pubsub:redis`', () => {
+describe('stereotype', () => {
+  test('[pubsub-t126] an attached Redis connection is a `pubsub:redis`', () => {
     const redis = PubsubRedis.create('typed').configure({ url: NOWHERE }).attach();
     assert.equal(stereotypes.of(redis)?.kind, 'pubsub');
     assert.equal(stereotypes.of(redis)?.sub, 'redis');
   });
 });
 
-describe('[3.4] config and sharing (dsr.5)', () => {
-  test('[3.4.1] the config falls back to CACHE_REDIS_*, except the secret URL', () => {
+describe('config and sharing (dsr.5)', () => {
+  test('[pubsub-t127] the config falls back to CACHE_REDIS_*, except the secret URL', () => {
     vi.stubEnv('CACHE_REDIS_URL', 'redis://cache:6379/0');
     vi.stubEnv('CACHE_REDIS_PREFIX', 'svc');
     vi.stubEnv('PUBSUB_REDIS_URL', 'redis://events:6379/0');
@@ -67,7 +67,7 @@ describe('[3.4] config and sharing (dsr.5)', () => {
     assert.equal(redis.hasPatterns, true);
   });
 
-  test('[3.4.2] several matching cache connections stop the start', async () => {
+  test('[pubsub-t128] several matching cache connections stop the start', async () => {
     CacheRedis.create('one').configure({ url: NOWHERE }).attach();
     CacheRedis.create('two').configure({ url: NOWHERE }).attach();
     const redis = PubsubRedis.create().configure({ url: NOWHERE }).attach();
@@ -77,7 +77,7 @@ describe('[3.4] config and sharing (dsr.5)', () => {
     );
   });
 
-  test('[3.4.3] a shared cache connection set up as a cluster stops the start', async () => {
+  test('[pubsub-t129] a shared cache connection set up as a cluster stops the start', async () => {
     CacheRedis.create('cluster').configure({ url: NOWHERE }).cluster().attach();
     const redis = PubsubRedis.create().configure({ url: NOWHERE }).attach();
     await assert.rejects(
@@ -89,7 +89,7 @@ describe('[3.4] config and sharing (dsr.5)', () => {
     );
   });
 
-  test('[3.4.4] a shared cache connection set up behind a proxy stops the start', async () => {
+  test('[pubsub-t130] a shared cache connection set up behind a proxy stops the start', async () => {
     CacheRedis.create('proxy').configure({ url: NOWHERE }).proxy().attach();
     const redis = PubsubRedis.create().configure({ url: NOWHERE }).attach();
     await assert.rejects(
@@ -108,22 +108,25 @@ const env = testTool.envOf('CACHE_REDIS');
 const clusterUrl = env['clusterUrl'];
 const proxyUrl = env['proxyUrl'];
 
-describe('[3.5] servers that are not a single one', () => {
-  test.skipIf(clusterUrl === undefined)('[3.5.1] a Redis Cluster stops the start', async () => {
-    const redis = PubsubRedis.create()
-      .configure({ url: clusterUrl ?? '' })
-      .attach();
-    await assert.rejects(
-      redis.connect(),
-      testMatch.error({
-        code: 'leyyo.cache.redis.not-single-server',
-        params: { area: 'pubsub', topology: 'cluster' },
-      }),
-    );
-    assert.equal(redis.isConnected, false);
-  });
+describe('servers that are not a single one', () => {
+  test.skipIf(clusterUrl === undefined)(
+    '[pubsub-t131] a Redis Cluster stops the start',
+    async () => {
+      const redis = PubsubRedis.create()
+        .configure({ url: clusterUrl ?? '' })
+        .attach();
+      await assert.rejects(
+        redis.connect(),
+        testMatch.error({
+          code: 'leyyo.cache.redis.not-single-server',
+          params: { area: 'pubsub', topology: 'cluster' },
+        }),
+      );
+      assert.equal(redis.isConnected, false);
+    },
+  );
 
-  test.skipIf(proxyUrl === undefined)('[3.5.2] a proxy stops the start', async () => {
+  test.skipIf(proxyUrl === undefined)('[pubsub-t132] a proxy stops the start', async () => {
     const redis = PubsubRedis.create()
       .configure({ url: proxyUrl ?? '' })
       .attach();
@@ -138,7 +141,7 @@ describe('[3.5] servers that are not a single one', () => {
   });
 
   test.skipIf(clusterUrl === undefined)(
-    '[3.5.3] a shared cache connection on a cluster node, set up without .cluster(), fails its own open and stops the start',
+    '[pubsub-t133] a shared cache connection on a cluster node, set up without .cluster(), fails its own open and stops the start',
     async () => {
       const root = CacheRedis.create('plain')
         .configure({ url: clusterUrl ?? '' })
@@ -163,8 +166,8 @@ describe('[3.5] servers that are not a single one', () => {
   );
 });
 
-describe('[3.6] sealed fields', () => {
-  test('[3.6.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[pubsub-t134] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(PubsubRedisConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -177,8 +180,8 @@ describe('[3.6] sealed fields', () => {
   });
 });
 
-describe('[3.7] failures of the server', () => {
-  test('[3.7.1] a Redis limit and a timed-out command fail the call only', () => {
+describe('failures of the server', () => {
+  test('[pubsub-t135] a Redis limit and a timed-out command fail the call only', () => {
     const pubsub = PubsubRedis.create('limits').configure({ url: NOWHERE }).attach();
     const map = (e: unknown, op = 'publish'): unknown =>
       (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
@@ -193,8 +196,8 @@ describe('[3.7] failures of the server', () => {
   });
 });
 
-describe('[3.8] refused credentials', () => {
-  test('[3.8.1] a NOAUTH, WRONGPASS or NOPERM reply is PubsubAuthenticationError and fails the call only', () => {
+describe('refused credentials', () => {
+  test('[pubsub-t136] a NOAUTH, WRONGPASS or NOPERM reply is PubsubAuthenticationError and fails the call only', () => {
     const pubsub = PubsubRedis.create('refused').configure({ url: NOWHERE }).attach();
     const map = (e: unknown, op = 'publish'): unknown =>
       (pubsub as unknown as { mapError(e: unknown, op: string): unknown }).mapError(e, op);
@@ -208,8 +211,8 @@ describe('[3.8] refused credentials', () => {
   });
 });
 
-describe('[3.9] a subscription that fails half way', () => {
-  test('[3.9.1] a failed pattern subscription leaves the channels it subscribed', async () => {
+describe('a subscription that fails half way', () => {
+  test('[pubsub-t137] a failed pattern subscription leaves the channels it subscribed', async () => {
     const pubsub = PubsubRedis.create('half').configure({ url: NOWHERE }).attach();
     const calls: string[] = [];
     const inner = pubsub as unknown as {

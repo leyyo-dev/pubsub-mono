@@ -26,8 +26,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('[3.1] setup without a server', () => {
-  test('[3.1.1] the connection does not exist before connecting', () => {
+describe('setup without a server', () => {
+  test('[pubsub-t97] the connection does not exist before connecting', () => {
     const nats = PubsubNats.create('early')
       .configure({ servers: ['localhost:1'] })
       .attach();
@@ -35,20 +35,20 @@ describe('[3.1] setup without a server', () => {
     assert.throws(() => nats.native, testMatch.error({ code: 'leyyo.pubsub.not-open' }));
   });
 
-  test('[3.1.2] connecting without the servers of the config fails on the config', async () => {
+  test('[pubsub-t98] connecting without the servers of the config fails on the config', async () => {
     config.load({ sources: [testTool.source()] });
     const nats = PubsubNats.create('no-servers').configure(PUBSUB_NATS_CONFIG).attach();
     await assert.rejects(nats.connect(), ConfigLoadError);
   });
 
-  test('[3.1.3] closing a connection that never opened does nothing', async () => {
+  test('[pubsub-t99] closing a connection that never opened does nothing', async () => {
     const nats = PubsubNats.create('idle')
       .configure({ servers: ['localhost:1'] })
       .attach();
     await assert.doesNotReject(nats.close());
   });
 
-  test('[3.1.4] an empty list of servers is a developer error', async () => {
+  test('[pubsub-t100] an empty list of servers is a developer error', async () => {
     const nats = PubsubNats.create('empty').configure({ servers: [] }).attach();
     await assert.rejects(
       nats.connect(),
@@ -58,7 +58,7 @@ describe('[3.1] setup without a server', () => {
     );
   });
 
-  test('[3.1.5] the connection pings every 20 s and drops after 2 unanswered pings; .native(...) wins', () => {
+  test('[pubsub-t101] the connection pings every 20 s and drops after 2 unanswered pings; .native(...) wins', () => {
     const optionsOf = (pubsub: PubsubNats): Record<string, unknown> =>
       (pubsub as unknown as { _connectOptions(): Record<string, unknown> })._connectOptions();
     const own = optionsOf(
@@ -80,8 +80,8 @@ describe('[3.1] setup without a server', () => {
   });
 });
 
-describe('[3.2] stereotype', () => {
-  test('[3.2.1] an attached NATS connection is a `pubsub:nats`', () => {
+describe('stereotype', () => {
+  test('[pubsub-t102] an attached NATS connection is a `pubsub:nats`', () => {
     const nats = PubsubNats.create('typed')
       .configure({ servers: ['localhost:1'] })
       .attach();
@@ -90,8 +90,8 @@ describe('[3.2] stereotype', () => {
   });
 });
 
-describe('[3.3] config', () => {
-  test('[3.3.1] the main connection reads PUBSUB_NATS_*, another name its own keys', () => {
+describe('config', () => {
+  test('[pubsub-t103] the main connection reads PUBSUB_NATS_*, another name its own keys', () => {
     vi.stubEnv('PUBSUB_NATS_SERVERS', 'a:1;b:2');
     vi.stubEnv('PUBSUB_NATS_EVENTS_SERVERS', 'c:3');
     vi.stubEnv('PUBSUB_NATS_EVENTS_CHANNEL_PREFIX', 'dev');
@@ -103,7 +103,7 @@ describe('[3.3] config', () => {
   });
 });
 
-describe('[3.4] hooks', () => {
+describe('hooks', () => {
   const key = { id: 'k1', secret: 'hook-key' };
   beforeEach(() => {
     // No server: the driver's own open and close are replaced.
@@ -122,7 +122,7 @@ describe('[3.4] hooks', () => {
     vi.unstubAllEnvs();
   });
 
-  test('[3.4.1] the password given in options reaches a hook as a digest, never in clear', async () => {
+  test('[pubsub-t104] the password given in options reaches a hook as a digest, never in clear', async () => {
     const events: SourceOpened[] = [];
     pubsubs.hook({ opened: (e) => void events.push(e) }, { digestKey: key });
     const db = PubsubNats.create()
@@ -142,7 +142,7 @@ describe('[3.4] hooks', () => {
     await db.close();
   });
 
-  test('[3.4.2] a hook without a key leaves the secret out and names it in omitted', async () => {
+  test('[pubsub-t105] a hook without a key leaves the secret out and names it in omitted', async () => {
     const transport = testTool.transport();
     pubsubs.hook(transport);
     const db = PubsubNats.create()
@@ -156,8 +156,8 @@ describe('[3.4] hooks', () => {
   });
 });
 
-describe('[3.5] sealed fields', () => {
-  test('[3.5.1] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
+describe('sealed fields', () => {
+  test('[pubsub-t106] the connection fields are sealed, so a change while running never touches them; tuning fields stay open', () => {
     const sealed = registry
       .decoratorsOf(PubsubNatsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
@@ -166,8 +166,8 @@ describe('[3.5] sealed fields', () => {
   });
 });
 
-describe('[3.6] failures of the server', () => {
-  test('[3.6.1] a timeout of the client fails the call only; a failed ping marks the connection down', () => {
+describe('failures of the server', () => {
+  test('[pubsub-t107] a timeout of the client fails the call only; a failed ping marks the connection down', () => {
     const pubsub = PubsubNats.create('limits')
       .configure({ servers: ['localhost:1'] })
       .attach();
@@ -181,8 +181,8 @@ describe('[3.6] failures of the server', () => {
   });
 });
 
-describe('[3.7] refused credentials', () => {
-  test('[3.7.1] refused credentials or a subject the user may not use are PubsubAuthenticationError and fail the call only', () => {
+describe('refused credentials', () => {
+  test('[pubsub-t108] refused credentials or a subject the user may not use are PubsubAuthenticationError and fail the call only', () => {
     const pubsub = PubsubNats.create('refused')
       .configure({ servers: ['localhost:1'] })
       .attach();
@@ -200,8 +200,8 @@ describe('[3.7] refused credentials', () => {
   });
 });
 
-describe('[3.8] a listener that cannot start', () => {
-  test('[3.8.1] a listener whose flush fails leaves its subscriptions and is never subscribed again', async () => {
+describe('a listener that cannot start', () => {
+  test('[pubsub-t109] a listener whose flush fails leaves its subscriptions and is never subscribed again', async () => {
     const pubsub = PubsubNats.create('unflushed')
       .configure({ servers: ['localhost:1'] })
       .attach();

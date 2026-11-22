@@ -70,8 +70,8 @@ async function start(...classes: AnyClass[]) {
   return { pubsub, lifecycle };
 }
 
-describe('[13.1] handlers of the application', () => {
-  test('[13.1.1] subscribers and publishers loaded but not in the application are never started', async () => {
+describe('handlers of the application', () => {
+  test('[pubsub-t32] subscribers and publishers loaded but not in the application are never started', async () => {
     assert.ok(StraySubscriber.name !== '' && StrayPublisher.name !== '');
     await start(FirstSubscriber);
     testMatch.same(
@@ -80,7 +80,7 @@ describe('[13.1] handlers of the application', () => {
     );
   });
 
-  test('[13.1.2] two applications in one process do not share their subscribers', async () => {
+  test('[pubsub-t33] two applications in one process do not share their subscribers', async () => {
     const first = await start(FirstSubscriber);
     await first.pubsub.publish('scopes.first-seen', { data: {} });
     await testTool.until(() => heard.length === 1);

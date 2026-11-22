@@ -9,7 +9,7 @@ import { PubsubRedis } from '@leyyo/pubsub-redis';
 // of the local docker Redis); skipped otherwise. Channels of a run carry a prefix of their own.
 const url = testTool.envOf('PUBSUB_REDIS')['url'];
 
-describe.skipIf(url === undefined)('[2] redis', () => {
+describe.skipIf(url === undefined)('redis', () => {
   pubsubSuite(2, async (prefix) => {
     const pubsub = PubsubRedis.create(prefix)
       .configure({ url: url ?? '' })
@@ -19,7 +19,7 @@ describe.skipIf(url === undefined)('[2] redis', () => {
   });
 });
 
-describe.skipIf(url === undefined)('[4] redis shared with a cache (dsr.5.5)', () => {
+describe.skipIf(url === undefined)('redis shared with a cache (dsr.5.5)', () => {
   pubsubSuite(4, async (prefix) => {
     const redisCache = CacheRedis.create(`${prefix}-cache`)
       .configure({ url: url ?? '', prefix })

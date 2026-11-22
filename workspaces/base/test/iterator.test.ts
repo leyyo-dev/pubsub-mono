@@ -38,8 +38,8 @@ function counted(infra: RecordingInfra, name: string, labels: MetricLabels): num
     .reduce((total, c) => total + c.value, 0);
 }
 
-describe('[12.1] iterate', () => {
-  test('[12.1.1] yields the messages in order and ends quietly when the signal aborts', async () => {
+describe('iterate', () => {
+  test('[pubsub-t81] yields the messages in order and ends quietly when the signal aborts', async () => {
     const pubsub = await open();
     const controller = new AbortController();
     const events = await pubsub.iterate<number>(['orders.order-created', 'orders.order-paid'], {
@@ -63,7 +63,7 @@ describe('[12.1] iterate', () => {
     await pubsub.close();
   });
 
-  test('[12.1.2] leaving the loop stops the subscription; a waiting loop ends on abort', async () => {
+  test('[pubsub-t82] leaving the loop stops the subscription; a waiting loop ends on abort', async () => {
     const pubsub = await open();
     const events = await pubsub.iterate<number>('orders.order-created');
     await pubsub.publish('orders.order-created', { data: 1 });
@@ -83,7 +83,7 @@ describe('[12.1] iterate', () => {
     await pubsub.close();
   });
 
-  test('[12.1.3] holds at most maxHeld messages; newer ones are dropped, counted and logged once', async () => {
+  test('[pubsub-t83] holds at most maxHeld messages; newer ones are dropped, counted and logged once', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const pubsub = await open(3);
@@ -113,7 +113,7 @@ describe('[12.1] iterate', () => {
     await pubsub.close();
   });
 
-  test('[12.1.4] the close of the connection ends the iteration', async () => {
+  test('[pubsub-t84] the close of the connection ends the iteration', async () => {
     const pubsub = await open();
     const events = await pubsub.iterate('orders.order-created');
     const next = events.next();
@@ -121,7 +121,7 @@ describe('[12.1] iterate', () => {
     testMatch.same(await next, { value: undefined, done: true });
   });
 
-  test('[12.1.5] await using stops it; message.signal aborts when the iteration ends', async () => {
+  test('[pubsub-t85] await using stops it; message.signal aborts when the iteration ends', async () => {
     const pubsub = await open();
     let signal: AbortSignal | undefined;
     {
@@ -137,7 +137,7 @@ describe('[12.1] iterate', () => {
     await pubsub.close();
   });
 
-  test('[12.1.6] an aborted signal ends at once; maxHeld out of its limits is refused', async () => {
+  test('[pubsub-t86] an aborted signal ends at once; maxHeld out of its limits is refused', async () => {
     const pubsub = await open();
     const events = await pubsub.iterate('orders.order-created', { signal: AbortSignal.abort() });
     testMatch.same(await events.next(), { value: undefined, done: true });
@@ -149,7 +149,7 @@ describe('[12.1] iterate', () => {
     await pubsub.close();
   });
 
-  test('[12.1.7] the loop runs in the caller context; the correlation id is in the headers', async () => {
+  test('[pubsub-t87] the loop runs in the caller context; the correlation id is in the headers', async () => {
     const pubsub = await open();
     const events = await pubsub.iterate('orders.order-created');
     await asl.run('test', () => pubsub.publish('orders.order-created', { data: 1 }), {
