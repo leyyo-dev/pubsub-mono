@@ -30,6 +30,7 @@ import type { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
 import { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
+import { type IterateOptions, type PubsubIterator, PubsubIteratorImpl } from './iterator.ts';
 import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
 
 /** The options every pub/sub driver's options extend. */
@@ -289,7 +290,15 @@ interface Running {
   turn: Turn | undefined;
   /** Ends the tries in the background after a resume that failed (`_retryResume`). */
   resuming?: AbortController | undefined;
+  /** Told when it stops or its connection closes: ends the iterator reading it (`iterate`). */
+  readonly onEnd?: (() => void) | undefined;
 }
+
+/**
+ * What a subscriber's handler is inside the base: an iterator's answers its `IteratorOutcome`
+ * (`held`, `dropped`), a subscriber's nothing.
+ */
+type InnerHandler<D> = (message: PubsubMessage<D>, subscribed: string) => Promise<unknown>;
 
 /** One message of a subscriber being handled: what its handler's calls run inside. */
 interface Turn {
@@ -709,6 +718,60 @@ export abstract class PubsubBase<
    * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async subscribe<D>(options: SubscribeOptions<D>): Promise<Subscription> {
+    return this._startSubscriber(options, options.handler);
+  }
+
+  /**
+   * Subscribes to channels and patterns and answers their messages as an async iterator: the
+   * subscription runs once the promise resolves, so no message published after it is missed.
+   * `for await (const message of await pubsub.iterate('caches.entry-changed', { signal }))`. The
+   * iteration ends without an error when `signal` aborts, when the loop leaves, on `stop()` or
+   * `await using`, and when the connection closes; the subscription stops then and the messages
+   * still held are dropped. It holds at most `maxHeld` messages (the connection's `maxPending` by
+   * default); while it holds them, newer ones are dropped and counted as `dropped`. A message is
+   * counted `ok` when the loop takes it. The loop runs in the caller's context, not the message's:
+   * its correlation id is in `message.headers`; `message.signal` aborts when the iteration ends.
+   * @throws {DeveloperError} what `subscribe` throws, and `leyyo.pubsub.invalid-options` for a
+   * `maxHeld` that is not an integer from 1 to 100000.
+   * @throws {PubsubUnavailableError} When the server does not take it.
+   */
+  async iterate<D>(
+    channels: MessagingTarget | readonly MessagingTarget[],
+    options: IterateOptions = {},
+  ): Promise<PubsubIterator<D>> {
+    const [least, most] = LIMITED_OPTIONS.maxPending;
+    const maxHeld = options.maxHeld ?? this.resolved().maxPending ?? 1000;
+    if (!Number.isSafeInteger(maxHeld) || maxHeld < least || maxHeld > most) {
+      throw new DeveloperError(
+        'leyyo.pubsub.invalid-options',
+        `maxHeld is an integer from ${String(least)} to ${String(most)}`,
+        {
+          pubsub: this.name,
+          option: 'maxHeld',
+          value: maxHeld,
+          hint: 'maxHeld bounds the messages an iterator holds while its loop works on an earlier one.',
+          fix: `Give maxHeld as a whole number from ${String(least)} to ${String(most)}, e.g. pubsub.iterate(channels, { signal, maxHeld: 100 }), or leave it out for the maxPending of the connection.`,
+        },
+      );
+    }
+    const iterator = new PubsubIteratorImpl<D>(this.name, this.tech, maxHeld, options.signal);
+    const subscription = await this._startSubscriber<D>(
+      { channels, ...(options.reason === undefined ? {} : { reason: options.reason }) },
+      (message, subscribed) => Promise.resolve(iterator.push(message, subscribed)),
+      () => {
+        iterator.end();
+      },
+    );
+    await iterator.attach(subscription);
+    return iterator;
+  }
+
+  /** Starts a subscriber; `onEnd` is told when it stops or the connection closes. */
+  private async _startSubscriber<D>(
+    options: Omit<SubscribeOptions<D>, 'handler'>,
+    handler: InnerHandler<D>,
+    onEnd?: () => void,
+  ): Promise<Subscription> {
     const targets: readonly MessagingTarget[] = Array.isArray(options.channels)
       ? (options.channels as readonly MessagingTarget[])
       : [options.channels as MessagingTarget];
@@ -792,6 +855,7 @@ export abstract class PubsubBase<
       endpoints,
       isPaused: false,
       turn: undefined,
+      onEnd,
       start: () =>
         this._run(
           'subscribe',
@@ -843,7 +907,7 @@ export abstract class PubsubBase<
                     running.turn = turn;
                     try {
                       await this._turns.run(turn, () =>
-                        this._handle(channel, subscribed, wire, options.handler),
+                        this._handle(channel, subscribed, wire, handler),
                       );
                     } finally {
                       if (running.turn === turn) {
@@ -1124,6 +1188,7 @@ export abstract class PubsubBase<
     // From its own handler the chain holds that handler: waiting for it would wait for itself until
     // `stopTimeoutMs` and drop the messages held. The messages held are still handled after it.
     const isOwn = this._isOwnTurn(running);
+    running.onEnd?.();
     try {
       await running.listener?.stop();
     } finally {
@@ -1203,7 +1268,7 @@ export abstract class PubsubBase<
     channel: string,
     subscribed: string,
     wire: WireMessage,
-    handler: (message: PubsubMessage<D>) => Promise<void>,
+    handler: InnerHandler<D>,
   ): Promise<void> {
     const version = wire.headers['data-version'];
     const dataVersion = version === undefined ? 1 : Number(version);
@@ -1245,7 +1310,7 @@ export abstract class PubsubBase<
     // The connection's own setting, or `undefined` to leave it to `PROPAGATION_TRUSTED_KINDS`.
     const trusted = this.resolved().isBaggageTrusted;
     try {
-      await asl.run(
+      const outcome = await asl.run(
         'event',
         () => {
           messaging.setAll({
@@ -1257,10 +1322,18 @@ export abstract class PubsubBase<
           });
           propagation.fromInbound(wire.headers, { trusted });
           wire.writeCallFields?.();
-          return this._timed((signal) => handler({ ...message, signal }), channel);
+          return this._timed((signal) => handler({ ...message, signal }, subscribed), channel);
         },
         correlationId === undefined ? {} : { correlationId },
       );
+      if (outcome === 'held') {
+        // An iterator holds it; it is counted when the loop takes it or the iteration drops it.
+        return;
+      }
+      if (outcome === 'dropped') {
+        pubsubMetrics.received(this.name, subscribed, 'dropped');
+        return;
+      }
     } catch (e) {
       result = 'failed';
       log.error('a pub/sub message could not be handled', e, { driver: this.tech, channel });
@@ -1273,10 +1346,7 @@ export abstract class PubsubBase<
    * with `HandlerTimeoutError`: its signal is aborted with it, and the failure is answered once the
    * handler ended or `handlerGraceMs` passed; one still running then is logged and left behind.
    */
-  private async _timed(
-    work: (signal: AbortSignal) => Promise<void>,
-    channel: string,
-  ): Promise<void> {
+  private async _timed<T>(work: (signal: AbortSignal) => Promise<T>, channel: string): Promise<T> {
     const own = this.resolved();
     const timeoutMs = own.handlerTimeoutMs ?? 60_000;
     const graceMs = own.handlerGraceMs ?? timeLimits.graceOf(timeoutMs);

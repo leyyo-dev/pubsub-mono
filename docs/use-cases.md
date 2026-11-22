@@ -349,3 +349,35 @@ Health checks exist in both (`@nestjs/terminus` needs a check written per transp
 registers `pubsub-<name>` for every connection), and metrics need `@willsoto/nestjs-prometheus`
 and hand-written counters in Nest where Leyyo has `pubsub_messages_published_total`,
 `pubsub_messages_received_total` and `pubsub_message_duration_seconds` built in.
+
+## Reading a channel in a loop, for GraphQL subscriptions
+
+**Situation.** A GraphQL subscription sends a client every event of a channel while the client is
+connected. The resolver is an async generator: it pulls events in a loop instead of taking them in
+a handler, and must stop listening when the client goes.
+
+**In NestJS.** `graphql-subscriptions` gives `pubSub.asyncIterableIterator(trigger)`; its
+in-memory `PubSub` is for one process only, and `graphql-redis-subscriptions` adds Redis. The
+iterator has no bound: a slow client lets its queue grow.
+
+**What Leyyo offers.** `pubsub.iterate(channels, { signal })` on every driver.
+
+```ts
+async *commentAdded(@Ctx() ctx: GraphqlContext) {
+  for await (const message of await pubsubs.get().iterate<Comment>('comments.comment-added', {
+    signal: ctx.get(GRAPHQL_SIGNAL),
+  })) {
+    yield message.data;
+  }
+}
+```
+
+**What it brings.**
+
+- The same channels, policies, metrics and pauses as a subscriber, on Redis, NATS or PostgreSQL.
+- The subscription stops when the client goes (the signal), the loop leaves or the connection
+  closes; nothing keeps listening behind it.
+- A bound: a client that reads slower than events come loses the newest ones (`maxHeld`, counted
+  as `dropped`), never the pod's memory.
+- `leyyo convert nest` turns `pubSub.asyncIterableIterator(...)` into this loop, with no helper
+  file in the converted project.

@@ -122,6 +122,40 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   reaches it. A resume that cannot start a subscriber is logged; it stays paused for the next
   resume, and the other subscribers still resume.
 
+## Reading channels as an async iterator
+
+`iterate` subscribes to channels and patterns and answers their messages as an async iterator, for
+code that pulls messages instead of taking them in a handler (a GraphQL subscription, a stream to
+a client):
+
+```ts
+const controller = new AbortController();
+await using events = await pubsub.iterate<EntryChanged>('caches.entry-changed', {
+  signal: controller.signal,
+});
+for await (const message of events) {
+  send(message.data);
+}
+```
+
+- The subscription runs once the promise resolves: no message published after it is missed.
+  `channels` takes what `subscribe` takes (a channel, a pattern, a policy or a list of them) and
+  is checked the same way.
+- The iteration ends without an error when `signal` aborts, when the loop leaves (`break`,
+  `return`, a throw), on `events.stop()` or at the end of an `await using` block, and when the
+  connection closes. The subscription stops then; the messages still held are dropped and counted
+  as `dropped`.
+- **A loop that falls behind loses the newest messages, never memory.** The iterator holds at most
+  `maxHeld` messages (1 to 100000; the connection's `maxPending`, 1000, by default). One more is
+  dropped, counted as `dropped` and warned about once per overflow
+  (`an iterator holds too many messages; new ones are dropped`), like a subscriber over its
+  `maxPending`. A message the loop takes is counted as `ok`.
+- The loop runs in the caller's context, not in an `event` context of the message: the
+  publisher's correlation id is in `message.headers['correlation-id']`. `handlerTimeoutMs` does not
+  apply, since the loop is the caller's; `message.signal` aborts when the iteration ends.
+- `reason` goes to the central application like a subscriber's; a pause of the hub pauses the
+  iterator's subscription like any other (the loop waits).
+
 ## Hooks
 
 The application attaches hooks that are told when a connection opens and closes (`docs/hooks.md`

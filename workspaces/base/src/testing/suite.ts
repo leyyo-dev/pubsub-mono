@@ -219,6 +219,51 @@ export function pubsubSuite(file: number, create: PubsubSuiteFactory, waitMs = 5
       assert.equal(pubsub.isConnected, true);
     });
   });
+
+  // Before [n.4], which closes the connection of the suite.
+  describe(`[${n}.5] iterate`, () => {
+    test(`[${n}.5.1] yields the messages of its channels in order, until the signal aborts`, async () => {
+      const created = channel('item-created');
+      const removed = channel('item-removed');
+      const controller = new AbortController();
+      const events = await pubsub.iterate<number>([created, removed], {
+        signal: controller.signal,
+      });
+      await pubsub.publish(created, { data: 1 });
+      await pubsub.publish(removed, { data: 2 });
+      await pubsub.publish(created, { data: 3 });
+      const got: [string, number][] = [];
+      const timer = setTimeout(() => {
+        controller.abort();
+      }, waitMs);
+      for await (const message of events) {
+        got.push([message.channel, message.data]);
+        if (got.length === 3) {
+          controller.abort();
+        }
+      }
+      clearTimeout(timer);
+      testMatch.same(got, [
+        [created, 1],
+        [removed, 2],
+        [created, 3],
+      ]);
+    });
+
+    test(`[${n}.5.2] leaving the loop stops the subscription`, async () => {
+      const name = channel('item-moved');
+      const events = await pubsub.iterate<number>(name);
+      await pubsub.publish(name, { data: 1 });
+      for await (const message of events) {
+        assert.equal(message.data, 1);
+        break;
+      }
+      await pubsub.publish(name, { data: 2 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      testMatch.same(await events.next(), { value: undefined, done: true });
+    });
+  });
+
   // Last: it closes the connection of the suite.
   describe(`[${n}.4] from a handler`, () => {
     test(`[${n}.4.1] a handler stops its own subscription without waiting for itself`, async () => {

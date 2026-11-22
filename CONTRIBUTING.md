@@ -77,6 +77,17 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `AsyncLocalStorage` which subscriber's handler calls and never waits for that subscriber's
   chain, which holds the calling handler (until 2026-11-16 it waited `stopTimeoutMs` and dropped
   the messages held). A call from anywhere else still waits.
+- `PubsubBase.iterate` (2026-11-22, for the subscriptions `leyyo convert nest` writes for
+  leyyo/graphql-mono) is a subscriber whose handler only holds the message in a
+  `PubsubIteratorImpl` (`src/iterator.ts`, not exported) and answers `held` or `dropped`; the base
+  counts `dropped` at once and leaves `held` to the iterator, which counts `ok` when the loop takes
+  a message and `dropped` for those it holds when it ends. The handler never waits, so
+  `maxPending` and `handlerTimeoutMs` never come into play; the iterator's own bound is `maxHeld`.
+  A full iterator drops the newest message, like a subscriber (the user, 2026-11-22: the same rule
+  everywhere, not "drop the oldest"), and an abort ends the loop quietly. It subscribes before it
+  resolves (not lazily on the first `next()`), so nothing published after the `await` is missed. A
+  stop or a close tells the iterator through `onEnd` of the running subscriber, so a waiting loop
+  never hangs on a closed connection.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 
