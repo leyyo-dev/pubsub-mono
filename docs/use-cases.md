@@ -208,7 +208,9 @@ bound, so the backlog lives in the event loop and in memory.
 
 **What Leyyo offers.** Each subscriber holds at most `maxPending` messages (1000 by default,
 `PUBSUB_{DRIVER}_MAX_PENDING`); one more is dropped, counted as `dropped` and warned about once per
-overflow. A stop waits for the held messages at most `stopTimeoutMs` (10 s by default). The
+overflow. A stop aborts the signals of the running handler and of the held messages
+(`PubsubUnavailableError`, `op: 'stop'`) and waits for them at most `stopTimeoutMs` (10 s by
+default); a handler that fails once aborted is counted as `dropped`. The
 markers of the channels a connection published to are kept for at most `maxChannels` (1000).
 
 **What it brings.**
@@ -217,9 +219,9 @@ markers of the channels a connection published to are kept for at most `maxChann
 - The drops are visible in `pubsub_messages_received_total{result="dropped"}`.
 - A shutdown never hangs on a long backlog.
 
-**pubsub-u9** pubsub-t42, pubsub-t51
+**pubsub-u9** pubsub-t42, pubsub-t51, pubsub-t154
 
-**pubsub-e145** pubsub-t43
+**pubsub-e145** pubsub-t43, pubsub-t155, pubsub-t156
 
 **pubsub-d146** pubsub-t44, pubsub-t52
 

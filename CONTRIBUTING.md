@@ -125,6 +125,27 @@ to one of them is made in all four:
   and is tried again in the background with the waits of `@leyyo/util-retry` (1 s doubled up to
   30 s, ±20 %) until it runs, a pause holds it, it stops or the connection closes (2026-11-18), and
   the other readers still resume.
+- A running handler on a stop, a close and a pause (2026-11-24): a stop of a reader (its
+  `stop()`) or a close of the connection aborts the signal of every running handler of it with the
+  area's 503 error, so a shutdown is as short as the handlers allow; the handler that asked for it
+  (it stops its own reader or closes its own connection) keeps its signal and ends by itself. What
+  follows is the area's own:
+  - queue: `QueueWorkerStoppedError`; the stop waits for each handler at most `jobGraceMs`. One
+    that ended by then answers as it ended; one still running fails its try, which is tried again
+    while tries are left. A pause aborts nothing.
+  - broker: `BrokerUnavailableError` (`op: 'stop'`), also on a pause, which stops the consumer. The
+    try is not tried again in the process and never goes to the dead letters: it fails back to the
+    driver and comes again. The stop waits for a handler that ignores its signal up to its timeout.
+    The messages not begun are given back at once: the rest of a batch (SQS, Service Bus), a
+    message waiting for a slot (NATS `nak`), the messages queued behind the one in hand (Pub/Sub
+    `nack`).
+  - pubsub: `PubsubUnavailableError` (`op: 'stop'`), for the running handler and those of the
+    messages held. A failure then is counted `dropped`, not logged as failed; the message is gone
+    (at most once). The stop waits at most `stopTimeoutMs`. A pause aborts nothing.
+  - mqtt: `MqttUnavailableError` (`op: 'stop'`), for the running handler and those of the messages
+    held. A failure then is counted `dropped`, not logged as failed. After a stop the message is
+    acknowledged; after a close it is not, so the server sends it again to the next session. A
+    handler that ignores its signal is waited for up to its time limit. A pause aborts nothing.
 - Errors of the library: Unavailable (503, marks the connection down), Quota (429), Timeout (504),
   a refused message (413), and `PubsubAuthenticationError` (500, refused credentials or grants,
   never marks the connection down), per driver in `errorClassOf`.
