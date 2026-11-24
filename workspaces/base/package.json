@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub",
-  "version": "2.0.17",
+  "version": "2.0.18",
   "description": "The pub/sub base of the Leyyo platform for Node.js: named connections, channels and patterns, at-most-once delivery to every subscriber, and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -10,13 +10,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/pubsub-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/pubsub-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/pubsub-mono/issues"
+    "url": "https://github.com/leyyo-dev/pubsub-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/pubsub-mono.git",
+    "url": "git+https://github.com/leyyo-dev/pubsub-mono.git",
     "directory": "workspaces/base"
   },
   "license": "ISC",

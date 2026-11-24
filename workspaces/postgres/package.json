@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-postgres",
-  "version": "2.0.9",
+  "version": "2.0.10",
   "description": "The PostgreSQL driver of the Leyyo pub/sub: LISTEN / NOTIFY on a database of @leyyo/sql-postgres",
   "keywords": [
     "leyyo",
@@ -10,13 +10,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/pubsub-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/pubsub-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/pubsub-mono/issues"
+    "url": "https://github.com/leyyo-dev/pubsub-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/pubsub-mono.git",
+    "url": "git+https://github.com/leyyo-dev/pubsub-mono.git",
     "directory": "workspaces/postgres"
   },
   "license": "ISC",
