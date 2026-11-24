@@ -9,7 +9,7 @@ import {
   logger,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { pubsubEnvelope, pubsubs } from '@leyyo/pubsub';
+import { pubsubEnvelope, PubsubUnavailableError, pubsubs } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 
 afterEach(() => {
@@ -355,6 +355,111 @@ describe('handler timeout', () => {
       assert.throws(() => PubsubMemory.create().configure(options).attach());
       pubsubs.$testReset();
     }
+  });
+});
+
+describe('stop aborts the handlers', () => {
+  /** A handler that records its signal and ends, rejecting, once the signal aborts. */
+  const honouring =
+    (signals: AbortSignal[]) =>
+    (m: { signal: AbortSignal }): Promise<void> => {
+      signals.push(m.signal);
+      return new Promise<void>((_resolve, reject) => {
+        const end = (): void => {
+          reject(m.signal.reason as Error);
+        };
+        if (m.signal.aborted) {
+          end();
+        } else {
+          m.signal.addEventListener('abort', end, { once: true });
+        }
+      });
+    };
+
+  test("[pubsub-t154] a stop aborts the running handler and those of the messages held (PubsubUnavailableError, op 'stop'); it ends at once, nothing is logged as failed", async () => {
+    const pubsub = PubsubMemory.create()
+      .configure({ handlerTimeoutMs: 60_000, stopTimeoutMs: 10_000 })
+      .attach();
+    await pubsub.connect();
+    const lines = logger.$testCapture();
+    const signals: AbortSignal[] = [];
+    const subscription = await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: honouring(signals),
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.publish('orders.order-created', { data: 2 });
+    await testTool.until(() => signals.length === 1);
+    const startedAt = performance.now();
+    await subscription.stop();
+    assert.ok(performance.now() - startedAt < 1000);
+    assert.equal(signals.length, 2);
+    for (const signal of signals) {
+      assert.equal(signal.aborted, true);
+      assert.ok(signal.reason instanceof PubsubUnavailableError);
+      assert.equal(signal.reason.params['op'], 'stop');
+    }
+    assert.equal(
+      lines.some((l) => l.message === 'a pub/sub message could not be handled'),
+      false,
+    );
+    await pubsub.close();
+  });
+
+  test('[pubsub-t155] close() aborts the running handlers of every subscriber, but not the handler that closes', async () => {
+    const pubsub = PubsubMemory.create()
+      .configure({ handlerTimeoutMs: 60_000, stopTimeoutMs: 10_000 })
+      .attach();
+    await pubsub.connect();
+    const others: AbortSignal[] = [];
+    await pubsub.subscribe({ channels: 'orders.order-created', handler: honouring(others) });
+    let closing: AbortSignal | undefined;
+    let closed = false;
+    await pubsub.subscribe({
+      channels: 'orders.order-closing',
+      handler: async (m) => {
+        closing = m.signal;
+        await pubsub.close();
+        closed = true;
+      },
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await testTool.until(() => others.length === 1);
+    const startedAt = performance.now();
+    await pubsub.publish('orders.order-closing', { data: 1 });
+    await testTool.until(() => closed);
+    assert.ok(performance.now() - startedAt < 1000);
+    assert.equal(others[0]?.aborted, true);
+    assert.ok(others[0].reason instanceof PubsubUnavailableError);
+    assert.equal(closing?.aborted, false);
+  });
+
+  test('[pubsub-t156] a handler that stops its own subscription keeps its signal; the messages held after it are still handled', async () => {
+    const pubsub = await open();
+    const seen: [unknown, boolean][] = [];
+    let release = (): void => undefined;
+    const bothHeld = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const subscription = await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: async (m) => {
+        if (m.data === 1) {
+          await bothHeld;
+          await subscription.stop();
+        }
+        seen.push([m.data, m.signal.aborted]);
+      },
+    });
+    await pubsub.publish('orders.order-created', { data: 1 });
+    await pubsub.publish('orders.order-created', { data: 2 });
+    release();
+    await testTool.until(() => seen.length === 2);
+    testMatch.same(seen, [
+      [1, false],
+      [2, false],
+    ]);
+    await pubsub.close();
   });
 });
 

@@ -6,6 +6,7 @@ import {
   connections,
   correlation,
   DeveloperError,
+  getFqn,
   HandlerTimeoutError,
   type HookSet,
   logger,
@@ -161,8 +162,10 @@ export interface PubsubMessage<D = unknown> {
   readonly dataVersion: number;
   readonly headers: Readonly<Record<string, string>>;
   /**
-   * Aborted, with `HandlerTimeoutError`, when the handler runs longer than `handlerTimeoutMs`.
-   * Pass it to the calls the handler makes or check it between steps, and stop when it is aborted.
+   * Aborted, with `HandlerTimeoutError`, when the handler runs longer than `handlerTimeoutMs`, and
+   * with `PubsubUnavailableError` (`op: 'stop'`) when its subscription stops or the connection
+   * closes (not when its own handler stops it). Pass it to the calls the handler makes or check it
+   * between steps, and stop when it is aborted.
    */
   readonly signal: AbortSignal;
 }
@@ -192,7 +195,8 @@ export interface Subscription {
   /** The channels and patterns, by their names. */
   readonly channels: readonly string[];
   /**
-   * Stops receiving, then waits for the messages already received. Called from its own handler it
+   * Stops receiving, aborts the signals of its handlers, then waits for the messages already
+   * received (at most `stopTimeoutMs`). Called from its own handler it aborts nothing and
    * does not wait for them (they wait for that handler): the messages held are still handled after
    * the handler.
    */
@@ -292,6 +296,11 @@ interface Running {
   resuming?: AbortController | undefined;
   /** Told when it stops or its connection closes: ends the iterator reading it (`iterate`). */
   readonly onEnd?: (() => void) | undefined;
+  /**
+   * Aborted when it stops or its connection closes (not from its own handler): the signals of its
+   * handlers abort with `PubsubUnavailableError` (`op: 'stop'`), the one running and those after.
+   */
+  readonly stopping: AbortController;
 }
 
 /**
@@ -856,6 +865,7 @@ export abstract class PubsubBase<
       isPaused: false,
       turn: undefined,
       onEnd,
+      stopping: new AbortController(),
       start: () =>
         this._run(
           'subscribe',
@@ -907,7 +917,7 @@ export abstract class PubsubBase<
                     running.turn = turn;
                     try {
                       await this._turns.run(turn, () =>
-                        this._handle(channel, subscribed, wire, handler),
+                        this._handle(channel, subscribed, wire, handler, running.stopping.signal),
                       );
                     } finally {
                       if (running.turn === turn) {
@@ -1181,13 +1191,19 @@ export abstract class PubsubBase<
   }
 
   /**
-   * Stops listening, then waits for the messages held, at most `stopTimeoutMs`; those not handled
-   * by then are dropped (a handler under way is not stopped, only no longer waited for).
+   * Stops listening, aborts the signals of its handlers (`PubsubUnavailableError`, `op: 'stop'`),
+   * the one running and those of the messages held, then waits for them, at most `stopTimeoutMs`;
+   * those not handled by then are dropped (a handler that ignores its signal is no longer waited
+   * for). From its own handler nothing is aborted: that handler asked for the stop and ends by
+   * itself, and the messages held are handled after it, as before.
    */
   private async _stop(running: Running): Promise<void> {
     // From its own handler the chain holds that handler: waiting for it would wait for itself until
     // `stopTimeoutMs` and drop the messages held. The messages held are still handled after it.
     const isOwn = this._isOwnTurn(running);
+    if (!isOwn) {
+      running.stopping.abort(new PubsubUnavailableError({ pubsub: this.name, op: 'stop' }));
+    }
     running.onEnd?.();
     try {
       await running.listener?.stop();
@@ -1263,12 +1279,15 @@ export abstract class PubsubBase<
   /**
    * Runs the handler in an `event` context; a failure is logged and the message dropped.
    * `subscribed` is the channel or pattern of the subscription that took it, the metrics' label.
+   * `stopping` aborts the handler's signal when its subscriber stops; a failure after that is the
+   * stop, not the handler's: the message is counted `dropped` and not logged as an error.
    */
   private async _handle<D>(
     channel: string,
     subscribed: string,
     wire: WireMessage,
     handler: InnerHandler<D>,
+    stopping: AbortSignal,
   ): Promise<void> {
     const version = wire.headers['data-version'];
     const dataVersion = version === undefined ? 1 : Number(version);
@@ -1298,7 +1317,7 @@ export abstract class PubsubBase<
       log.error('a pub/sub message is not JSON', {
         driver: this.tech,
         channel,
-        error: e instanceof Error ? e.name : typeof e,
+        error: e instanceof Error ? (getFqn(e.constructor) ?? e.name) : typeof e,
         sizeBytes: Buffer.byteLength(wire.value),
       });
       pubsubMetrics.received(this.name, subscribed, 'invalid');
@@ -1322,7 +1341,11 @@ export abstract class PubsubBase<
           });
           propagation.fromInbound(wire.headers, { trusted });
           wire.writeCallFields?.();
-          return this._timed((signal) => handler({ ...message, signal }, subscribed), channel);
+          return this._timed(
+            (signal) => handler({ ...message, signal }, subscribed),
+            channel,
+            stopping,
+          );
         },
         correlationId === undefined ? {} : { correlationId },
       );
@@ -1335,6 +1358,11 @@ export abstract class PubsubBase<
         return;
       }
     } catch (e) {
+      if (stopping.aborted) {
+        // Its subscriber stopped and aborted it; at most once, the message is gone.
+        pubsubMetrics.received(this.name, subscribed, 'dropped');
+        return;
+      }
       result = 'failed';
       log.error('a pub/sub message could not be handled', e, { driver: this.tech, channel });
     }
@@ -1345,14 +1373,43 @@ export abstract class PubsubBase<
    * Runs the handler with a signal of its own. One that runs longer than `handlerTimeoutMs` fails
    * with `HandlerTimeoutError`: its signal is aborted with it, and the failure is answered once the
    * handler ended or `handlerGraceMs` passed; one still running then is logged and left behind.
+   * `stopping` aborts the signal too, with its own reason, when the subscriber stops; a handler
+   * that ignores it is still waited for up to its time limit.
    */
-  private async _timed<T>(work: (signal: AbortSignal) => Promise<T>, channel: string): Promise<T> {
+  private async _timed<T>(
+    work: (signal: AbortSignal) => Promise<T>,
+    channel: string,
+    stopping: AbortSignal,
+  ): Promise<T> {
     const own = this.resolved();
     const timeoutMs = own.handlerTimeoutMs ?? 60_000;
     const graceMs = own.handlerGraceMs ?? timeLimits.graceOf(timeoutMs);
     const controller = new AbortController();
+    const onStop = (): void => {
+      controller.abort(stopping.reason);
+    };
+    if (stopping.aborted) {
+      onStop();
+    } else {
+      stopping.addEventListener('abort', onStop, { once: true });
+    }
     // A handler that throws at once fails like one that rejects.
     const running = Promise.resolve().then(() => work(controller.signal));
+    try {
+      return await this._timedOut(running, controller, channel, timeoutMs, graceMs);
+    } finally {
+      stopping.removeEventListener('abort', onStop);
+    }
+  }
+
+  /** The end of a handler within `handlerTimeoutMs`; past it `HandlerTimeoutError`, after its grace. */
+  private async _timedOut<T>(
+    running: Promise<T>,
+    controller: AbortController,
+    channel: string,
+    timeoutMs: number,
+    graceMs: number,
+  ): Promise<T> {
     if (!(await timeLimits.outlasts(running, timeoutMs))) {
       // Ended in time: its result, or its failure.
       return running;
