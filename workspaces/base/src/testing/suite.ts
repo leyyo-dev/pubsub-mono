@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { asl, DeveloperError, messaging } from '@leyyo/core';
+import { asl, callHandler, DeveloperError, messaging } from '@leyyo/core';
 import { PubsubUnavailableError, type PubsubBase, type PubsubMessage } from '@leyyo/pubsub';
 
 /** A connected pub/sub for the suite, with how to clean up afterwards. */
@@ -133,13 +133,14 @@ export function pubsubSuite(_file: number, create: PubsubSuiteFactory, waitMs = 
             system: messaging.system,
             destination: messaging.destination,
             attempt: messaging.attempt,
+            source: callHandler.source,
           });
           return Promise.resolve();
         },
       });
       await pubsub.publish(name, { data: 1 });
       await testTool.until(() => seen.length === 1, { timeoutMs: waitMs, intervalMs: 20 });
-      testMatch.same(seen, [{ system: pubsub.tech, destination: name, attempt: 1 }]);
+      testMatch.same(seen, [{ system: pubsub.tech, destination: name, attempt: 1, source: name }]);
       await sub.stop();
     });
   });

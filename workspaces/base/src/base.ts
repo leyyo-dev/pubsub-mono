@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
   asl,
+  callHandler,
   BaseError,
   connections,
   correlation,
@@ -1339,6 +1340,7 @@ export abstract class PubsubBase<
             attempt: 1,
             ...(wire.messageId === undefined ? {} : { messageId: wire.messageId }),
           });
+          callHandler.set('source', channel);
           propagation.fromInbound(wire.headers, { trusted });
           wire.writeCallFields?.();
           return this._timed(
