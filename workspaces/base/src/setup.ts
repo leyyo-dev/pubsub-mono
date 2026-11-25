@@ -177,25 +177,40 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
           name: this._name,
           method: 'configure',
           hint: 'A connection is built from its settings: the options themselves or the config section read at bootstrap.',
-          fix: `Configure the "${this._name}" setup: .configure({ ... }) with the options or .configure(PUBSUB_REDIS_CONFIG) (the FQN of the driver's config).\nOr start with the static form: PubsubRedis.named('${this._name}').configure(...).`,
+          fix: `Configure the "${this._name}" setup: .configure({ ... }) with the options or .configure(${setupChecks.configTokenOf(this._className)}) (the FQN of the driver's config).\nOr start with the static form: ${this._className}.named('${this._name}').configure(...).`,
         },
       );
     }
-    this._isUsed = true;
     const settings = sourceSettings.of(
       this._given.value,
       this._own,
       { area: 'pubsub', name: this._name },
       PUBSUB_DEFAULT_NAME,
     );
+    // Used only once built: a build that fails leaves the setup open, so the start reports
+    // the real error, not `leyyo.core.setup.attached`.
+    this._isUsed = true;
     return this._create(settings, this._name, this._native?.value, this._hooks);
   }
 
   private _assertOnce(value: unknown, method: string): void {
-    setupChecks.once(value, method, { area: 'pubsub', name: this._name, className: 'PubsubRedis' });
+    setupChecks.once(value, method, {
+      area: 'pubsub',
+      name: this._name,
+      className: this._className,
+    });
+  }
+
+  /** The driver class this setup builds, for the examples of its errors (`PubsubRedis` without a config). */
+  private get _className(): string {
+    return setupChecks.classOf(this._own, 'PubsubRedis');
   }
 
   private _assertOpen(): void {
-    setupChecks.open(this._isUsed, { area: 'pubsub', name: this._name, className: 'PubsubRedis' });
+    setupChecks.open(this._isUsed, {
+      area: 'pubsub',
+      name: this._name,
+      className: this._className,
+    });
   }
 }
