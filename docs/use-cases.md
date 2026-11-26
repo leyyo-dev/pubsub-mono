@@ -52,6 +52,9 @@ export class LocalCachePublisher {
 - Patterns mean the same on every driver: `*` is one dot-separated segment. Redis matches wider,
   so the base drops the channels a pattern matches only by Redis's rule.
 - Messages of one subscription are handled one after the other, in the order they came.
+- A failing handler is logged in the message's `event` context, with the publisher's correlation
+  id, and its error as one of the org (`BaseError.from`), so the line is found with the rest of
+  the message's lines, as a dead letter's is in leyyo/broker-mono.
 
 **Why it is shaped this way.** The cloud systems, JetStream and NATS queue groups keep or share
 out messages; that is broker work and lives in broker-mono (`workspaces.md`). Pub/sub keeps only
@@ -59,7 +62,7 @@ what fits "every listener, at most once".
 
 **pubsub-u4** pubsub-t53, pubsub-t54, pubsub-t59, pubsub-t92, pubsub-t126, pubsub-t102, pubsub-t103, pubsub-t115
 
-**pubsub-e138** pubsub-t34, pubsub-t35, pubsub-t36, pubsub-t37, pubsub-t64, pubsub-t33
+**pubsub-e138** pubsub-t34, pubsub-t35, pubsub-t36, pubsub-t158, pubsub-t37, pubsub-t64, pubsub-t33
 
 **pubsub-d139** pubsub-t57, pubsub-t58, pubsub-t60, pubsub-t62, pubsub-t100
 
@@ -463,3 +466,41 @@ async *commentAdded(@Ctx() ctx: GraphqlContext) {
 **pubsub-u18** pubsub-t81, pubsub-t82, pubsub-t87
 
 **pubsub-e153** pubsub-t83, pubsub-t84, pubsub-t85, pubsub-t86
+
+## Messages a platform pushes, for edge runtimes
+
+**Situation.** On an edge runtime (Cloudflare Workers, Deno Deploy, Vercel Edge) nothing keeps a
+connection open between requests: no subscriber can listen on Redis or NATS. The platform
+receives the messages itself (a push subscription, the runtime's own queue, a webhook) and calls
+the service with a batch of them; the service answers how each ended.
+
+**In NestJS.** A transport of `@nestjs/microservices` always listens on its server; a pushed
+message is an HTTP request like any other, handled by a controller that has to rebuild the
+correlation id, the context and the metrics of a received message by hand.
+
+**What Leyyo offers.** A subscriber in `push` mode (`subscribe({ ..., mode: 'push' })`, or
+`subscribers.mount({ mode: 'push' })` for the `@OnChannel` methods) never listens; the platform's
+entry point hands the messages in.
+
+```ts
+const results = await pubsubs.get().deliver(channel, messages); // WireMessage[] → DeliverResult[]
+```
+
+**What it brings.**
+
+- The same handlers, channels, patterns, policies, metrics and limits (`maxPending`,
+  `handlerTimeoutMs`) as a pulling subscriber; each message runs in its own `event` context with
+  the correlation id of its headers.
+- One answer per message, in order: `ok`, `failed`, `invalid`, `dropped`, or `unmatched` when no
+  push subscriber listens on its channel; the platform decides what to do with a failed one.
+- `WireMessage` is the stable contract between a platform adapter and the base, as for a driver.
+
+**Why it is shaped this way.** It follows the push delivery of leyyo/broker-mono and
+leyyo/queue-mono (`docs/edge.md` E10 of leyyo/common-mono), so the API stays the same when edge
+runtimes come after 1.0. Pub/sub keeps its rule: one attempt, nothing tried again in the process;
+the channel is taken as it travelled, with the connection's `channelPrefix`, so messages of
+another environment on a shared server are `unmatched`.
+
+**pubsub-u162** pubsub-t159, pubsub-t161
+
+**pubsub-e163** pubsub-t160

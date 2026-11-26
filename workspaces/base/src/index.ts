@@ -14,6 +14,8 @@ export {
   PUBSUB_DEFAULT_NAME,
   PubsubBase,
   RESERVED_HEADERS,
+  type DeliverResult,
+  type DeliveryMode,
   type PubsubBaseLeyyo,
   type PubsubErrorClass,
   type PubsubRoot,

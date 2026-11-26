@@ -115,6 +115,9 @@ const MAX_CHANNELS = 1000;
 /** What `bounded` races a call with. */
 const LATE = Symbol('late');
 
+/** What the event context of a message answers when its handler failed (`_handle`). */
+const FAILED = Symbol('failed');
+
 /** A connection of another repo's driver that a pub/sub driver builds on (`dsr.5`). */
 export interface PubsubRoot {
   readonly name: string;
@@ -183,6 +186,12 @@ export interface SubscribeOptions<D = unknown> {
   /** Why the subscriber is there, in a few words; it goes to the central application with it. */
   readonly reason?: string;
   /**
+   * How the subscriber takes its messages: `pull` (the default) listens on the server through the
+   * driver; `push` never listens, and a platform that receives the messages hands them in with
+   * `deliver` (`docs/edge.md` E10 of leyyo/common-mono).
+   */
+  readonly mode?: DeliveryMode;
+  /**
    * Runs for each message in a context of its own, with the message's correlation id. Messages of
    * one subscription are handled one after the other, in the order they came; a failure is logged
    * and the message is dropped. One that takes longer than `handlerTimeoutMs` has its
@@ -231,6 +240,32 @@ export interface WireListenOptions {
 export interface WireListener {
   stop(): Promise<void>;
 }
+
+/**
+ * How a subscriber takes its messages: `pull` listens on the server through the driver (the
+ * default); `push` never listens: a platform that receives them (a push subscription, the queue
+ * of an edge runtime, a webhook) hands them in with `PubsubBase.deliver`.
+ */
+export type DeliveryMode = 'pull' | 'push';
+
+/**
+ * How a message handed in by `PubsubBase.deliver` ended: as the subscribers' `ReceiveResult`
+ * (the worst of them when several took it: `failed`, then `invalid`, then `dropped`; a message
+ * an iterator holds is `ok`), or `unmatched` when no push subscriber listens on its channel.
+ */
+export type DeliverResult = ReceiveResult | 'unmatched';
+
+/** The order `deliver` picks the worst result of the subscribers by. */
+const DELIVER_RANK: Readonly<Record<DeliverResult, number>> = {
+  unmatched: 0,
+  ok: 1,
+  dropped: 2,
+  invalid: 3,
+  failed: 4,
+};
+
+/** The listener of a push subscriber: nothing listens, so nothing stops. */
+const PUSHED: WireListener = Object.freeze({ stop: () => Promise.resolve() });
 
 /** Headers the connection writes itself. */
 export const RESERVED_HEADERS: readonly string[] = Object.freeze([
@@ -287,6 +322,13 @@ interface Running {
   isOverflowing: boolean;
   /** The endpoints of the subscription, one per channel or pattern; the hub names them. */
   readonly endpoints: readonly MessagingEndpointInput[];
+  /** Whether it listens through the driver (`pull`) or takes what `deliver` hands in (`push`). */
+  readonly mode: DeliveryMode;
+  /**
+   * Takes a received message by its channel (without the prefix) into the chain; answers how it
+   * ended once it was handled (at once when it is not the subscription's or is dropped).
+   */
+  readonly accept: (channel: string, wire: WireMessage) => Promise<DeliverResult>;
   /** Starts listening, at subscribe and again on a resume. */
   readonly start: () => Promise<WireListener>;
   /** Whether a command of the hub paused it. */
@@ -732,6 +774,39 @@ export abstract class PubsubBase<
   }
 
   /**
+   * Hands in messages a platform received on a channel, for the subscribers in `push` mode (push
+   * delivery, `docs/edge.md` E10 of leyyo/common-mono): a push subscription, the queue of an edge
+   * runtime or a webhook calls it instead of a driver listening. `channel` is the channel as it
+   * travelled, with the connection's `channelPrefix`; `messages` are as a driver receives them
+   * (`WireMessage`). Each message goes to every push subscriber whose channels or patterns match,
+   * as a received message does (its own `event` context, one after the other per subscriber,
+   * `maxPending`, `handlerTimeoutMs`), and the call answers once every one was handled, with a
+   * `DeliverResult` per message in their order. Nothing is tried again here (at most once): the
+   * platform decides what a `failed` message is worth. Subscribers in `pull` mode never get them.
+   */
+  async deliver(channel: string, messages: readonly WireMessage[]): Promise<DeliverResult[]> {
+    const prefix = this._wirePrefix();
+    if (!channel.startsWith(prefix)) {
+      return messages.map(() => 'unmatched');
+    }
+    const own = channel.slice(prefix.length);
+    const pushed = [...this._running].filter((r) => r.mode === 'push');
+    // Every message is in the chains before any is awaited: the subscribers work side by side.
+    const pending = messages.map((m) => Promise.all(pushed.map((r) => r.accept(own, m))));
+    const results: DeliverResult[] = [];
+    for (const each of pending) {
+      const answers = await each;
+      results.push(
+        answers.reduce<DeliverResult>(
+          (worst, r) => (DELIVER_RANK[r] > DELIVER_RANK[worst] ? r : worst),
+          'unmatched',
+        ),
+      );
+    }
+    return results;
+  }
+
+  /**
    * Subscribes to channels and patterns and answers their messages as an async iterator: the
    * subscription runs once the promise resolves, so no message published after it is missed.
    * `for await (const message of await pubsub.iterate('caches.entry-changed', { signal }))`. The
@@ -856,6 +931,74 @@ export abstract class PubsubBase<
     const single = readers.length === 1 ? readers[0] : undefined;
     // Messages are handled one after the other, in the order they came, also across a pause.
     const maxPending = this.resolved().maxPending ?? 1000;
+    const mode = options.mode ?? 'pull';
+    const accept = (channel: string, wire: WireMessage): Promise<DeliverResult> => {
+      const subscribed = subscribedOf(channel);
+      if (subscribed === undefined) {
+        return Promise.resolve('unmatched');
+      }
+      // One channel or pattern (the usual case): the message is its own, no second match.
+      if (single !== undefined) {
+        single.mark();
+      } else {
+        for (const reader of readers) {
+          if (reader.matches(channel)) {
+            reader.mark();
+          }
+        }
+      }
+      if (running.mode === 'push' && running.isPaused) {
+        // Paused by the hub: as a pulling subscriber that unsubscribed, it never gets the message.
+        pubsubMetrics.received(this.name, subscribed, 'dropped');
+        return Promise.resolve('dropped');
+      }
+      if (running.pending >= maxPending) {
+        // At most once: a subscriber that cannot keep up loses messages, never memory.
+        pubsubMetrics.received(this.name, subscribed, 'dropped');
+        if (!running.isOverflowing) {
+          running.isOverflowing = true;
+          log.warn('a subscriber holds too many messages; new ones are dropped', {
+            pubsub: this.name,
+            driver: this.tech,
+            channel: subscribed,
+            maxPending,
+          });
+        }
+        return Promise.resolve('dropped');
+      }
+      running.pending++;
+      const done = running.chain.then(async (): Promise<DeliverResult> => {
+        try {
+          if (running.isDropping) {
+            pubsubMetrics.received(this.name, subscribed, 'dropped');
+            return 'dropped';
+          }
+          const turn: Turn = { running };
+          running.turn = turn;
+          try {
+            const result = await this._turns.run(turn, () =>
+              this._handle(channel, subscribed, wire, handler, running.stopping.signal),
+            );
+            return result === 'held' ? 'ok' : result;
+          } finally {
+            if (running.turn === turn) {
+              running.turn = undefined;
+            }
+          }
+        } finally {
+          running.pending--;
+          if (running.pending < maxPending / 2) {
+            running.isOverflowing = false;
+          }
+        }
+      });
+      // The next message waits for this one, whatever its end.
+      running.chain = done.then(
+        () => undefined,
+        () => undefined,
+      );
+      return done;
+    };
     const running: Running = {
       listener: undefined,
       chain: Promise.resolve(),
@@ -863,80 +1006,39 @@ export abstract class PubsubBase<
       isDropping: false,
       isOverflowing: false,
       endpoints,
+      mode,
+      accept,
       isPaused: false,
       turn: undefined,
       onEnd,
       stopping: new AbortController(),
       start: () =>
-        this._run(
-          'subscribe',
-          () =>
-            this.listen({
-              channels: exact.map((c) => this._wirePrefix() + c),
-              patterns: patterns.map((p) => this._wirePrefix() + p),
-              onMessage: (wireChannel, wire) => {
-                if (!wireChannel.startsWith(this._wirePrefix())) {
-                  return;
-                }
-                const channel = wireChannel.slice(this._wirePrefix().length);
-                const subscribed = subscribedOf(channel);
-                if (subscribed === undefined) {
-                  return;
-                }
-                // One channel or pattern (the usual case): the message is its own, no second match.
-                if (single !== undefined) {
-                  single.mark();
-                } else {
-                  for (const reader of readers) {
-                    if (reader.matches(channel)) {
-                      reader.mark();
-                    }
-                  }
-                }
-                if (running.pending >= maxPending) {
-                  // At most once: a subscriber that cannot keep up loses messages, never memory.
-                  pubsubMetrics.received(this.name, subscribed, 'dropped');
-                  if (!running.isOverflowing) {
-                    running.isOverflowing = true;
-                    log.warn('a subscriber holds too many messages; new ones are dropped', {
-                      pubsub: this.name,
-                      driver: this.tech,
-                      channel: subscribed,
-                      maxPending,
-                    });
-                  }
-                  return;
-                }
-                running.pending++;
-                running.chain = running.chain.then(async () => {
-                  try {
-                    if (running.isDropping) {
-                      pubsubMetrics.received(this.name, subscribed, 'dropped');
+        // A push subscriber never listens: `deliver` hands its messages in.
+        mode === 'push'
+          ? Promise.resolve(PUSHED)
+          : this._run(
+              'subscribe',
+              () =>
+                this.listen({
+                  channels: exact.map((c) => this._wirePrefix() + c),
+                  patterns: patterns.map((p) => this._wirePrefix() + p),
+                  onMessage: (wireChannel, wire) => {
+                    if (!wireChannel.startsWith(this._wirePrefix())) {
                       return;
                     }
-                    const turn: Turn = { running };
-                    running.turn = turn;
-                    try {
-                      await this._turns.run(turn, () =>
-                        this._handle(channel, subscribed, wire, handler, running.stopping.signal),
-                      );
-                    } finally {
-                      if (running.turn === turn) {
-                        running.turn = undefined;
-                      }
-                    }
-                  } finally {
-                    running.pending--;
-                    if (running.pending < maxPending / 2) {
-                      running.isOverflowing = false;
-                    }
-                  }
-                });
-              },
-            }),
-          // A listener that started after its call timed out must not keep listening.
-          (late) => late.stop(),
-        ),
+                    accept(wireChannel.slice(this._wirePrefix().length), wire).catch(
+                      (e: unknown) => {
+                        log.error('a pub/sub message could not be handled', BaseError.from(e), {
+                          driver: this.tech,
+                          channel: wireChannel,
+                        });
+                      },
+                    );
+                  },
+                }),
+              // A listener that started after its call timed out must not keep listening.
+              (late) => late.stop(),
+            ),
     };
     // The hub may pause the subscriber (unsubscribe) and resume it (subscribe again); it starts
     // paused when a pause holds. It is known before it starts, so a pause or a close meanwhile
@@ -1278,7 +1380,8 @@ export abstract class PubsubBase<
   }
 
   /**
-   * Runs the handler in an `event` context; a failure is logged and the message dropped.
+   * Runs the handler in an `event` context and answers how it ended; a failure is logged and the
+   * message dropped.
    * `subscribed` is the channel or pattern of the subscription that took it, the metrics' label.
    * `stopping` aborts the handler's signal when its subscriber stops; a failure after that is the
    * stop, not the handler's: the message is counted `dropped` and not logged as an error.
@@ -1289,7 +1392,7 @@ export abstract class PubsubBase<
     wire: WireMessage,
     handler: InnerHandler<D>,
     stopping: AbortSignal,
-  ): Promise<void> {
+  ): Promise<ReceiveResult | 'held'> {
     const version = wire.headers['data-version'];
     const dataVersion = version === undefined ? 1 : Number(version);
     if (
@@ -1303,7 +1406,7 @@ export abstract class PubsubBase<
         dataVersion: version.slice(0, 32),
       });
       pubsubMetrics.received(this.name, subscribed, 'invalid');
-      return;
+      return 'invalid';
     }
     let message: Omit<PubsubMessage<D>, 'signal'>;
     try {
@@ -1322,53 +1425,60 @@ export abstract class PubsubBase<
         sizeBytes: Buffer.byteLength(wire.value),
       });
       pubsubMetrics.received(this.name, subscribed, 'invalid');
-      return;
+      return 'invalid';
     }
     const startedAt = performance.now();
-    let result: ReceiveResult = 'ok';
     const correlationId = correlation.fromEvent(wire.headers);
     // The connection's own setting, or `undefined` to leave it to `PROPAGATION_TRUSTED_KINDS`.
     const trusted = this.resolved().isBaggageTrusted;
-    try {
-      const outcome = await asl.run(
-        'event',
-        () => {
-          messaging.setAll({
-            system: this.tech,
-            destination: channel,
-            // At most once: every message has one attempt.
-            attempt: 1,
-            ...(wire.messageId === undefined ? {} : { messageId: wire.messageId }),
-          });
-          callHandler.set('source', channel);
-          propagation.fromInbound(wire.headers, { trusted });
-          wire.writeCallFields?.();
-          return this._timed(
+    // The failure's line belongs to the message, as its handler does: the event context (its
+    // correlation id, channel and attempt), never the context of the code that delivered it (the
+    // memory driver runs in the publisher's), as the dead-letter step of leyyo/broker-mono does.
+    const outcome = await asl.run(
+      'event',
+      async (): Promise<unknown> => {
+        messaging.setAll({
+          system: this.tech,
+          destination: channel,
+          // At most once: every message has one attempt.
+          attempt: 1,
+          ...(wire.messageId === undefined ? {} : { messageId: wire.messageId }),
+        });
+        callHandler.set('source', channel);
+        propagation.fromInbound(wire.headers, { trusted });
+        wire.writeCallFields?.();
+        try {
+          return await this._timed(
             (signal) => handler({ ...message, signal }, subscribed),
             channel,
             stopping,
           );
-        },
-        correlationId === undefined ? {} : { correlationId },
-      );
-      if (outcome === 'held') {
-        // An iterator holds it; it is counted when the loop takes it or the iteration drops it.
-        return;
-      }
-      if (outcome === 'dropped') {
-        pubsubMetrics.received(this.name, subscribed, 'dropped');
-        return;
-      }
-    } catch (e) {
-      if (stopping.aborted) {
-        // Its subscriber stopped and aborted it; at most once, the message is gone.
-        pubsubMetrics.received(this.name, subscribed, 'dropped');
-        return;
-      }
-      result = 'failed';
-      log.error('a pub/sub message could not be handled', e, { driver: this.tech, channel });
+        } catch (e) {
+          if (stopping.aborted) {
+            // Its subscriber stopped and aborted it; at most once, the message is gone.
+            return 'dropped';
+          }
+          // A native error of the handler is logged as an error of the org, with it as the cause.
+          log.error('a pub/sub message could not be handled', BaseError.from(e), {
+            driver: this.tech,
+            channel,
+          });
+          return FAILED;
+        }
+      },
+      correlationId === undefined ? {} : { correlationId },
+    );
+    if (outcome === 'held') {
+      // An iterator holds it; it is counted when the loop takes it or the iteration drops it.
+      return 'held';
     }
+    if (outcome === 'dropped') {
+      pubsubMetrics.received(this.name, subscribed, 'dropped');
+      return 'dropped';
+    }
+    const result: ReceiveResult = outcome === FAILED ? 'failed' : 'ok';
     pubsubMetrics.received(this.name, subscribed, result, (performance.now() - startedAt) / 1000);
+    return result;
   }
 
   /**

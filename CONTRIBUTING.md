@@ -88,6 +88,14 @@ standard TC39 decorators, `@leyyo/core` imported first.
   resolves (not lazily on the first `next()`), so nothing published after the `await` is missed. A
   stop or a close tells the iterator through `onEnd` of the running subscriber, so a waiting loop
   never hangs on a closed connection.
+- Push delivery (2026-11-27, `docs/edge.md` E10 of leyyo/common-mono, in the shape of broker-30
+  and queue-27): a subscription in `push` mode (`SubscribeOptions.mode`, the `mode` of
+  `subscribers.mount`) starts no driver listener; `PubsubBase.deliver(channel, WireMessage[])`
+  puts each message into the chain of every push subscription that matches (the `accept` of
+  `Running`, which the pulling listener's `onMessage` uses too) and answers a `DeliverResult` per
+  message, the worst of its subscribers. The broker's `single-try` retry mode has no pub/sub side:
+  a message always has one attempt. `PubsubHost` still mounts in `pull` mode; an edge host of
+  later mounts with `push`.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 

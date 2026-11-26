@@ -76,6 +76,29 @@ describe('delivery', () => {
     assert.ok(lines.map((l) => l.message).includes('a pub/sub message could not be handled'));
   });
 
+  test("[pubsub-t158] a failing handler's line is in the message's context, its error one of the org", async () => {
+    const pubsub = await open();
+    const lines = logger.$testCapture();
+    await pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: () => Promise.reject(new Error('broken')),
+    });
+    await asl.run(
+      'test',
+      async () => {
+        await pubsub.publish('orders.order-created', { data: 1 });
+      },
+      { correlationId: 'corr-158' },
+    );
+    await pubsub.drain();
+    const line = lines.find((l) => l.message === 'a pub/sub message could not be handled');
+    assert.ok(line !== undefined);
+    assert.equal(line.context?.kind, 'event');
+    assert.equal(line.context.correlationId, 'corr-158');
+    assert.notEqual(line.error?.name, 'Error');
+    assert.equal(line.error?.causes?.[0]?.name, 'Error');
+  });
+
   test('[pubsub-t37] close waits for the messages already received', async () => {
     const pubsub = await open();
     const done: number[] = [];

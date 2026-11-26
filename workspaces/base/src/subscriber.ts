@@ -17,7 +17,7 @@ import {
   type MessagingTarget,
   testResets,
 } from '@leyyo/core';
-import type { PubsubMessage, SubscribeOptions, Subscription } from './base.ts';
+import type { DeliveryMode, PubsubMessage, SubscribeOptions, Subscription } from './base.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubs } from './pool.ts';
 
@@ -115,6 +115,12 @@ export interface SubscriberMountOptions extends CompileOptions {
    * default), so an application with its own `classes` mounts only its own.
    */
   readonly subscribers?: readonly AnyClass[];
+  /**
+   * How the subscribers take their messages: `pull` (the default) listens through the drivers;
+   * `push` never listens, and the platform hands the messages in with `PubsubBase.deliver`
+   * (`docs/edge.md` E10 of leyyo/common-mono).
+   */
+  readonly mode?: DeliveryMode;
 }
 
 /** The subscribers of the process: subscribed once, after the connections are open. */
@@ -148,11 +154,12 @@ class SubscriberPoolImpl implements SubscriberPool {
     const {
       container = globalContainer,
       subscribers = container.classesBy(subscriberDef),
+      mode,
       ...given
     } = options;
     const compile = { ...given, container };
     for (const cls of subscribers) {
-      this._subscriptions.push(...(await this._subscribe(cls, compile)));
+      this._subscriptions.push(...(await this._subscribe(cls, compile, mode)));
     }
   }
 
@@ -197,7 +204,11 @@ class SubscriberPoolImpl implements SubscriberPool {
     return e instanceof PubsubUnavailableError && state !== undefined && !state.isRequired;
   }
 
-  private async _subscribe(cls: AnyClass, compile: CompileOptions): Promise<Subscription[]> {
+  private async _subscribe(
+    cls: AnyClass,
+    compile: CompileOptions,
+    mode: DeliveryMode | undefined,
+  ): Promise<Subscription[]> {
     const [host] = registry.decoratorsOf(cls, { def: subscriberDef });
     const options = (host?.options as SubscriberOptions | undefined) ?? {};
     const pubsub = pubsubs.get(options.pubsub);
@@ -237,7 +248,11 @@ class SubscriberPoolImpl implements SubscriberPool {
         const entry: WaitingSubscriber = {
           cls,
           connection: pubsub.name,
-          options: { channels, handler: (message) => this._handle(plan, message) },
+          options: {
+            channels,
+            ...(mode === undefined ? {} : { mode }),
+            handler: (message) => this._handle(plan, message),
+          },
         };
         // An optional connection that is down: the method subscribes once it is back.
         if (connection !== undefined && !connection.isRequired && !connection.isUp) {
