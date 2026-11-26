@@ -76,7 +76,7 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
 - `pubsubEnvelope` packs a message as a JSON envelope `{ h, v }` for the drivers whose server
   carries no headers (Redis, PostgreSQL's NOTIFY); `unpack` keeps only text header values.
 - `@leyyo/pubsub/testing` has `PubsubMemory` (`PubsubMemory.create().configure({}).attach()`) and
-  `pubsubSuite`, the tests every driver passes.
+  `pubsubSuite` (of `@leyyo/pubsub/testing/suite`), the tests every driver passes.
 - `drain()` waits for the messages received so far; `close()` stops the subscribers, waits for them
   and closes the connection. `ping()` asks the server for an answer.
 - A subscriber handles its messages one after the other and holds at most `maxPending` of them
@@ -315,7 +315,7 @@ not even after the resume. Use a broker when a pause must not lose messages.
 ## Tests
 
 `@leyyo/pubsub/testing` has `PubsubMemory` for tests of code that publishes or subscribes
-(`native` keeps every published message) and `pubsubSuite`, the tests every driver passes.
+(`native` keeps every published message) and `pubsubSuite` (of `@leyyo/pubsub/testing/suite`), the tests every driver passes.
 
 <!-- lists:start -->
 

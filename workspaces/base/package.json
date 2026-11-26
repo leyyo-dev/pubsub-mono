@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub",
-  "version": "2.0.26",
+  "version": "2.0.27",
   "description": "The pub/sub base of the Leyyo platform for Node.js: named connections, channels and patterns, at-most-once delivery to every subscriber, and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -34,6 +34,11 @@
       "@leyyo/pubsub-mono": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
+    },
+    "./testing/suite": {
+      "@leyyo/pubsub-mono": "./src/testing/suite/index.ts",
+      "types": "./dist/testing/suite/index.d.ts",
+      "default": "./dist/testing/suite/index.js"
     }
   },
   "files": [

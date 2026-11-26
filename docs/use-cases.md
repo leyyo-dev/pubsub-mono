@@ -386,7 +386,7 @@ and no shared test suite for transports.
 
 **What Leyyo offers.** `@leyyo/pubsub/testing` has `PubsubMemory`
 (`PubsubMemory.create().configure({}).attach()`), whose `native` keeps every published message, and
-`pubsubSuite`, which every driver runs against a real server when its keys are set.
+`pubsubSuite` (of `@leyyo/pubsub/testing/suite`), which every driver runs against a real server when its keys are set.
 
 **What it brings.**
 
