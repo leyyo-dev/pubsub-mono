@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-postgres",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The PostgreSQL driver of the Leyyo pub/sub: LISTEN / NOTIFY on a database of @leyyo/sql-postgres",
   "keywords": [
     "leyyo",
@@ -66,6 +66,6 @@
     "@leyyo/pubsub": "*",
     "@leyyo/sql": "^2.0.0",
     "@leyyo/sql-postgres": "^2.0.0",
-    "@leyyo/test": "^2.0.25"
+    "@leyyo/test": "^2.0.27"
   }
 }

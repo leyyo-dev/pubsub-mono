@@ -169,7 +169,7 @@ to one of them is made in all four:
   `PUBSUB_POSTGRES_HOST` (or `SQL_POSTGRES_HOST`) with `PUBSUB_POSTGRES_PASSWORD` (`my-postgres`);
   it is skipped otherwise. The channels of a run start with a prefix of its own, so a shared server is fine.
 - The contract of every data source area (pool, setup, host, attach guard, optional connections,
-  health checks, hooks, metrics) runs from `dataSourceContractSuite` of `@leyyo/test/vitest` in
+  closed and dropped connections, health checks, hooks, metrics) runs from `dataSourceContractSuite` of `@leyyo/test/vitest` in
   `workspaces/base/test/contract.test.ts`, through the memory connection; the guard tests of
   every package are `guardSuite(...)`. Config sources, thrown errors, waits, recording transports
   and the keys of a server suite come from `testTool` of `@leyyo/core/testing`.

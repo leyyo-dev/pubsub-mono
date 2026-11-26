@@ -31,6 +31,9 @@ dataSourceContractSuite(11, {
       ? new PubsubUnavailableError({ pubsub: pubsub.name, op: 'connect' })
       : undefined;
   },
+  drop: (connection, isDropped) => {
+    (connection as FlakyPubsub).isDropped = isDropped;
+  },
   infra: true,
   reset: () => {
     connections.$testReset();

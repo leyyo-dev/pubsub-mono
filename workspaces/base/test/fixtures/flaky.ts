@@ -1,6 +1,7 @@
 // A memory pub/sub that can fail to open, for the tests of this package.
 import {
   PubsubAuthenticationError,
+  PubsubUnavailableError,
   type PubsubErrorClass,
   PubsubQuotaError,
   PubsubSetup,
@@ -11,9 +12,13 @@ import {
 } from '@leyyo/pubsub';
 import { PubsubMemory, type PubsubMemoryOptions } from '@leyyo/pubsub/testing';
 
-/** A memory pub/sub whose open fails while `failOpen` is set. */
+/**
+ * A memory pub/sub whose open fails while `failOpen` is set, and whose pings, publishes and
+ * listeners fail while `isDropped` is set, like a server cut off after it opened.
+ */
 export class FlakyPubsub extends PubsubMemory {
   failOpen: Error | undefined;
+  isDropped = false;
 
   /** The setup of a flaky pub/sub. */
   static flaky(name?: string): PubsubSetup<FlakyPubsub, PubsubMemoryOptions> {
@@ -26,6 +31,22 @@ export class FlakyPubsub extends PubsubMemory {
 
   protected override open(): Promise<void> {
     return this.failOpen === undefined ? super.open() : Promise.reject(this.failOpen);
+  }
+
+  protected override sendPing(): Promise<void> {
+    return this.isDropped ? this._dropped('ping') : super.sendPing();
+  }
+
+  protected override send(channel: string, message: WireMessage): Promise<void> {
+    return this.isDropped ? this._dropped('publish') : super.send(channel, message);
+  }
+
+  protected override listen(options: WireListenOptions): Promise<WireListener> {
+    return this.isDropped ? this._dropped('subscribe') : super.listen(options);
+  }
+
+  private _dropped(op: string): Promise<never> {
+    return Promise.reject(new PubsubUnavailableError({ pubsub: this.name, op }));
   }
 }
 
