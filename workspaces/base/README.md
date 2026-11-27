@@ -496,13 +496,66 @@ subscribers.lazy('velo.reports.ReportSubscriber', {
 - **Imported early.** A class that other code imports before the start is still the lazy
   subscriber: it is subscribed once, by its declaration, never mounted as an eager one too; options
   on its `@Subscriber` then stop the start (`leyyo.pubsub.lazy-declared-twice`). A class of
-  `@Subscriber` that `subscribers.lazy` does not name stays eager.
+  `@Subscriber` that `subscribers.lazy` does not name stays eager, unless it is
+  marked `@Lazy()` (below).
 - **A unit loads as a whole.** The catalog imports every entry of the subscriber's unit; a
   subscriber that should load alone has a unit of its own. Loaded code stays until the process
   ends: JavaScript cannot unload a module.
 - The declaration rests on `lazyHost` of `@leyyo/core`, as `listeners.lazy` of `@leyyo/broker` and
   `scheduler.lazy` of `@leyyo/scheduler` do: the same check at start, one shared load and a failed
   load tried again.
+
+#### A subscriber marked `@Lazy()`
+
+A class marked `@Lazy()` of `@leyyo/core` keeps its declaration where an eager subscriber has it,
+on the class, and needs no `subscribers.lazy` call and no unit: `leyyo gen` reads the class and
+writes its record into `src/leyyo.lazy.gen.ts`, which `main.ts` imports first. The record holds
+what the decorators were given, so the start knows the subscriber without importing its file.
+
+```ts
+// cache.subscriber.ts: never imported at start (other code uses `import type` only)
+@Fqn('velo.caches.CacheSubscriber')
+@Lazy()
+@Subscriber()
+export class CacheSubscriber {
+  @OnChannel('caches.entry-changed', 'caches.entry-removed')
+  @Input(EntryChangedDto)
+  async changed(data: EntryChangedDto): Promise<void> { ... }
+}
+
+// its record in src/leyyo.lazy.gen.ts (kind 'subscriber'), written by leyyo gen
+data: {
+  options: {},
+  methods: [{ member: 'changed', args: ['caches.entry-changed', 'caches.entry-removed'] }],
+},
+```
+
+- **The record.** Its kind is `subscriber` and its `data` holds `options`, those of
+  `@Subscriber` (`{}` without them), and `methods`, one `{ member, args }` per `@OnChannel`
+  method with its channels or patterns as written, sorted by method and then by channels.
+  `leyyo gen` writes it from literal values only: channel names, options or policies written
+  inline. A constant or a policy imported from elsewhere is reported by `leyyo gen` and the class
+  is left out, as is a class without an `@OnChannel` method. Never edit the generated file by
+  hand.
+- **At start** the subscriber subscribes from its record (`lazyRecords.of('subscriber')`) on the
+  connection of its `@Subscriber`, through the same path as `subscribers.lazy`: a subscription
+  per channel, and nothing imported. The class loads on its first message, once, and is logged as
+  `lazy subscriber loaded`; a failed load fails that message, as for `subscribers.lazy`.
+- **A stale record.** When the class loads, its declaration is compared with its record
+  (`lazyRecords.verify` of `lazyRecords.hostDataOf`). A record that differs (`leyyo gen` was not
+  run after the class changed) is the developer warning `leyyo.core.lazy.stale.record`; the
+  subscriber keeps the recorded channels and options until the next start. A message of a
+  recorded channel that the class no longer handles fails with
+  `leyyo.pubsub.lazy-channels-mismatch` (the `channel` named): it is logged
+  (`a pub/sub message could not be handled`), counted `failed` and dropped, never passed
+  unhandled. Pub/sub keeps nothing, so such messages are lost until `leyyo gen` and a new start;
+  a channel the class added is not subscribed until then.
+- **Loaded at start.** With `LEYYO_LAZY=off` (tests), or when other code imported the class before
+  the start, the subscriber is mounted as an eager one, from its class (its options and channels),
+  and its record is only compared with it, with the same warning when it is stale.
+- **One declaration.** A class with a record that `subscribers.lazy` declares too stops the start
+  (`leyyo.pubsub.duplicate-subscriber`): keep one of the two. A record without a channel stops it
+  too (`leyyo.pubsub.no-channels`).
 
 ## Tests
 
