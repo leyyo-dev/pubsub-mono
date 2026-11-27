@@ -345,6 +345,27 @@ connected, else with `connect`.
 aborted it); the last two have no duration. Without a metrics package plugged into the core (the application
 imports no `@leyyo/app-infra`) nothing is measured.
 
+## Tracing
+
+With a tracer plugged into the core (`@leyyo/app-otel`), every message a subscriber handles,
+listened or pushed (`deliver`), runs in a span `process <channel>` (with that tracer a `CONSUMER`
+span), `<channel>` being the channel the message was published to. It is a child of the trace the
+message carries in its `traceparent` header, which `publish` writes from the active span; a message
+without one starts a trace of its own. The trace context is read whether or not the connection
+trusts the baggage.
+
+- The span of the subscriber method (the handler's span of `@leyyo/core`) is a child of the
+  `process` span, and the lines written after the handler carry the trace ids: the handler's
+  failure, the `complete()` of its call-scoped instances and the connection's own line
+  (`a pub/sub message could not be handled`).
+- The span ends with the call attributes of the message's `event` context, among them
+  `messaging.system` (the driver), `messaging.destination.name` (the channel),
+  `messaging.message.id` (when the driver has one), `ctx.kind` (`event`) and `ctx.correlationId`;
+  a failed handler ends it with its error. A handler aborted by a stop of its subscriber ends it
+  without one (the message is `dropped`).
+- The loop of an iterator runs in the caller's context, so its messages get no span of their own.
+- Without a tracer nothing is started and nothing changes.
+
 ## Subscribers and publishers
 
 ```ts

@@ -135,6 +135,10 @@ errors. The READMEs keep the reference of each package; this file gathers the re
 - Metrics: `pubsub_messages_published_total`, `pubsub_messages_received_total{result}`,
   `pubsub_message_duration_seconds`. A received message is labelled with the channel or pattern it
   was subscribed with, never the channel a pattern matched, so the label values stay bounded.
+- Tracing (2026-11-27, broker-329): with a tracer plugged into the core (`@leyyo/app-otel`), each
+  message a subscriber handles runs in a span `process <channel>`, a child of its `traceparent`,
+  set in the base around the handler as in leyyo/broker-mono, so the handler's span is its child,
+  the lines after it carry the trace, and every driver gets it without code of its own.
 
 ## 7. Hooks
 

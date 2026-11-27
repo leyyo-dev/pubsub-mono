@@ -118,6 +118,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `lazy-channels-mismatch`) fail that message like any handler (logged, counted `failed`, dropped),
   and the next message loads again. A decorated class whose FQN is declared lazily is not mounted
   eagerly; options on its `@Subscriber` stop the start (`lazy-declared-twice`).
+  A `@Lazy() @Subscriber` class (common-1475) keeps its declaration on the class: `prepare`
+  subscribes it from its record (`lazyRecords.of('subscriber')`,
+  `{ options, methods: [{ member, args }] }`) through the same path and compares the loaded class
+  with it (`lazyRecords.verify` of `lazyRecords.hostDataOf`); a message of a recorded channel the
+  class no longer handles fails (`lazy-channels-mismatch`). One loaded at start is mounted eagerly
+  and compared there; a record that `subscribers.lazy` declares too stops the start.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 

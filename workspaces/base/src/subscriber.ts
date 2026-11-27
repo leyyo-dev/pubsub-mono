@@ -8,6 +8,7 @@ import {
   DeveloperError,
   lazyFqnOf,
   lazyHost,
+  lazyRecords,
   logger,
   messagingPolicyTool,
   nameOf,
@@ -20,6 +21,8 @@ import {
   type HandlerPlan,
   type LazyEntryLike,
   type LazyHost,
+  type LazyHostData,
+  type LazyRecord,
   type MessagingTarget,
   testResets,
 } from '@leyyo/core';
@@ -48,10 +51,18 @@ interface PreparedSubscriber {
 /** The `@OnChannel` methods of a subscriber class, compiled: the plan of each channel or pattern. */
 type CompiledSubscriber = ReadonlyMap<string, HandlerPlan>;
 
-/** A subscriber declared with `subscribers.lazy`, its class loaded on its first message. */
+/**
+ * A lazy subscriber, its class loaded on its first message: declared with `subscribers.lazy`, or a
+ * class of `@Lazy()` known from its record (`src/leyyo.lazy.gen.ts` of `leyyo gen`).
+ */
 interface LazySubscriber {
   readonly options: LazySubscriberOptions;
   readonly host: LazyHost<CompiledSubscriber>;
+  /**
+   * Known from its record: its class keeps the declaration (`@Subscriber`, `@OnChannel`), compared
+   * with the record when it loads; one of `subscribers.lazy` declares nothing on its class.
+   */
+  readonly isRecorded: boolean;
   /** The compile options of `prepare`, which the load of the class uses. */
   compile: CompileOptions;
 }
@@ -174,7 +185,15 @@ export interface SubscriberPool {
    * `leyyo.core.connections.inbound-on-outbound` for a subscriber of an outbound driver, and the
    * checks of `compileHandler`; for a lazy subscriber `leyyo.pubsub.lazy-without-unit` when no
    * unit lists its FQN, and `leyyo.pubsub.lazy-declared-twice` for its class imported before the
-   * start with options on `@Subscriber`.
+   * start with options on `@Subscriber`; `leyyo.pubsub.duplicate-subscriber` for a record that
+   * `subscribers.lazy` declares too, and `leyyo.pubsub.no-channels` for a record without a channel.
+   *
+   * A class of `@Lazy()` with a record (`lazyRecords.of('subscriber')`, registered by
+   * `src/leyyo.lazy.gen.ts`) subscribes from the record, importing nothing, and loads on its first
+   * message; its class is compared with the record then (`lazyRecords.verify`: a stale record is a
+   * developer warning, and a message of a recorded channel its class no longer handles fails, logged
+   * and dropped like any failed message). Such a class loaded at start anyway is mounted as an
+   * eager subscriber, from its class, and compared with its record there.
    */
   prepare(options?: SubscriberMountOptions): void;
   /**
@@ -280,7 +299,7 @@ class SubscriberPoolImpl implements SubscriberPool {
         },
       );
     }
-    this._lazy.set(fqn, { options, host, compile: {} });
+    this._lazy.set(fqn, { options, host, isRecorded: false, compile: {} });
   }
 
   prepare(options: SubscriberMountOptions = {}): void {
@@ -293,15 +312,42 @@ class SubscriberPoolImpl implements SubscriberPool {
     const compile = { ...given, container };
     this._isPrepared = true;
     const entries: PreparedSubscriber[] = [];
+    const records = new Map<string, LazyRecord>();
+    for (const record of lazyRecords.of('subscriber')) {
+      if (this._lazy.get(record.fqn)?.isRecorded === false) {
+        throw setupError(
+          'leyyo.pubsub.duplicate-subscriber',
+          `The subscriber ${record.fqn} is marked @Lazy() and declared with subscribers.lazy as well`,
+          {
+            subscriber: record.fqn,
+            file: record.file,
+            hint: 'A subscriber is known by its FQN and subscribes once to each of its channels, so it has one declaration: the record leyyo gen wrote of its @Lazy() class, or subscribers.lazy.',
+            fix: `Keep @Lazy() on the class and remove subscribers.lazy('${record.fqn}', { ... }), or the other way round.`,
+          },
+        );
+      }
+      records.set(record.fqn, record);
+    }
     for (const cls of subscribers) {
       const fqn = nameOf(cls);
-      if (this._lazy.has(fqn)) {
+      const declared = this._lazy.get(fqn);
+      if (declared !== undefined && !declared.isRecorded) {
         // A lazy subscriber's class imported before the start (by other code): its declaration is
         // still the lazy one, and the class may declare nothing.
         this._checkLazyClass(cls, fqn);
         continue;
       }
+      if (records.delete(fqn)) {
+        // A class of `@Lazy()` loaded at start (core warns of it, unless `LEYYO_LAZY=off`) is
+        // mounted as an eager one, from its class; its record is only compared with the class.
+        this._lazy.delete(fqn);
+        lazyRecords.verify(fqn, this._recordDataOf(cls));
+      }
       entries.push(this._prepare(cls, compile, mode));
+    }
+    // The classes of `@Lazy()` not loaded: subscribed from their records, importing nothing.
+    for (const record of records.values()) {
+      this._lazy.set(record.fqn, this._fromRecord(record));
     }
     for (const [fqn, declared] of this._lazy) {
       declared.host.check();
@@ -461,9 +507,21 @@ class SubscriberPoolImpl implements SubscriberPool {
             handler: async (message: PubsubMessage) => {
               const loaded = await host.load(container === undefined ? {} : { container });
               const plan = loaded.get(channel);
-              if (plan !== undefined) {
-                await this._handle(plan, message);
+              if (plan === undefined) {
+                // Only for a stale record: a channel it subscribed that its class no longer
+                // handles. The message fails (logged, dropped) instead of passing unhandled.
+                throw new DeveloperError(
+                  'leyyo.pubsub.lazy-channels-mismatch',
+                  `The class of the lazy subscriber ${fqn} handles no ${channel}`,
+                  {
+                    subscriber: fqn,
+                    channel,
+                    hint: 'The subscriber subscribed at start to the channels of its record; its class, loaded since, has no @OnChannel method of this one, so leyyo gen was not run after the class changed.',
+                    fix: 'Run leyyo gen (npm run dev keeps it fresh) and start again.',
+                  },
+                );
               }
+              await this._handle(plan, message);
             },
           },
         };
@@ -539,12 +597,20 @@ class SubscriberPoolImpl implements SubscriberPool {
         },
       );
     }
-    this._checkLazyClass(cls, fqn);
+    if (declared.isRecorded) {
+      // The class keeps the declaration: compared with its record, a stale one is a warning.
+      lazyRecords.verify(fqn, this._recordDataOf(cls));
+    } else {
+      this._checkLazyClass(cls, fqn);
+    }
     const plans = new Map<string, HandlerPlan>();
     for (const { plan, channels } of this._compile(cls, declared.compile)) {
       for (const target of channels) {
         plans.set(messagingPolicyTool.nameOf(target), plan);
       }
+    }
+    if (declared.isRecorded) {
+      return plans;
     }
     const channels = declared.options.channels.map((t) => messagingPolicyTool.nameOf(t));
     const unhandled = channels.filter((c) => !plans.has(c));
@@ -563,6 +629,46 @@ class SubscriberPoolImpl implements SubscriberPool {
       );
     }
     return plans;
+  }
+
+  /**
+   * A lazy subscriber from the record of its `@Lazy()` class: the options of its `@Subscriber` and
+   * the channels of its `@OnChannel` methods, as `leyyo gen` read them (with the checks of
+   * `@OnChannel`).
+   * @throws {DeveloperError} `leyyo.pubsub.no-channels` for a record without a channel.
+   */
+  private _fromRecord(record: LazyRecord): LazySubscriber {
+    // The record holds what the decorators were given; the area knows its shape.
+    const data = record.data as Partial<LazyHostData>;
+    const channels = (data.methods ?? []).flatMap((m) =>
+      onChannelDef.resolveOptions(m.args as readonly MessagingTarget[]),
+    );
+    if (channels.length === 0) {
+      throw new DeveloperError(
+        'leyyo.pubsub.no-channels',
+        `The record of the lazy subscriber ${record.fqn} has no channel`,
+        {
+          subscriber: record.fqn,
+          file: record.file,
+          hint: 'A lazy subscriber subscribes at start to the channels of the @OnChannel methods its record lists, before its class is loaded; with none it would never run.',
+          fix: 'Give the class an @OnChannel method and run leyyo gen; never edit src/leyyo.lazy.gen.ts by hand.',
+        },
+      );
+    }
+    return {
+      options: { ...(data.options as SubscriberOptions | undefined), channels },
+      host: this._lazyHost(record.fqn),
+      isRecorded: true,
+      compile: {},
+    };
+  }
+
+  /**
+   * The declaration of a subscriber class in the shape of its record, so `lazyRecords.verify`
+   * compares the two: built by `lazyRecords.hostDataOf`, in the order of `leyyo gen`.
+   */
+  private _recordDataOf(cls: AnyClass): LazyHostData {
+    return lazyRecords.hostDataOf(cls, { host: subscriberDef, method: onChannelDef });
   }
 
   /**

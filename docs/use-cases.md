@@ -463,6 +463,32 @@ fields (timeouts, bounds) stay open.
 
 **pubsub-e152** pubsub-t96, pubsub-t101
 
+## A signal's span continues the publisher's trace
+
+**Situation.** A price change in one service publishes `stocks.level-changed`, and every pod of
+another service clears a local cache on it. When one pod fails to, the tracing backend should show
+that pod's work in the trace of the change, and its failure line should carry the trace id.
+
+**In NestJS.** Nest has no tracing of its own. The OpenTelemetry instrumentations patch a client
+library (one package per library: ioredis, pg), and a pub/sub message carries the trace only when
+the team writes the trace context into the payload and reads it back in every handler.
+
+**What Leyyo offers.** With `@leyyo/app-otel` imported, `publish` writes `traceparent` from the
+active span, and every message a subscriber handles runs in a span `process <channel>` that
+continues that trace. The subscriber method's span is its child, and the lines written after the
+handler (its failure, `complete()` of its call-scoped instances, the connection's failure line)
+carry the trace ids. The span ends with the attributes of the message's context:
+`messaging.system`, `messaging.destination.name` (the channel) and `messaging.message.id` where the
+driver has one. It sits in the base, so Redis, NATS and PostgreSQL have it alike.
+
+**What it brings.**
+
+- The pods that took a signal show in the trace that sent it, with no code in subscribers.
+- The failure line of a subscriber leads to its trace.
+- Without a tracer nothing is started.
+
+**pubsub-u182** pubsub-t179
+
 ## At parity with NestJS
 
 Publishing and receiving events on Redis and NATS (`@nestjs/microservices`), Redis patterns,
