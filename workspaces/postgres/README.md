@@ -50,7 +50,12 @@ PubsubPostgres.named('events').configure({ host, database, user, password });
 - `PUBSUB_POSTGRES_*` (`PubsubPostgresConfig`) is the config of `@leyyo/sql-postgres` under its
   own prefix, with `PUBSUB_POSTGRES_CHANNEL_PREFIX`. A key that is not set falls back to
   `SQL_POSTGRES_*`, except the password (a secret).
-- At bootstrap it shares an attached `SqlPostgres` with the same connection parameters (and no
+- The connection opens at bootstrap when a subscriber uses it or it is eager (`eager: true`,
+  `PUBSUB_POSTGRES_EAGER`, `PUBSUB_EAGER`), else on its first publish (the base's "When a
+  connection opens"). `PUBSUB_POSTGRES_LISTENERS=off` holds its subscribers back until
+  `subscribers.start(...)`. `.native` before it opened throws `leyyo.pubsub.not-open`: await
+  `pubsub.connect()` first, read it after a publish, or make the connection eager.
+- When it opens it shares an attached `SqlPostgres` with the same connection parameters (and no
   `.native(...)`); otherwise it opens one of its own with the code of `@leyyo/sql-postgres` and
   closes it with the pub/sub. A shared one stays its own host's.
 - It publishes with `pg_notify` through the pool and listens on one client taken from it (one
@@ -90,6 +95,8 @@ PubsubPostgres.named('events').configure({ host, database, user, password });
 | `PUBSUB_POSTGRES_SSL`                  | boolean \| undefined | (optional), else `SQL_POSTGRES_SSL`                  |        |              |
 | `PUBSUB_POSTGRES_CHANNEL_PREFIX`       | text \| undefined    | (optional)                                           |        |              |
 | `PUBSUB_POSTGRES_IS_BAGGAGE_TRUSTED`   | boolean \| undefined | (optional)                                           |        |              |
+| `PUBSUB_POSTGRES_EAGER`                | boolean \| undefined | (optional)                                           |        |              |
+| `PUBSUB_POSTGRES_LISTENERS`            | boolean \| undefined | (optional)                                           |        |              |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

@@ -71,7 +71,8 @@ describe('health checks', () => {
     const check = infra.checks.get('pubsub-events');
     assert.equal(check?.critical, false);
     assert.equal(check.connection?.isRequired, false);
-    testMatch.same(check.connection.users, [PricePublisher.name, PriceSubscriber.name]);
+    // The subscribers are prepared before the publishers are declared: they decide the opens.
+    testMatch.same(check.connection.users, [PriceSubscriber.name, PricePublisher.name]);
     await assert.rejects(check.check(new AbortController().signal));
     await assert.rejects(
       events.publish('prices.price-changed', { data: 1 }),
@@ -90,7 +91,7 @@ describe('health checks', () => {
 
 describe('tasks of leyyo run', () => {
   // After pubsub-t63: its subscriber and publisher stay in the registry, bound to the connection `events`.
-  test('[pubsub-t64] a task run opens the connection and declares the publishers but subscribes no subscriber', async () => {
+  test('[pubsub-t64] a task run declares the publishers but subscribes no subscriber; the connection opens on its first publish', async () => {
     config.load({ sources: [testTool.source()] });
     const got: unknown[] = [];
     @Subscriber({ pubsub: 'events' })
@@ -110,10 +111,12 @@ describe('tasks of leyyo run', () => {
     try {
       const host = new PubsubHost();
       await host.connect();
-      assert.equal(events.isConnected, true);
+      // No subscriber is mounted in a task, so nothing opens the connection at start.
+      assert.equal(events.isConnected, false);
       testMatch.same(declare.mock.calls, testMatch.someOf([['prices.price-changed']]));
       assert.equal(subscribers.list().length, 0);
       await events.publish('stocks.stock-changed', { data: 1 });
+      assert.equal(events.isConnected, true);
       await events.drain();
       testMatch.same(got, []);
       await host.close();

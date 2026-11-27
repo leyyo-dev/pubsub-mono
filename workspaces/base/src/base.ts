@@ -4,6 +4,8 @@ import {
   asl,
   callHandler,
   BaseError,
+  config,
+  type ConnectionDirection,
   connections,
   correlation,
   DeveloperError,
@@ -27,6 +29,7 @@ import {
 } from '@leyyo/core';
 import { retryTool } from '@leyyo/util-retry';
 import { ChannelCache } from './channel-cache.ts';
+import { PubsubConfig } from './config/pubsub.config.ts';
 import type { PubsubAuthenticationError } from './errors/pubsub-authentication.error.ts';
 import type { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
 import { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
@@ -91,6 +94,19 @@ export interface PubsubOptions {
    * first time, and made again on its next publish (`prd.6.1`).
    */
   readonly maxChannels?: number | undefined;
+  /**
+   * Whether the connection opens at start also without subscribers. Off by default: a connection
+   * with a subscriber opens at start, one without opens on its first publish (or other call), so
+   * its library is loaded and its connection made only then, and a wrong secret shows there. Its
+   * config is still read and checked at start. `PUBSUB_EAGER` wins over it.
+   */
+  readonly eager?: boolean | undefined;
+  /**
+   * Whether its subscribers subscribe at start; on by default. Off, they are held back (logged
+   * once, shown in the health check) until `subscribers.start(...)`: one image runs web pods
+   * without subscribers and worker pods with them. `PUBSUB_LISTENERS` wins over it.
+   */
+  readonly listeners?: boolean | undefined;
 }
 
 /** The numbers of the options, with the smallest and the largest value each takes. */
@@ -142,6 +158,16 @@ export interface PubsubBaseLeyyo<O> {
   options(): O;
   /** What `.native(...)` gave the driver; `undefined` without it. */
   readonly library: unknown;
+  /**
+   * Whether the connection opens at start also without subscribers: `PUBSUB_EAGER`, else its own
+   * `eager`. Reads its options (after the config load).
+   */
+  isEager(): boolean;
+  /**
+   * Whether its subscribers subscribe at start: `PUBSUB_LISTENERS`, else its own `listeners`.
+   * Reads its options (after the config load).
+   */
+  isListening(): boolean;
   /** Pauses the subscribers the command of the hub names (`docs/hooks.md` 7.4 of leyyo/common-mono). */
   pauseReaders(command: MessagingReaderCommand): Promise<void>;
   /** Resumes the subscribers the command names that no other pause holds. */
@@ -389,6 +415,14 @@ export abstract class PubsubBase<
     return { configure: (value) => setup.configure(value) };
   }
 
+  /**
+   * What the driver does with its server: `mixed` for a pub/sub connection (it publishes and
+   * subscribes). A driver that only publishes says `outbound`; a subscriber mounted on it is a
+   * developer error at start. Read by `PubsubHost` to decide when the connection opens
+   * (`connections.start` of `@leyyo/core`).
+   */
+  static direction: ConnectionDirection = 'mixed';
+
   /** The name of the connection, unique among the pub/sub connections of the process. */
   readonly name: string;
   /** The driver, e.g. `redis`. */
@@ -452,6 +486,8 @@ export abstract class PubsubBase<
   get $leyyo(): PubsubBaseLeyyo<O> {
     this._pubsubLeyyo ??= {
       options: () => this.resolved(),
+      isEager: () => this._areaSettings()?.eager ?? this.resolved().eager === true,
+      isListening: () => this._areaSettings()?.listeners ?? this.resolved().listeners !== false,
       library: this._pubsubLibrary,
       pauseReaders: (command) => this._pauseReaders(command),
       resumeReaders: (command) => this._resumeReaders(command),
@@ -528,9 +564,15 @@ export abstract class PubsubBase<
     return shared;
   }
 
+  /** What the driver does with its server: the `static direction` of its class. */
+  get direction(): ConnectionDirection {
+    return (this.constructor as { direction?: ConnectionDirection }).direction ?? 'mixed';
+  }
+
   /**
    * The client of the driver's library, for what Leyyo does not offer.
-   * @throws {DeveloperError} `leyyo.pubsub.not-open` before the connection is open.
+   * @throws {DeveloperError} `leyyo.pubsub.not-open` before the connection is open: at bootstrap
+   * for a connection with subscribers or an eager one, else on its first publish.
    */
   abstract get native(): N;
 
@@ -547,8 +589,9 @@ export abstract class PubsubBase<
   }
 
   /**
-   * Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. Does
-   * nothing when it is open. Once open, the hooks are told (`opened`): the connection's own, else
+   * Opens the connection: `PubsubHost` calls it at bootstrap for a connection with subscribers or
+   * an eager one, else its first call (a publish) does, after the config is loaded. Does nothing
+   * when it is open; concurrent calls share one open. Once open, the hooks are told (`opened`): the connection's own, else
    * those of every data source and of `pubsubs.hook(...)`. It waits at most `callTimeoutMs`; an
    * open that ends later still leaves the connection open.
    * @throws {PubsubTimeoutError} When the open takes longer than `callTimeoutMs`.
@@ -1253,7 +1296,11 @@ export abstract class PubsubBase<
     return cls.from(e, { pubsub: this.name, op });
   }
 
-  /** Opens the connection of the driver; does nothing when it is open. `connect` calls it. */
+  /**
+   * Opens the connection of the driver; does nothing when it is open. `connect` calls it. A driver
+   * loads its library here (`await import(...)`, types with `import type`), so an application
+   * whose connection never opens never loads it.
+   */
   protected abstract open(): Promise<void>;
   /** Asks the server for an answer. */
   protected abstract sendPing(): Promise<void>;
@@ -1538,6 +1585,11 @@ export abstract class PubsubBase<
     throw error;
   }
 
+  /** `PUBSUB_EAGER` and `PUBSUB_LISTENERS`, once the config is loaded. */
+  private _areaSettings(): PubsubConfig | undefined {
+    return config.isLoaded ? config.get(PubsubConfig) : undefined;
+  }
+
   /** The channel prefix on the wire, with its dot; empty without one. */
   private _wirePrefix(): string {
     const prefix = this.resolved().channelPrefix;
@@ -1613,6 +1665,10 @@ export abstract class PubsubBase<
       connection?.assertUp();
     }
     try {
+      // A connection left for its first use opens here; concurrent first calls share one open.
+      if (connection !== undefined && !this.isConnected) {
+        await connection.ensureOpen();
+      }
       if (!this.isConnected) {
         throw new PubsubUnavailableError({ pubsub: this.name, op });
       }

@@ -441,8 +441,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
         'The PostgreSQL pub/sub works once it is connected',
         {
           pubsub: this.name,
-          hint: 'The connection opens at bootstrap; before that it has no PostgreSQL client.',
-          fix: 'Use the connection after the application has started (in a handler or an @OnReady method), not while modules load or in a constructor; check isConnected when unsure.',
+          hint: 'The connection opens at bootstrap when it has subscribers or is eager, else on its first publish; before that it has no PostgreSQL client.',
+          fix: 'Await pubsub.connect() before reading .native, read it after a publish, or open the connection at start with .configure({ eager: true }) (PUBSUB_POSTGRES_EAGER=true).',
         },
       );
     }

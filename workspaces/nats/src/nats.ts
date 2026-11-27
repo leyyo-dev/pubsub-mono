@@ -13,12 +13,11 @@ import {
   type WireListenOptions,
   type WireMessage,
 } from '@leyyo/pubsub';
-import {
-  connect,
-  headers as natsHeaders,
-  type NatsConnection,
-  type NodeConnectionOptions,
-  type Subscription as NatsSubscription,
+import type * as NatsTransport from '@nats-io/transport-node';
+import type {
+  NatsConnection,
+  NodeConnectionOptions,
+  Subscription as NatsSubscription,
 } from '@nats-io/transport-node';
 import { retryTool } from '@leyyo/util-retry';
 import { PubsubNatsConfig, type PubsubNatsOptions } from './config/nats.config.ts';
@@ -82,6 +81,8 @@ const AUTH_NAMES = new Set([
 export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   private readonly _library: PubsubNatsNative;
   private _connection: NatsConnection | undefined;
+  /** The NATS library, loaded on the first open: a connection that never opens never loads it. */
+  private _transport: typeof NatsTransport | undefined;
   /** The open under way, so two callers never build two connections. */
   private _opening: Promise<void> | undefined;
   /** Aborted by `disconnect`: ends the reconnecting. */
@@ -158,7 +159,9 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
         });
       }
     }
-    const connection = await connect(this._connectOptions());
+    // Loaded on the first open: an application whose connection never opens never loads it.
+    this._transport ??= await import('@nats-io/transport-node');
+    const connection = await this._transport.connect(this._connectOptions());
     this._connection = connection;
     void connection.closed().then((e) => {
       this._lost(connection, e);
@@ -260,13 +263,13 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   }
 
   protected send(channel: string, message: WireMessage): Promise<void> {
-    const connection = this._ready();
+    const { connection, transport } = this._loaded();
     const limitBytes = connection.info?.max_payload;
     const bytes = Buffer.byteLength(message.value);
     if (limitBytes !== undefined && bytes > limitBytes) {
       throw new PubsubMessageTooLargeError({ pubsub: this.name, bytes, limitBytes });
     }
-    const headers = natsHeaders();
+    const headers = transport.headers();
     for (const [key, value] of Object.entries(message.headers)) {
       headers.set(key, value);
     }
@@ -332,16 +335,30 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
 
   private _ready(): NatsConnection {
     if (this._connection === undefined) {
-      throw new DeveloperError(
-        'leyyo.pubsub.not-open',
-        'The NATS connection exists once it is opened',
-        {
-          pubsub: this.name,
-          hint: 'The connection opens at bootstrap; before that it has no NATS client.',
-          fix: 'Use the connection after the application has started (in a handler or an @OnReady method), not while modules load or in a constructor; check isConnected when unsure.',
-        },
-      );
+      throw this._notOpen();
     }
     return this._connection;
+  }
+
+  /** The connection and the library it was opened with, both there once it opened. */
+  private _loaded(): { connection: NatsConnection; transport: typeof NatsTransport } {
+    const connection = this._ready();
+    if (this._transport === undefined) {
+      throw this._notOpen();
+    }
+    return { connection, transport: this._transport };
+  }
+
+  /** `leyyo.pubsub.not-open`: the connection or its library is used before the first open. */
+  private _notOpen(): DeveloperError {
+    return new DeveloperError(
+      'leyyo.pubsub.not-open',
+      'The NATS connection exists once it is opened',
+      {
+        pubsub: this.name,
+        hint: 'The connection opens at bootstrap when it has subscribers or is eager, else on its first publish; before that it has no NATS client.',
+        fix: 'Await pubsub.connect() before reading .native, read it after a publish, or open the connection at start with .configure({ eager: true }) (PUBSUB_NATS_EAGER=true).',
+      },
+    );
   }
 }

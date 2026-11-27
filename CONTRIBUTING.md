@@ -26,7 +26,11 @@ broker work; leyyo/broker-mono plans them (`workspaces.md`).
   package already connects to builds on that package instead, as a peer dependency:
   `pubsub-redis` on `@leyyo/cache-redis`, `pubsub-postgres` on `@leyyo/sql-postgres` (`dsr.5`):
   their configs extend the root's under their own prefix with a `fallback`, and
-  `PubsubBase.shareOf` finds an attached root connection with the same parameters to share.
+  `PubsubBase.shareOf` finds an attached root connection with the same parameters to share,
+  when the connection opens.
+- A driver loads its own library with `await import(...)` in `open()` (types with `import type`),
+  so importing the driver loads no library: NATS does (`@nats-io/transport-node`). None of the
+  drivers re-exports its library, so none has a `/sdk` entry.
 - There is no `pubsub-contracts` and no `pubsub-types`.
 - Inside this repository packages resolve to their source through the `@leyyo/pubsub-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
@@ -41,7 +45,13 @@ standard TC39 decorators, `@leyyo/core` imported first.
   driver `Pubsub{Driver}` extends `PubsubBase` and its setup `PubsubSetup` (`.configure(...)`,
   `.native(...)`, `.attach()`); its config `Pubsub{Driver}Config` (`PUBSUB_{DRIVER}_*`) is on
   demand. `.attach()` adds the connection to the pool (`pubsubs.get(name)`, `main` by default), and
-  `PubsubHost` opens and closes them with the lifecycle.
+  `PubsubHost` opens and closes them with the lifecycle: it reads every connection's config at
+  bootstrap, prepares the subscribers (`subscribers.prepare`), opens a connection with a `pull`
+  subscriber (or an eager one) then, and leaves any other for its first use
+  (`connections.register` / `start` / `ensureOpen` of `@leyyo/core`; `_run` of `PubsubBase` opens
+  it). A driver's `static direction` is `mixed` unless it only publishes. `PubsubConfig`
+  (`PUBSUB_EAGER`, `PUBSUB_LISTENERS`) wins over the `eager` and `listeners` of every
+  connection.
 - Channels follow the topic names of `nam.9`: `<domain>.<event-name>`, kebab-case segments, no
   version in the name (`dataVersion` travels in a header). A subscriber may give patterns where
   `*` stands for one segment; a driver whose system matches wider (Redis) leaves the rest to the

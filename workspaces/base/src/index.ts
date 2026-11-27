@@ -7,6 +7,7 @@ export { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
 export { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 export { pubsubEnvelope, type PubsubEnvelope } from './envelope.ts';
 export type { IterateOptions, PubsubIterator } from './iterator.ts';
+export { PUBSUB_CONFIG, PubsubConfig } from './config/pubsub.config.ts';
 export { PubsubHost } from './host.ts';
 export { pubsubMetrics, type PubsubMetrics, type ReceiveResult } from './metrics.ts';
 export { pubsubs, type PubsubPool } from './pool.ts';

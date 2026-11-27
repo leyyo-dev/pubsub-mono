@@ -137,7 +137,8 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
   }
 
   /**
-   * Creates the pubsub and adds it to the pool; it opens at bootstrap.
+   * Creates the pubsub and adds it to the pool; it opens at bootstrap when it has subscribers or is
+   * eager, else on its first publish.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.pubsub.missing-options` without
    * `.configure(...)`, `leyyo.pubsub.no-config`, `leyyo.core.setup.attached`,

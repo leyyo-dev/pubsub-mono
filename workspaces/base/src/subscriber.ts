@@ -30,6 +30,13 @@ interface WaitingSubscriber {
   readonly options: SubscribeOptions;
 }
 
+/** A subscriber class compiled by `prepare`: its methods, subscribed together by `mount` or `start`. */
+interface PreparedSubscriber {
+  readonly cls: AnyClass;
+  readonly connection: string;
+  readonly methods: readonly WaitingSubscriber[];
+}
+
 /** Options of `@Subscriber`; they hold for every channel of the class. */
 export interface SubscriberOptions {
   /** The pub/sub connection it listens on; `main` when left out. */
@@ -126,12 +133,34 @@ export interface SubscriberMountOptions extends CompileOptions {
 /** The subscribers of the process: subscribed once, after the connections are open. */
 export interface SubscriberPool {
   /**
-   * Compiles the subscriber methods and subscribes each with its channels. `PubsubHost` calls it
-   * at bootstrap.
-   * @throws {DeveloperError} `leyyo.pubsub.duplicate-channel`, `leyyo.pubsub.not-found`, the checks
-   * of `subscribe` and of `compileHandler`.
+   * Compiles the subscriber methods, before any connection opens: each class in `pull` mode
+   * becomes an inbound user of its connection (`use(cls, 'inbound')` of `@leyyo/core`), so the
+   * connection opens at start, and `mount` subscribes it. The subscribers of a connection whose
+   * listeners are off (`listeners: false`, `PUBSUB_<DRIVER>_LISTENERS=off`, `PUBSUB_LISTENERS=off`)
+   * are held back instead, logged once at `info`, until `start`. `PubsubHost` calls it at
+   * bootstrap.
+   * @throws {DeveloperError} `leyyo.pubsub.duplicate-channel`, `leyyo.pubsub.not-found`,
+   * `leyyo.core.connections.inbound-on-outbound` for a subscriber of an outbound driver, and the
+   * checks of `compileHandler`.
+   */
+  prepare(options?: SubscriberMountOptions): void;
+  /**
+   * Subscribes each prepared class with its channels (`prepare` runs first, with these options,
+   * when nothing was prepared). A subscriber of an optional connection that is down waits for it
+   * (`mountWaiting`). `PubsubHost` calls it at bootstrap.
+   * @throws {DeveloperError} the checks of `prepare` and of `subscribe`.
    */
   mount(options?: SubscriberMountOptions): Promise<void>;
+  /**
+   * Starts the subscribers held back at start (`prepare`), of one connection or of all; their
+   * connection opens when it is not open yet. A subscriber of an optional connection that is down
+   * waits for it. Called by the application (a command, a hub message) when the pod should take
+   * messages.
+   * @throws {PubsubUnavailableError} what `subscribe` throws for a required connection.
+   */
+  start(connection?: string): Promise<void>;
+  /** The subscriber classes held back at start, of one connection or of all, not started yet. */
+  held(connection?: string): readonly string[];
   /**
    * Subscribes the subscribers of an optional connection that was down when they were mounted;
    * `PubsubHost` calls it once the connection is back. A subscriber whose connection is still down
@@ -142,15 +171,22 @@ export interface SubscriberPool {
   stop(): Promise<void>;
   /** The running subscriptions, one per `@OnChannel` method. */
   list(): Subscription[];
-  /** Only for tests: forgets the subscriptions and the waiting subscribers without stopping them. */
+  /**
+   * Only for tests: forgets the subscriptions, the prepared, held and waiting subscribers without
+   * stopping them.
+   */
   $testReset(): void;
 }
 
 class SubscriberPoolImpl implements SubscriberPool {
   private readonly _subscriptions: Subscription[] = [];
   private readonly _waiting: WaitingSubscriber[] = [];
+  /** The subscribers `prepare` compiled for `mount`. */
+  private _prepared: PreparedSubscriber[] | undefined;
+  /** The subscribers held back at start, until `start`. */
+  private readonly _held: PreparedSubscriber[] = [];
 
-  async mount(options: SubscriberMountOptions = {}): Promise<void> {
+  prepare(options: SubscriberMountOptions = {}): void {
     const {
       container = globalContainer,
       subscribers = container.classesBy(subscriberDef),
@@ -158,9 +194,62 @@ class SubscriberPoolImpl implements SubscriberPool {
       ...given
     } = options;
     const compile = { ...given, container };
+    const prepared: PreparedSubscriber[] = [];
+    const held = new Map<string, string[]>();
     for (const cls of subscribers) {
-      this._subscriptions.push(...(await this._subscribe(cls, compile, mode)));
+      const entry = this._prepare(cls, compile, mode);
+      const connection = connections.find('pubsub', entry.connection);
+      if (pubsubs.get(entry.connection).$leyyo.isListening()) {
+        // The class listens on the connection (`usedBy` of /infra/ready); one that pulls is an
+        // inbound user, which opens it at start. One in `push` mode never listens through it.
+        connection?.use(cls.name, mode === 'push' ? undefined : 'inbound');
+        prepared.push(entry);
+        continue;
+      }
+      if (mode !== 'push') {
+        connection?.assertInbound(cls.name);
+      }
+      connection?.use(cls.name);
+      this._held.push(entry);
+      held.set(entry.connection, [...(held.get(entry.connection) ?? []), cls.name]);
     }
+    for (const [connection, names] of held) {
+      log.info('subscribers held back until subscribers.start(...)', {
+        pubsub: connection,
+        subscribers: names,
+      });
+    }
+    this._prepared = prepared;
+  }
+
+  async mount(options: SubscriberMountOptions = {}): Promise<void> {
+    if (this._prepared === undefined) {
+      this.prepare(options);
+    }
+    const prepared = this._prepared ?? [];
+    this._prepared = undefined;
+    for (const entry of prepared) {
+      this._subscriptions.push(...(await this._subscribe(entry)));
+    }
+  }
+
+  async start(connection?: string): Promise<void> {
+    for (const entry of this._held.filter(
+      (h) => connection === undefined || h.connection === connection,
+    )) {
+      this._held.splice(this._held.indexOf(entry), 1);
+      const pulls = entry.methods.some((m) => m.options.mode !== 'push');
+      connections
+        .find('pubsub', entry.connection)
+        ?.use(entry.cls.name, pulls ? 'inbound' : undefined);
+      this._subscriptions.push(...(await this._subscribe(entry)));
+    }
+  }
+
+  held(connection?: string): readonly string[] {
+    return this._held
+      .filter((h) => connection === undefined || h.connection === connection)
+      .map((h) => h.cls.name);
   }
 
   async mountWaiting(connection: string): Promise<void> {
@@ -185,6 +274,8 @@ class SubscriberPoolImpl implements SubscriberPool {
 
   async stop(): Promise<void> {
     this._waiting.length = 0;
+    this._held.length = 0;
+    this._prepared = undefined;
     const running = this._subscriptions.splice(0);
     await Promise.allSettled(running.map((s) => s.stop()));
   }
@@ -196,6 +287,8 @@ class SubscriberPoolImpl implements SubscriberPool {
   $testReset(): void {
     this._subscriptions.length = 0;
     this._waiting.length = 0;
+    this._held.length = 0;
+    this._prepared = undefined;
   }
 
   /** Whether the error is of an optional connection that is down; its subscribers wait for it then. */
@@ -204,17 +297,15 @@ class SubscriberPoolImpl implements SubscriberPool {
     return e instanceof PubsubUnavailableError && state !== undefined && !state.isRequired;
   }
 
-  private async _subscribe(
+  /** Compiles the `@OnChannel` methods of a class into what `_subscribe` subscribes. */
+  private _prepare(
     cls: AnyClass,
     compile: CompileOptions,
     mode: DeliveryMode | undefined,
-  ): Promise<Subscription[]> {
+  ): PreparedSubscriber {
     const [host] = registry.decoratorsOf(cls, { def: subscriberDef });
     const options = (host?.options as SubscriberOptions | undefined) ?? {};
     const pubsub = pubsubs.get(options.pubsub);
-    // The class listens on the connection (`usedBy` of /infra/ready).
-    const connection = connections.find('pubsub', pubsub.name);
-    connection?.use(cls.name);
     const owners = new Map<string, string>();
     const methods: { plan: HandlerPlan; channels: readonly MessagingTarget[] }[] = [];
     for (const entry of registry.decoratorsOf(cls, { def: onChannelDef })) {
@@ -242,18 +333,31 @@ class SubscriberPoolImpl implements SubscriberPool {
         channels,
       });
     }
+    return {
+      cls,
+      connection: pubsub.name,
+      methods: methods.map(({ plan, channels }) => ({
+        cls,
+        connection: pubsub.name,
+        options: {
+          channels,
+          ...(mode === undefined ? {} : { mode }),
+          handler: (message) => this._handle(plan, message),
+        },
+      })),
+    };
+  }
+
+  /**
+   * Subscribes the methods of a prepared class; a method of an optional connection that is down
+   * waits for it. Another failure stops the methods of the class subscribed so far.
+   */
+  private async _subscribe(prepared: PreparedSubscriber): Promise<Subscription[]> {
+    const pubsub = pubsubs.get(prepared.connection);
+    const connection = connections.find('pubsub', pubsub.name);
     const subscriptions: Subscription[] = [];
     try {
-      for (const { plan, channels } of methods) {
-        const entry: WaitingSubscriber = {
-          cls,
-          connection: pubsub.name,
-          options: {
-            channels,
-            ...(mode === undefined ? {} : { mode }),
-            handler: (message) => this._handle(plan, message),
-          },
-        };
+      for (const entry of prepared.methods) {
         // An optional connection that is down: the method subscribes once it is back.
         if (connection !== undefined && !connection.isRequired && !connection.isUp) {
           this._waiting.push(entry);

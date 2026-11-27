@@ -47,6 +47,13 @@ PubsubNats.named('events').configure({ servers, user, password }).native({ tls: 
 
 - `PUBSUB_NATS_*` (`PubsubNatsConfig`) is read at bootstrap when the connection is configured with
   it; TLS, credentials files and the timeouts of the connection go to `.native(...)`.
+- The connection opens at bootstrap when a subscriber uses it or it is eager (`eager: true`,
+  `PUBSUB_NATS_EAGER`, `PUBSUB_EAGER`), else on its first publish (the base's "When a connection
+  opens"). The driver loads `@nats-io/transport-node` only then, so importing `@leyyo/pubsub-nats`
+  loads no NATS client. `PUBSUB_NATS_LISTENERS=off` holds its subscribers back until
+  `subscribers.start(...)`.
+- `.native` before the connection opened throws `leyyo.pubsub.not-open`: await `pubsub.connect()`
+  first, read it after a publish, or make the connection eager.
 - Channels are NATS subjects, and a NATS `*` is one token as in the base. Headers travel as NATS
   headers.
 - A message over the server's `max_payload` (1 MB by default) fails with
@@ -70,6 +77,8 @@ PubsubNats.named('events').configure({ servers, user, password }).native({ tls: 
 | `PUBSUB_NATS_TOKEN`              | text \| undefined    | (optional) | secret |         |
 | `PUBSUB_NATS_CHANNEL_PREFIX`     | text \| undefined    | (optional) |        |         |
 | `PUBSUB_NATS_IS_BAGGAGE_TRUSTED` | boolean \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_EAGER`              | boolean \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_LISTENERS`          | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

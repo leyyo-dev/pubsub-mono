@@ -120,7 +120,7 @@ export interface PublisherPool {
   /**
    * Declares the channel of every `@Emit` method to its connection, so the central application
    * learns of the publishers at start. `PubsubHost` calls it at bootstrap, after the connections
-   * open.
+   * that open at start are open; declaring opens no connection.
    * Only the `@Publisher` classes of `container` (the global one by default) are declared, so an
    * application with its own `classes` declares only its own.
    * @throws {DeveloperError} `leyyo.pubsub.not-found`, `leyyo.core.messaging.not-allowed`.

@@ -30,7 +30,8 @@
 # @leyyo/pubsub-mono
 
 Pub/sub of the Leyyo platform for Node.js: the pub/sub base and its drivers. A pub/sub connection
-is named, opens at bootstrap and closes at shutdown. Every subscriber receives every message
+is named, opens at bootstrap when a subscriber uses it (or it is eager), else on its first
+publish, and closes at shutdown. Every subscriber receives every message
 published while it listens, at most once; nothing is kept for later. Publishing writes the
 correlation id and the data version as headers; every received message runs in a context of its
 own. Work that must not be lost goes through a broker (leyyo/broker-mono) instead. Each workspace

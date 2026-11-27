@@ -43,4 +43,14 @@ export class PubsubPostgresConfig extends SqlPostgresConfig implements PubsubPos
   @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
   /** `PUBSUB_POSTGRES_MAX_CHANNELS`: the most channels the connection keeps a marker for; 1000 when missing. */
   @Field('leyyo.core.Integer | undefined') maxChannels: number | undefined;
+  /**
+   * `PUBSUB_POSTGRES_EAGER`: the connection opens at start also without subscribers; off when missing
+   * (it opens on its first publish). `PUBSUB_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
+  /**
+   * `PUBSUB_POSTGRES_LISTENERS`: `off` holds its subscribers back at start until
+   * `subscribers.start(...)`; on when missing. `PUBSUB_LISTENERS` wins over it.
+   */
+  @Field('boolean | undefined') listeners: boolean | undefined;
 }

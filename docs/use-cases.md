@@ -23,7 +23,7 @@ driver (`PubsubRedis`, `PubsubNats`, `PubsubPostgres`): at-most-once delivery to
 listening at that moment, nothing kept.
 
 ```ts
-PubsubRedis.configure(PUBSUB_REDIS_CONFIG); // PUBSUB_REDIS_*, at bootstrap
+PubsubRedis.configure(PUBSUB_REDIS_CONFIG); // PUBSUB_REDIS_*, checked at bootstrap
 
 @Subscriber()
 export class LocalCacheSubscriber {
@@ -121,7 +121,7 @@ attached root connection with the same parameters is shared instead of opening a
   listens on one client of it.
 - The secrets never fall back, so a pub/sub that should use other credentials does not silently
   take the cache's.
-- A shared Redis set up as a cluster or behind Twemproxy is refused at the start
+- A shared Redis set up as a cluster or behind Twemproxy is refused when the connection opens
   (`leyyo.cache.redis.not-single-server`): pub/sub does not span the shards of a cluster, and a
   proxy does not pass it.
 
@@ -504,3 +504,77 @@ another environment on a shared server are `unmatched`.
 **pubsub-u162** pubsub-t159, pubsub-t161
 
 **pubsub-e163** pubsub-t160
+
+## A publish-only service opens its pub/sub connection on its first publish
+
+**Situation.** A service only publishes signals: an API that sends `caches.entry-changed` and
+subscribes to nothing. Its pods start often (autoscaling, deploys), and every start connects to
+Redis or NATS though many pods never publish before they are replaced. A CLI task of the same
+image pays the same to send one message.
+
+**In NestJS.** A `ClientRedis` or `ClientNats` (`ClientProxy`) connects in
+`onApplicationBootstrap` when the code calls `connect()`, else on its first `emit`; the transport
+package is loaded with the client either way. Whether it connects early or late is decided per
+client in code.
+
+**What Leyyo offers.** A connection with a `@Subscriber` opens at bootstrap; any other opens on its
+first publish (or `subscribe`, `iterate`). Its config is still checked by the start, so a missing
+or wrong value stops it. NATS loads its client library only when the connection opens.
+`.configure({ eager: true })`, `PUBSUB_NATS_EAGER` or `PUBSUB_EAGER` opens it at bootstrap again
+where that matters more.
+
+```ts
+PubsubNats.configure(PUBSUB_NATS_CONFIG); // checked at start, opened by the first publish
+
+await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } });
+```
+
+**What it brings.**
+
+- A pod that never publishes never connects (and, on NATS, never loads the client); the start is
+  shorter.
+- Readiness is `UP` (`connection: 'idle'`) until the first publish, so a connection nobody used yet
+  never takes a pod out of traffic.
+- Concurrent first publishes share one connect.
+- A task of `leyyo run` mounts no subscriber, so its connection opens only if it publishes.
+- The cost moves to the first publish: it pays the connect, and a wrong secret or an unreachable
+  server shows there, not at start. `PUBSUB_EAGER=true` brings the start-time check back without a
+  code change.
+- A subscriber on a driver that only publishes is a developer error at start
+  (`leyyo.core.connections.inbound-on-outbound`), not a silent subscriber that never runs.
+
+**pubsub-u169** pubsub-t164, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64
+
+## Web pods and worker pods from one image
+
+**Situation.** One service image holds the HTTP API and the subscribers. The team wants web pods
+that only serve requests (and publish) and worker pods that take the signals, scaled apart,
+without building two images or two entry points.
+
+**In NestJS.** The microservice transports are started by `connectMicroservice` and
+`startAllMicroservices` in `main.ts`; a second role means a second bootstrap file, or an
+environment check around those calls written by hand.
+
+**What Leyyo offers.** `PUBSUB_LISTENERS=off` on the web pods (or `PUBSUB_REDIS_LISTENERS=off`,
+`.configure({ listeners: false })` for one connection). The subscribers are compiled and checked
+at bootstrap but not subscribed, logged once at `info`, and listed as `held` in the connection's
+health check. The connection then opens only for a publish. `subscribers.start(connection?)`
+subscribes them later, from a command or a hub message, when a pod should take messages after
+all.
+
+```bash
+# web pods
+PUBSUB_LISTENERS=off
+# worker pods: nothing to set, the subscribers subscribe at bootstrap
+```
+
+**What it brings.**
+
+- One image, one `main.ts`; the role of a pod is one environment variable of its deployment.
+- Web pods never listen, so they spend no handler work on signals meant for the workers.
+- An operator sees on `/infra/ready` which subscribers a pod holds back.
+- A wrong subscriber is still caught at start on every pod, held back or not.
+- Pub/sub keeps nothing: a held subscriber gets only what is published after
+  `subscribers.start(...)`.
+
+**pubsub-u170** pubsub-t167

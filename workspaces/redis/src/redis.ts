@@ -272,8 +272,8 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
         'The Redis clients exist once the connection is opened',
         {
           pubsub: this.name,
-          hint: 'The connection opens at bootstrap; before that it has no Redis clients.',
-          fix: 'Use the connection after the application has started (in a handler or an @OnReady method), not while modules load or in a constructor; check isConnected when unsure.',
+          hint: 'The connection opens at bootstrap when it has subscribers or is eager, else on its first publish; before that it has no Redis clients.',
+          fix: 'Await pubsub.connect() before reading .native, read it after a publish, or open the connection at start with .configure({ eager: true }) (PUBSUB_REDIS_EAGER=true).',
         },
       );
     }
