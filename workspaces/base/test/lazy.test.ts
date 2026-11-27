@@ -372,4 +372,27 @@ describe('connections opened on their first use', () => {
     const held = PubsubMemory.create('held').configure({}).attach();
     assert.equal(held.$leyyo.isEager(), false);
   });
+
+  test('[pubsub-t174] the native store of a memory connection is a developer error while it is not open, before the first open and after the close', async () => {
+    config.load({ sources: [testTool.source()] });
+    const lazy = PubsubMemory.create('lazy').configure({ eager: false }).attach();
+    PubsubMemory.create('events').configure({}).attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      assert.equal(lazy.isConnected, false);
+      assert.equal(
+        testTool.codeOf(() => lazy.native),
+        'leyyo.pubsub.not-open',
+      );
+      await lazy.publish('orders.order-created', { data: 1 });
+      assert.equal(lazy.native.size, 1);
+    } finally {
+      await host.close();
+    }
+    assert.equal(
+      testTool.codeOf(() => lazy.native),
+      'leyyo.pubsub.not-open',
+    );
+  });
 });

@@ -1,4 +1,4 @@
-import type { HookSet } from '@leyyo/core';
+import { DeveloperError, type HookSet } from '@leyyo/core';
 import {
   PubsubBase,
   PubsubSetup,
@@ -54,8 +54,22 @@ export class PubsubMemory extends PubsubBase<MemoryChannels> {
     super('memory', name, settings, undefined, hooks);
   }
 
-  /** The messages published to each channel. */
+  /**
+   * The messages published to each channel.
+   * @throws {DeveloperError} `leyyo.pubsub.not-open` while the connection is not open.
+   */
   get native(): MemoryChannels {
+    if (!this._isConnected) {
+      throw new DeveloperError(
+        'leyyo.pubsub.not-open',
+        'The memory channels exist once the connection is opened',
+        {
+          pubsub: this.name,
+          hint: 'A memory connection opens at bootstrap unless it says eager: false (or PUBSUB_EAGER=false), else on its first publish; it closes at shutdown.',
+          fix: 'Await pubsub.connect() before reading .native, read it after a publish, or leave the memory connection eager.',
+        },
+      );
+    }
     return this._channels;
   }
 
