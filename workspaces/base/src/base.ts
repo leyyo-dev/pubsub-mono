@@ -26,6 +26,7 @@ import {
   sourceSettings,
   type SourceSettings,
   timeLimits,
+  tracing,
 } from '@leyyo/core';
 import { retryTool } from '@leyyo/util-retry';
 import { ChannelCache } from './channel-cache.ts';
@@ -1508,21 +1509,31 @@ export abstract class PubsubBase<
         propagation.fromInbound(wire.headers, { trusted });
         wire.writeCallFields?.();
         try {
-          return await this._timed(
-            (signal) => handler({ ...message, signal }, subscribed),
-            channel,
-            stopping,
-          );
-        } catch (e) {
-          if (stopping.aborted) {
-            // Its subscriber stopped and aborted it; at most once, the message is gone.
-            return 'dropped';
-          }
-          // A native error of the handler is logged as an error of the org, with it as the cause.
-          log.error('a pub/sub message could not be handled', BaseError.from(e), {
-            driver: this.tech,
-            channel,
+          // The span of the message continues the trace it carries (`traceparent`): the handler's
+          // span is its child, and the lines written after the handler (its failure, `complete()`
+          // of its call-scoped instances, the failure below) carry the trace (broker-329).
+          return await this._traced(`process ${channel}`, async () => {
+            try {
+              return await this._timed(
+                (signal) => handler({ ...message, signal }, subscribed),
+                channel,
+                stopping,
+              );
+            } catch (e) {
+              if (stopping.aborted) {
+                // Its subscriber stopped and aborted it; at most once, the message is gone.
+                return 'dropped';
+              }
+              // A native error of the handler is logged as an error of the org, with it as the
+              // cause; thrown again, it ends the span as failed.
+              log.error('a pub/sub message could not be handled', BaseError.from(e), {
+                driver: this.tech,
+                channel,
+              });
+              throw e;
+            }
           });
+        } catch {
           return FAILED;
         }
       },
@@ -1539,6 +1550,25 @@ export abstract class PubsubBase<
     const result: ReceiveResult = outcome === FAILED ? 'failed' : 'ok';
     pubsubMetrics.received(this.name, subscribed, result, (performance.now() - startedAt) / 1000);
     return result;
+  }
+
+  /**
+   * Runs `work` in a span of the running context, the child of the trace read from the message's
+   * headers; ended with the error `work` failed with. Without a tracer it only runs `work`.
+   */
+  private async _traced<T>(name: string, work: () => Promise<T>): Promise<T> {
+    const span = tracing.start(name);
+    if (span === undefined) {
+      return work();
+    }
+    try {
+      const result = await span.within(work);
+      tracing.end(span);
+      return result;
+    } catch (e) {
+      tracing.end(span, BaseError.cast(e));
+      throw e;
+    }
   }
 
   /**
