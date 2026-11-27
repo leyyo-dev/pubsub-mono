@@ -534,8 +534,9 @@ export abstract class PubsubBase<
   /**
    * The attached connection of the root driver a driver built on it shares (`dsr.5.5`): of the same
    * class as `own` (the connection the driver would open), without `.native(...)`, and with the
-   * same connection parameters, compared after the config is resolved. `undefined` when none
-   * matches; the driver then opens `own`. `area` is the root's area (`sql`, `cache`); the hooks'
+   * same connection parameters, compared after the config is resolved; when a connection opens
+   * (`eager`, `listeners`) is no parameter of it, so an eager root is shared all the same.
+   * `undefined` when none matches; the driver then opens `own`. `area` is the root's area (`sql`, `cache`); the hooks'
    * `opened` names the shared connection with it (`sharedWith`).
    * @throws {DeveloperError} `leyyo.pubsub.ambiguous-share` when several match.
    */
@@ -544,13 +545,13 @@ export abstract class PubsubBase<
     attached: readonly R[],
     area: string,
   ): R | undefined {
-    const wanted = plain(own.$leyyo.options());
+    const wanted = this._parametersOf(own);
     const matches = attached.filter(
       (r) =>
         r.constructor === own.constructor &&
         r.$leyyo.library === undefined &&
         own.$leyyo.library === undefined &&
-        isDeepStrictEqual(plain(r.$leyyo.options()), wanted),
+        isDeepStrictEqual(this._parametersOf(r), wanted),
     );
     if (matches.length > 1) {
       throw new DeveloperError(
@@ -1598,6 +1599,17 @@ export abstract class PubsubBase<
   }
 
   /** `PUBSUB_EAGER` and `PUBSUB_LISTENERS`, once the config is loaded. */
+  /**
+   * The connection parameters of a root connection, compared by `shareOf`: its options without
+   * those that say when it opens (`eager`) or whether it listens (`listeners`).
+   */
+  private _parametersOf(root: PubsubRoot): unknown {
+    const parameters: Record<string, unknown> = { ...root.$leyyo.options() };
+    delete parameters['eager'];
+    delete parameters['listeners'];
+    return plain(parameters);
+  }
+
   private _areaSettings(): PubsubConfig | undefined {
     return config.isLoaded ? config.get(PubsubConfig) : undefined;
   }

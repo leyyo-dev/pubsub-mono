@@ -46,6 +46,7 @@ export {
   OnChannel,
   Subscriber,
   subscribers,
+  type LazySubscriberOptions,
   type SubscriberMountOptions,
   type SubscriberOptions,
   type SubscriberPool,

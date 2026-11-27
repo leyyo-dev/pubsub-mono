@@ -6,14 +6,20 @@ import {
   defineEndpoint,
   defineHost,
   DeveloperError,
+  lazyFqnOf,
+  lazyHost,
   logger,
   messagingPolicyTool,
+  nameOf,
   registry,
+  setupError,
   stereotypes,
   token,
   type AnyClass,
   type CompileOptions,
   type HandlerPlan,
+  type LazyEntryLike,
+  type LazyHost,
   type MessagingTarget,
   testResets,
 } from '@leyyo/core';
@@ -25,22 +31,47 @@ const log = logger.named('leyyo.pubsub.SubscriberPool');
 
 /** A subscriber method of an optional connection that is down, subscribed once it is back. */
 interface WaitingSubscriber {
-  readonly cls: AnyClass;
+  /** The class name of a decorated subscriber, the FQN of a lazy one. */
+  readonly name: string;
   readonly connection: string;
   readonly options: SubscribeOptions;
 }
 
 /** A subscriber class compiled by `prepare`: its methods, subscribed together by `mount` or `start`. */
 interface PreparedSubscriber {
-  readonly cls: AnyClass;
+  /** The class name of a decorated subscriber, the FQN of a lazy one. */
+  readonly name: string;
   readonly connection: string;
   readonly methods: readonly WaitingSubscriber[];
+}
+
+/** The `@OnChannel` methods of a subscriber class, compiled: the plan of each channel or pattern. */
+type CompiledSubscriber = ReadonlyMap<string, HandlerPlan>;
+
+/** A subscriber declared with `subscribers.lazy`, its class loaded on its first message. */
+interface LazySubscriber {
+  readonly options: LazySubscriberOptions;
+  readonly host: LazyHost<CompiledSubscriber>;
+  /** The compile options of `prepare`, which the load of the class uses. */
+  compile: CompileOptions;
 }
 
 /** Options of `@Subscriber`; they hold for every channel of the class. */
 export interface SubscriberOptions {
   /** The pub/sub connection it listens on; `main` when left out. */
   readonly pubsub?: string;
+}
+
+/**
+ * Options of `subscribers.lazy`: those of `@Subscriber` and the channels its `@OnChannel` methods
+ * handle, read at start without importing the class (its one declaration).
+ */
+export interface LazySubscriberOptions extends SubscriberOptions {
+  /**
+   * The channels or patterns, by name or by their policy, subscribed at start; each is handled by
+   * the `@OnChannel` method of the class that names it, and the class names no other.
+   */
+  readonly channels: readonly MessagingTarget[];
 }
 
 /** The message a subscriber method handles: `ctx.get(CHANNEL_MESSAGE)` for its channel and headers. */
@@ -141,9 +172,29 @@ export interface SubscriberPool {
    * bootstrap.
    * @throws {DeveloperError} `leyyo.pubsub.duplicate-channel`, `leyyo.pubsub.not-found`,
    * `leyyo.core.connections.inbound-on-outbound` for a subscriber of an outbound driver, and the
-   * checks of `compileHandler`.
+   * checks of `compileHandler`; for a lazy subscriber `leyyo.pubsub.lazy-without-unit` when no
+   * unit lists its FQN, and `leyyo.pubsub.lazy-declared-twice` for its class imported before the
+   * start with options on `@Subscriber`.
    */
   prepare(options?: SubscriberMountOptions): void;
+  /**
+   * Declares a lazy subscriber: a subscriber known by the FQN of its class (or its `lazyEntry`
+   * handle), which subscribes at start like any subscriber (an inbound user of its connection),
+   * one subscription per declared channel, while its file is imported only when its first message
+   * comes. The FQN is an entry of a unit (`defineUnit` of `@leyyo/core`), loaded through the
+   * catalog into the application's container; the class has `@Fqn(fqn)`, `@Subscriber()` without
+   * options and an `@OnChannel` method naming each declared channel. A load that fails fails that
+   * message, which is logged and dropped like any failed message (at most once), and the next
+   * message loads again; the subscription never stops for it. A class mounted with `@Subscriber`
+   * alone stays eager. Called before the application starts (where the units are defined).
+   * ```ts
+   * subscribers.lazy('velo.reports.ReportSubscriber', { channels: ['caches.entry-changed'] });
+   * ```
+   * @throws {DeveloperError} `leyyo.pubsub.invalid-subscriber` for a malformed FQN,
+   * `leyyo.pubsub.no-channels`, `leyyo.pubsub.duplicate-subscriber` for an FQN declared already,
+   * `leyyo.pubsub.lazy-after-start` once the subscribers were prepared.
+   */
+  lazy(entry: LazyEntryLike, options: LazySubscriberOptions): void;
   /**
    * Subscribes each prepared class with its channels (`prepare` runs first, with these options,
    * when nothing was prepared). A subscriber of an optional connection that is down waits for it
@@ -169,7 +220,10 @@ export interface SubscriberPool {
   mountWaiting(connection: string): Promise<void>;
   /** Stops every subscription; `PubsubHost` calls it at shutdown, before the connections close. */
   stop(): Promise<void>;
-  /** The running subscriptions, one per `@OnChannel` method. */
+  /**
+   * The running subscriptions, one per `@OnChannel` method, and one per declared channel of a
+   * lazy subscriber.
+   */
   list(): Subscription[];
   /**
    * Only for tests: forgets the subscriptions, the prepared, held and waiting subscribers without
@@ -185,6 +239,49 @@ class SubscriberPoolImpl implements SubscriberPool {
   private _prepared: PreparedSubscriber[] | undefined;
   /** The subscribers held back at start, until `start`. */
   private readonly _held: PreparedSubscriber[] = [];
+  /** The lazy subscribers declared (`lazy`), by FQN; prepared with the others. */
+  private readonly _lazy = new Map<string, LazySubscriber>();
+  /** Whether `prepare` ran; a lazy subscriber declared later would never subscribe. */
+  private _isPrepared = false;
+
+  lazy(entry: LazyEntryLike, options: LazySubscriberOptions): void {
+    const host = this._lazyHost(entry);
+    const fqn = host.fqn;
+    if (options.channels.length === 0) {
+      throw new DeveloperError(
+        'leyyo.pubsub.no-channels',
+        'subscribers.lazy takes at least a channel',
+        {
+          subscriber: fqn,
+          hint: 'A lazy subscriber subscribes at start to the channels it declares, before its class is loaded; with none it would never run.',
+          fix: `subscribers.lazy('${fqn}', { channels: ['caches.entry-changed'] }).`,
+        },
+      );
+    }
+    if (this._isPrepared) {
+      throw new DeveloperError(
+        'leyyo.pubsub.lazy-after-start',
+        `The lazy subscriber ${fqn} is declared after the subscribers were prepared`,
+        {
+          subscriber: fqn,
+          hint: 'Subscribers subscribe once, when the connections open at bootstrap; a subscriber declared later would never subscribe.',
+          fix: `Call subscribers.lazy('${fqn}', { ... }) where the units are defined, before the application starts.`,
+        },
+      );
+    }
+    if (this._lazy.has(fqn)) {
+      throw new DeveloperError(
+        'leyyo.pubsub.duplicate-subscriber',
+        `The lazy subscriber ${fqn} is declared twice`,
+        {
+          subscriber: fqn,
+          hint: 'A lazy subscriber is known by its FQN and subscribes once to each of its channels, so it is declared once.',
+          fix: `Declare ${fqn} once with subscribers.lazy('${fqn}', { ... }), with all its channels.`,
+        },
+      );
+    }
+    this._lazy.set(fqn, { options, host, compile: {} });
+  }
 
   prepare(options: SubscriberMountOptions = {}): void {
     const {
@@ -194,24 +291,40 @@ class SubscriberPoolImpl implements SubscriberPool {
       ...given
     } = options;
     const compile = { ...given, container };
+    this._isPrepared = true;
+    const entries: PreparedSubscriber[] = [];
+    for (const cls of subscribers) {
+      const fqn = nameOf(cls);
+      if (this._lazy.has(fqn)) {
+        // A lazy subscriber's class imported before the start (by other code): its declaration is
+        // still the lazy one, and the class may declare nothing.
+        this._checkLazyClass(cls, fqn);
+        continue;
+      }
+      entries.push(this._prepare(cls, compile, mode));
+    }
+    for (const [fqn, declared] of this._lazy) {
+      declared.host.check();
+      declared.compile = compile;
+      entries.push(this._prepareLazy(fqn, declared, mode));
+    }
     const prepared: PreparedSubscriber[] = [];
     const held = new Map<string, string[]>();
-    for (const cls of subscribers) {
-      const entry = this._prepare(cls, compile, mode);
+    for (const entry of entries) {
       const connection = connections.find('pubsub', entry.connection);
       if (pubsubs.get(entry.connection).$leyyo.isListening()) {
         // The class listens on the connection (`usedBy` of /infra/ready); one that pulls is an
         // inbound user, which opens it at start. One in `push` mode never listens through it.
-        connection?.use(cls.name, mode === 'push' ? undefined : 'inbound');
+        connection?.use(entry.name, mode === 'push' ? undefined : 'inbound');
         prepared.push(entry);
         continue;
       }
       if (mode !== 'push') {
-        connection?.assertInbound(cls.name);
+        connection?.assertInbound(entry.name);
       }
-      connection?.use(cls.name);
+      connection?.use(entry.name);
       this._held.push(entry);
-      held.set(entry.connection, [...(held.get(entry.connection) ?? []), cls.name]);
+      held.set(entry.connection, [...(held.get(entry.connection) ?? []), entry.name]);
     }
     for (const [connection, names] of held) {
       log.info('subscribers held back until subscribers.start(...)', {
@@ -239,9 +352,7 @@ class SubscriberPoolImpl implements SubscriberPool {
     )) {
       this._held.splice(this._held.indexOf(entry), 1);
       const pulls = entry.methods.some((m) => m.options.mode !== 'push');
-      connections
-        .find('pubsub', entry.connection)
-        ?.use(entry.cls.name, pulls ? 'inbound' : undefined);
+      connections.find('pubsub', entry.connection)?.use(entry.name, pulls ? 'inbound' : undefined);
       this._subscriptions.push(...(await this._subscribe(entry)));
     }
   }
@@ -249,7 +360,7 @@ class SubscriberPoolImpl implements SubscriberPool {
   held(connection?: string): readonly string[] {
     return this._held
       .filter((h) => connection === undefined || h.connection === connection)
-      .map((h) => h.cls.name);
+      .map((h) => h.name);
   }
 
   async mountWaiting(connection: string): Promise<void> {
@@ -266,7 +377,7 @@ class SubscriberPoolImpl implements SubscriberPool {
         this._waiting.splice(this._waiting.indexOf(entry), 1);
         log.error('a subscriber could not subscribe', e, {
           connection,
-          subscriber: entry.cls.name,
+          subscriber: entry.name,
         });
       }
     }
@@ -289,6 +400,8 @@ class SubscriberPoolImpl implements SubscriberPool {
     this._waiting.length = 0;
     this._held.length = 0;
     this._prepared = undefined;
+    this._lazy.clear();
+    this._isPrepared = false;
   }
 
   /** Whether the error is of an optional connection that is down; its subscribers wait for it then. */
@@ -303,9 +416,192 @@ class SubscriberPoolImpl implements SubscriberPool {
     compile: CompileOptions,
     mode: DeliveryMode | undefined,
   ): PreparedSubscriber {
-    const [host] = registry.decoratorsOf(cls, { def: subscriberDef });
-    const options = (host?.options as SubscriberOptions | undefined) ?? {};
+    const options = this._classOptions(cls) ?? {};
     const pubsub = pubsubs.get(options.pubsub);
+    const methods = this._compile(cls, compile);
+    return {
+      name: cls.name,
+      connection: pubsub.name,
+      methods: methods.map(({ plan, channels }) => ({
+        name: cls.name,
+        connection: pubsub.name,
+        options: {
+          channels,
+          ...(mode === undefined ? {} : { mode }),
+          handler: (message) => this._handle(plan, message),
+        },
+      })),
+    };
+  }
+
+  /**
+   * The subscriptions of a lazy subscriber from its declaration, one per channel, importing
+   * nothing: each handler loads the class on the first message (once; a failed load fails that
+   * message and the next one loads again) and runs the method of its channel.
+   */
+  private _prepareLazy(
+    fqn: string,
+    declared: LazySubscriber,
+    mode: DeliveryMode | undefined,
+  ): PreparedSubscriber {
+    const { options, host } = declared;
+    const container = declared.compile.container;
+    const connection = pubsubs.get(options.pubsub).name;
+    return {
+      name: fqn,
+      connection,
+      methods: options.channels.map((target) => {
+        const channel = messagingPolicyTool.nameOf(target);
+        return {
+          name: fqn,
+          connection,
+          options: {
+            channels: [target],
+            ...(mode === undefined ? {} : { mode }),
+            handler: async (message: PubsubMessage) => {
+              const loaded = await host.load(container === undefined ? {} : { container });
+              const plan = loaded.get(channel);
+              if (plan !== undefined) {
+                await this._handle(plan, message);
+              }
+            },
+          },
+        };
+      }),
+    };
+  }
+
+  /**
+   * The declaration of a lazy subscriber through `lazyHost` of `@leyyo/core`, with the pub/sub
+   * errors.
+   * @throws {DeveloperError} `leyyo.pubsub.invalid-subscriber` for a malformed FQN.
+   */
+  private _lazyHost(entry: LazyEntryLike): LazyHost<CompiledSubscriber> {
+    return lazyHost<CompiledSubscriber>(entry, {
+      errors: {
+        invalid: (subscriber) =>
+          new DeveloperError(
+            'leyyo.pubsub.invalid-subscriber',
+            `Invalid FQN of a lazy subscriber: ${subscriber}`,
+            {
+              subscriber,
+              hint: 'A lazy subscriber is known by the FQN of its class, the entry of a unit that imports its file; the FQN is a dotted name.',
+              fix: "subscribers.lazy('velo.reports.ReportSubscriber', { channels: ['caches.entry-changed'] }), with @Fqn('velo.reports.ReportSubscriber') on the class.",
+            },
+          ),
+        unlisted: (subscriber) =>
+          setupError(
+            'leyyo.pubsub.lazy-without-unit',
+            `The lazy subscriber ${subscriber} is the entry of no unit`,
+            {
+              subscriber,
+              hint: 'A lazy subscriber is imported through the catalog of @leyyo/core, which finds its file by the entry of a unit; no defined unit lists the FQN.',
+              fix: `defineUnit('velo.reports.ReportsUnit', { entries: { '${subscriber}': () => import('./report.subscriber.ts') } });\nand check both FQNs for a typo.`,
+            },
+          ),
+        loadFailed: (e, subscriber) =>
+          DeveloperError.from(e, `The lazy subscriber ${subscriber} could not be loaded`, {
+            $code: 'leyyo.pubsub.lazy-load-failed',
+            subscriber,
+            hint: 'A lazy subscriber is imported through the entry of its unit when its first message comes; the import failed (a missing module, an error at its top level, a dependency of the unit). The message is logged and dropped like any failed message, and the next one loads again.',
+            fix: `Check the entry of ${subscriber} in its unit: entries: { '${subscriber}': () => import('./report.subscriber.ts') }, and that the module loads on its own.`,
+          }),
+      },
+      prepare: (target, subscriber) => this._compileLazy(target, subscriber),
+      onLoaded: (_loaded, loadMs) => {
+        log.info('lazy subscriber loaded', { subscriber: lazyFqnOf(entry), loadMs });
+      },
+    });
+  }
+
+  /**
+   * Checks that the class the catalog gave for a lazy subscriber is a subscriber for its declared
+   * channels, and compiles it: the plan of each channel.
+   * @throws {DeveloperError} `leyyo.pubsub.lazy-not-a-subscriber`,
+   * `leyyo.pubsub.lazy-declared-twice`, `leyyo.pubsub.lazy-channels-mismatch`, and the checks of
+   * `compileHandler`.
+   */
+  private _compileLazy(target: object, fqn: string): CompiledSubscriber {
+    const declared = this._lazy.get(fqn);
+    const cls = target as AnyClass;
+    if (
+      typeof target !== 'function' ||
+      !registry.has(cls, subscriberDef) ||
+      declared === undefined
+    ) {
+      throw new DeveloperError(
+        'leyyo.pubsub.lazy-not-a-subscriber',
+        `The lazy subscriber ${fqn} is not a class of @Subscriber`,
+        {
+          subscriber: fqn,
+          hint: 'The FQN of a lazy subscriber names its subscriber class; the catalog gave a target with that FQN which is no subscriber.',
+          fix: `@Fqn('${fqn}')\n@Subscriber()\nexport class ReportSubscriber { @OnChannel('caches.entry-changed') async changed(data: EntryChangedDto) { ... } }`,
+        },
+      );
+    }
+    this._checkLazyClass(cls, fqn);
+    const plans = new Map<string, HandlerPlan>();
+    for (const { plan, channels } of this._compile(cls, declared.compile)) {
+      for (const target of channels) {
+        plans.set(messagingPolicyTool.nameOf(target), plan);
+      }
+    }
+    const channels = declared.options.channels.map((t) => messagingPolicyTool.nameOf(t));
+    const unhandled = channels.filter((c) => !plans.has(c));
+    const undeclared = [...plans.keys()].filter((c) => !channels.includes(c));
+    if (unhandled.length > 0 || undeclared.length > 0) {
+      throw new DeveloperError(
+        'leyyo.pubsub.lazy-channels-mismatch',
+        `The channels of the lazy subscriber ${fqn} differ from the @OnChannel methods of its class`,
+        {
+          subscriber: fqn,
+          unhandled,
+          undeclared,
+          hint: 'A lazy subscriber subscribes at start to the channels of subscribers.lazy, before its class is loaded; each of them needs an @OnChannel method, and a method of another channel would never get a message.',
+          fix: `Declare exactly the channels of its @OnChannel methods: subscribers.lazy('${fqn}', { channels: [...] }).`,
+        },
+      );
+    }
+    return plans;
+  }
+
+  /**
+   * A lazy subscriber's class declares nothing on `@Subscriber`: the declaration is
+   * `subscribers.lazy` (one source).
+   * @throws {DeveloperError} `leyyo.pubsub.lazy-declared-twice`.
+   */
+  private _checkLazyClass(cls: AnyClass, fqn: string): void {
+    const declared = this._classOptions(cls);
+    if (declared === undefined || Object.keys(declared).length === 0) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.pubsub.lazy-declared-twice',
+      `The lazy subscriber ${fqn} declares ${Object.keys(declared).join(', ')} on its class too`,
+      {
+        subscriber: fqn,
+        options: Object.keys(declared),
+        hint: 'A lazy subscriber has one declaration, subscribers.lazy(entry, options), read at start without importing the class; options on @Subscriber would be a second source, unknown until it is loaded.',
+        fix: `Move the options into subscribers.lazy('${fqn}', { ... }) and leave @Subscriber() on the class without them.`,
+      },
+    );
+  }
+
+  /** The options `@Subscriber` gives a class; `undefined` without any. */
+  private _classOptions(cls: AnyClass): SubscriberOptions | undefined {
+    const [host] = registry.decoratorsOf(cls, { def: subscriberDef });
+    return host?.options as SubscriberOptions | undefined;
+  }
+
+  /**
+   * Compiles the `@OnChannel` methods of a subscriber class: the plan of each method with its
+   * channels.
+   * @throws {DeveloperError} `leyyo.pubsub.duplicate-channel`, and the checks of `compileHandler`.
+   */
+  private _compile(
+    cls: AnyClass,
+    compile: CompileOptions,
+  ): { plan: HandlerPlan; channels: readonly MessagingTarget[] }[] {
     const owners = new Map<string, string>();
     const methods: { plan: HandlerPlan; channels: readonly MessagingTarget[] }[] = [];
     for (const entry of registry.decoratorsOf(cls, { def: onChannelDef })) {
@@ -333,19 +629,7 @@ class SubscriberPoolImpl implements SubscriberPool {
         channels,
       });
     }
-    return {
-      cls,
-      connection: pubsub.name,
-      methods: methods.map(({ plan, channels }) => ({
-        cls,
-        connection: pubsub.name,
-        options: {
-          channels,
-          ...(mode === undefined ? {} : { mode }),
-          handler: (message) => this._handle(plan, message),
-        },
-      })),
-    };
+    return methods;
   }
 
   /**

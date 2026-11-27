@@ -92,6 +92,19 @@ describe('config and sharing (dsr.5)', () => {
     assert.equal(opened.mock.calls.length, 1);
   });
 
+  test('[pubsub-t177] when a connection opens is no connection parameter: an eager root is shared all the same', async () => {
+    // `eager` of SQL_POSTGRES_EAGER, set here as options (the options type of an older
+    // @leyyo/sql-postgres lacks it, its config has it).
+    const eagerRoot = { ...NOWHERE, eager: true };
+    const root = SqlPostgres.create('app').configure(eagerRoot).attach();
+    const opened = vi.spyOn(root, 'connect').mockResolvedValue();
+    const postgres = PubsubPostgres.create()
+      .configure({ ...NOWHERE, eager: false, listeners: true })
+      .attach();
+    await assert.rejects(postgres.connect(), testMatch.error({ code: 'leyyo.sql.not-open' }));
+    assert.equal(opened.mock.calls.length, 1);
+  });
+
   test('[pubsub-t118] several matching connections stop the start', async () => {
     SqlPostgres.create('one').configure(NOWHERE).attach();
     SqlPostgres.create('two').configure(NOWHERE).attach();

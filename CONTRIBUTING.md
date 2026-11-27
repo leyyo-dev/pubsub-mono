@@ -27,7 +27,8 @@ broker work; leyyo/broker-mono plans them (`workspaces.md`).
   `pubsub-redis` on `@leyyo/cache-redis`, `pubsub-postgres` on `@leyyo/sql-postgres` (`dsr.5`):
   their configs extend the root's under their own prefix with a `fallback`, and
   `PubsubBase.shareOf` finds an attached root connection with the same parameters to share,
-  when the connection opens.
+  when the connection opens; `eager` and `listeners` say when a connection opens, not where it
+  connects, so they are left out of the comparison (an eager root is shared too).
 - A driver loads its own library with `await import(...)` in `open()` (types with `import type`),
   so importing the driver loads no library: NATS does (`@nats-io/transport-node`). None of the
   drivers re-exports its library, so none has a `/sdk` entry.
@@ -108,6 +109,15 @@ standard TC39 decorators, `@leyyo/core` imported first.
   message, the worst of its subscribers. The broker's `single-try` retry mode has no pub/sub side:
   a message always has one attempt. `PubsubHost` still mounts in `pull` mode; an edge host of
   later mounts with `push`.
+- `subscribers.lazy(entry, { channels, pubsub })` (broker-309, the twin of the broker's
+  `listeners.lazy`) declares a subscriber by the FQN of a unit entry through `lazyHost` of
+  `@leyyo/core`: `prepare` subscribes one subscription per declared channel at start (an inbound
+  user, so the connection opens), and each handler loads the class on its first message, then runs
+  the method naming its channel. Pub/sub has no retries or dead letters: a failed load, a class
+  that is no subscriber or names other channels (`lazy-not-a-subscriber`,
+  `lazy-channels-mismatch`) fail that message like any handler (logged, counted `failed`, dropped),
+  and the next message loads again. A decorated class whose FQN is declared lazily is not mounted
+  eagerly; options on its `@Subscriber` stop the start (`lazy-declared-twice`).
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 
