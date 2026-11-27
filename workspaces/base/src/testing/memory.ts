@@ -30,6 +30,9 @@ function matches(pattern: string, channel: string): boolean {
  * `.configure(...)` takes only options.
  */
 export class PubsubMemory extends PubsubBase<MemoryChannels> {
+  /** Opens at start unless `eager: false` (or the area's `_EAGER` key) says otherwise. */
+  static override defaultEager = true;
+
   private readonly _channels: MemoryChannels = new Map();
   private readonly _listeners = new Set<WireListenOptions>();
   private _isConnected = false;

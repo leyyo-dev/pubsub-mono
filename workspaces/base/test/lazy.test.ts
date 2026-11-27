@@ -96,7 +96,7 @@ describe('connections opened on their first use', () => {
   test('[pubsub-t164] a connection without subscribers stays closed at start, healthy, and opens on its first publish, once for concurrent ones', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
-    const main = RefusingPubsub.refusing().configure({}).attach();
+    const main = RefusingPubsub.refusing().configure({ eager: false }).attach();
     const host = new PubsubHost();
     await host.connect();
     try {
@@ -160,7 +160,7 @@ describe('connections opened on their first use', () => {
     config.load({ sources: [testTool.source()] });
     const events = PubsubMemory.create('events').configure({}).attach();
     const eager = PubsubMemory.create('eager').configure({ eager: true }).attach();
-    const lazy = PubsubMemory.create('lazy').configure({}).attach();
+    const lazy = PubsubMemory.create('lazy').configure({ eager: false }).attach();
     const host = new PubsubHost();
     await host.connect();
     testMatch.same([events.isConnected, eager.isConnected, lazy.isConnected], [true, true, false]);
@@ -194,7 +194,9 @@ describe('connections opened on their first use', () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const lines = logger.$testCapture();
-    const events = PubsubMemory.create('events').configure({ listeners: false }).attach();
+    const events = PubsubMemory.create('events')
+      .configure({ listeners: false, eager: false })
+      .attach();
     const host = new PubsubHost();
     await host.connect();
     try {
@@ -229,7 +231,9 @@ describe('connections opened on their first use', () => {
     // PUBSUB_LISTENERS=off holds the subscribers of every connection back, over its own setting.
     config.load({ sources: [testTool.source({ PUBSUB_LISTENERS: 'off' })] });
     const area = testTool.infra();
-    const listening = PubsubMemory.create('events').configure({ listeners: true }).attach();
+    const listening = PubsubMemory.create('events')
+      .configure({ listeners: true, eager: false })
+      .attach();
     const offHost = new PubsubHost();
     await offHost.connect();
     try {
@@ -253,7 +257,7 @@ describe('connections opened on their first use', () => {
   // After pubsub-t167: the subscriber of pubsub-t165 is still bound to the connection `events`.
   test('[pubsub-t171] a first open that fails: a required connection fails the call as unavailable and opens again on its next use; an optional one is marked down, fails at once and is opened again in the background', async () => {
     config.load({ sources: [testTool.source()] });
-    const main = FlakyPubsub.flaky().configure({}).attach();
+    const main = FlakyPubsub.flaky().configure({ eager: false }).attach();
     PubsubMemory.create('events').configure({}).attach();
     const open = vi.spyOn(main, 'connect');
     const host = new PubsubHost();
@@ -285,7 +289,7 @@ describe('connections opened on their first use', () => {
     await reset();
     config.load({ sources: [testTool.source()] });
     vi.useFakeTimers();
-    const audit = FlakyPubsub.flaky('audit').configure({}).optional().attach();
+    const audit = FlakyPubsub.flaky('audit').configure({ eager: false }).optional().attach();
     PubsubMemory.create('events').configure({}).attach();
     const opens = vi.spyOn(audit, 'connect');
     const optionalHost = new PubsubHost();
@@ -319,7 +323,7 @@ describe('connections opened on their first use', () => {
 
   test('[pubsub-t172] a first ping opens a connection left for its first use, once for concurrent pings', async () => {
     config.load({ sources: [testTool.source()] });
-    const main = RefusingPubsub.refusing().configure({}).attach();
+    const main = RefusingPubsub.refusing().configure({ eager: false }).attach();
     PubsubMemory.create('events').configure({}).attach();
     const host = new PubsubHost();
     await host.connect();
@@ -341,5 +345,31 @@ describe('connections opened on their first use', () => {
     } finally {
       await host.close();
     }
+  });
+
+  test('[pubsub-t173] a memory connection opens at start, so its native reads at once; eager: false or PUBSUB_EAGER=false leave it for its first use', async () => {
+    config.load({ sources: [testTool.source()] });
+    const memory = PubsubMemory.create('memory').configure({}).attach();
+    const lazy = PubsubMemory.create('lazy').configure({ eager: false }).attach();
+    // The subscriber of pubsub-t165 is still bound to the connection `events`.
+    PubsubMemory.create('events').configure({}).attach();
+    assert.equal(memory.$leyyo.isEager(), true);
+    assert.equal(lazy.$leyyo.isEager(), false);
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      assert.equal(memory.isConnected, true);
+      assert.equal(connections.find('pubsub', 'memory')?.isIdle, false);
+      assert.equal(memory.native.size, 0);
+      assert.equal(lazy.isConnected, false);
+    } finally {
+      await host.close();
+    }
+    await reset();
+
+    // The area's key still wins over the default of the memory driver.
+    config.load({ sources: [testTool.source({ PUBSUB_EAGER: 'false' })] });
+    const held = PubsubMemory.create('held').configure({}).attach();
+    assert.equal(held.$leyyo.isEager(), false);
   });
 });

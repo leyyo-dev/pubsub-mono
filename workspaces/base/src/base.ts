@@ -95,10 +95,11 @@ export interface PubsubOptions {
    */
   readonly maxChannels?: number | undefined;
   /**
-   * Whether the connection opens at start also without subscribers. Off by default: a connection
-   * with a subscriber opens at start, one without opens on its first publish (or other call), so
-   * its library is loaded and its connection made only then, and a wrong secret shows there. Its
-   * config is still read and checked at start. `PUBSUB_EAGER` wins over it.
+   * Whether the connection opens at start also without subscribers. Off by default (on for the
+   * memory driver): a connection with a subscriber opens at start, one without opens on its first
+   * publish (or other call), so its library is loaded and its connection made only then, and a
+   * wrong secret shows there. Its config is still read and checked at start. `PUBSUB_EAGER` wins
+   * over it.
    */
   readonly eager?: boolean | undefined;
   /**
@@ -423,6 +424,14 @@ export abstract class PubsubBase<
    */
   static direction: ConnectionDirection = 'mixed';
 
+  /**
+   * Whether a connection of the driver opens at start when neither its own `eager` (option or
+   * key) nor the area's `_EAGER` key says: off, so it opens on its first use. A memory driver
+   * says `true`: it loads no library and opens nothing real, so its `native` reads right after
+   * the start; `eager: false` still makes it open on its first use.
+   */
+  static defaultEager = false;
+
   /** The name of the connection, unique among the pub/sub connections of the process. */
   readonly name: string;
   /** The driver, e.g. `redis`. */
@@ -486,7 +495,10 @@ export abstract class PubsubBase<
   get $leyyo(): PubsubBaseLeyyo<O> {
     this._pubsubLeyyo ??= {
       options: () => this.resolved(),
-      isEager: () => this._areaSettings()?.eager ?? this.resolved().eager === true,
+      isEager: () =>
+        this._areaSettings()?.eager ??
+        (this.resolved().eager ?? (this.constructor as { defaultEager?: boolean }).defaultEager) ===
+          true,
       isListening: () => this._areaSettings()?.listeners ?? this.resolved().listeners !== false,
       library: this._pubsubLibrary,
       pauseReaders: (command) => this._pauseReaders(command),

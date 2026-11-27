@@ -11,9 +11,7 @@ dataSourceContractSuite(11, {
   area: 'pubsub',
   tech: 'memory',
   pool: pubsubs,
-  // The contract opens every connection at bootstrap: eager, as before connections opened on their
-  // first use (broker-308, dsr.3.8); the lazy open is covered by pubsub-t164 and the tests after it.
-  setup: (name) => FlakyPubsub.flaky(name).configure({ eager: true }),
+  setup: (name) => FlakyPubsub.flaky(name).configure({}),
   bare: (name) => PubsubMemory.create(name),
   host: () => new PubsubHost(),
   // A message published and received, so both the counters and the durations are measured.

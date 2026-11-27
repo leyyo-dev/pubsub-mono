@@ -105,7 +105,7 @@ describe('tasks of leyyo run', () => {
       }
     }
     assert.equal(StockSubscriber.name, 'StockSubscriber');
-    const events = PubsubMemory.create('events').configure({}).attach();
+    const events = PubsubMemory.create('events').configure({ eager: false }).attach();
     const declare = vi.spyOn(events, 'declare');
     tasks.$testRequest('pubsub.replay');
     try {
