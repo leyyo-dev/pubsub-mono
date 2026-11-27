@@ -542,8 +542,11 @@ await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } 
   code change.
 - A subscriber on a driver that only publishes is a developer error at start
   (`leyyo.core.connections.inbound-on-outbound`), not a silent subscriber that never runs.
+- The memory connection of the tests (`PubsubMemory`) opens at bootstrap, as it loads nothing: a
+  test finds it open right after the start. `eager: false` or `PUBSUB_EAGER=false` leaves it for
+  its first use, to test the lazy path.
 
-**pubsub-u169** pubsub-t164, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172
+**pubsub-u169** pubsub-t164, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172, pubsub-t173
 
 ## Web pods and worker pods from one image
 

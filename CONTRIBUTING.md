@@ -49,7 +49,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   bootstrap, prepares the subscribers (`subscribers.prepare`), opens a connection with a `pull`
   subscriber (or an eager one) then, and leaves any other for its first use
   (`connections.register` / `start` / `ensureOpen` of `@leyyo/core`; `_run` of `PubsubBase` opens
-  it). A driver's `static direction` is `mixed` unless it only publishes. `PubsubConfig`
+  it). A driver's `static direction` is `mixed` unless it only publishes. Its
+  `static defaultEager` is `false` unless it opens nothing real: `PubsubMemory` sets `true`, so it
+  opens at bootstrap when nothing else decides. `PubsubConfig`
   (`PUBSUB_EAGER`, `PUBSUB_LISTENERS`) wins over the `eager` and `listeners` of every
   connection.
 - Channels follow the topic names of `nam.9`: `<domain>.<event-name>`, kebab-case segments, no
