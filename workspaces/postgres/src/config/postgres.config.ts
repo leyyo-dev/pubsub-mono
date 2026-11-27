@@ -47,7 +47,7 @@ export class PubsubPostgresConfig extends SqlPostgresConfig implements PubsubPos
    * `PUBSUB_POSTGRES_EAGER`: the connection opens at start also without subscribers; off when missing
    * (it opens on its first publish). `PUBSUB_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined') override eager: boolean | undefined = undefined;
   /**
    * `PUBSUB_POSTGRES_LISTENERS`: `off` holds its subscribers back at start until
    * `subscribers.start(...)`; on when missing. `PUBSUB_LISTENERS` wins over it.
