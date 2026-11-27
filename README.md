@@ -44,6 +44,8 @@ versions on its own.
 | nats      | `workspaces/nats`     | `@leyyo/pubsub-nats`     | the NATS driver (core NATS), through the official client       |
 | postgres  | `workspaces/postgres` | `@leyyo/pubsub-postgres` | LISTEN / NOTIFY on a database of `@leyyo/sql-postgres`         |
 
+The reasons behind the design of the base and of each driver are in `docs/design.md`.
+
 ## Commands
 
 | Command                    | What it does                                                                    |

@@ -4,7 +4,7 @@ Leyyo monorepo of pub/sub systems (the leyyo `mon` rules). The base package `@le
 in `workspaces/base`; every driver is `@leyyo/pubsub-{role}` in `workspaces/{role}`. The root
 `workspaces` field lists them in build order. The developer tools (version, commit, publish,
 banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`); nothing a CI runs needs it.
-`workspaces.md` lists the drivers planned.
+`workspaces.md` lists the drivers planned; `docs/design.md` gathers the decisions and their reasons.
 
 ## Pub/sub or broker
 

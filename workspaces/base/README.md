@@ -181,9 +181,12 @@ PubsubNats.named('events').configure({ servers, listeners: false }); // its subs
   test finds it open right after the start, its `native` (the kept messages) at hand.
   `.configure({ eager: false })` leaves it for its first use, and `PUBSUB_EAGER=false` still wins
   over both.
-- `.native` of a Redis, NATS or PostgreSQL connection that has not opened yet throws
-  `leyyo.pubsub.not-open`: await
-  `pubsub.connect()` first, read it after a publish, or make the connection eager.
+- `.native` of a connection that is not open throws `leyyo.pubsub.not-open`, `PubsubMemory`
+  included: before its first open (for the memory connection only with `eager: false` or
+  `PUBSUB_EAGER=false`) and again after `close()` (at shutdown). Await `pubsub.connect()` first,
+  read it after a publish, or make the connection eager. A test that inspects the kept messages
+  after shutdown keeps a reference taken while the connection is open
+  (`const channels = pubsub.native;`).
 - A driver says whether its connections open at bootstrap when nothing else decides in
   `static defaultEager` (`false` on `PubsubBase`, `true` on `PubsubMemory`); a connection's own
   `eager` and `PUBSUB_EAGER` win over it.
@@ -411,7 +414,7 @@ not even after the resume. Use a broker when a pause must not lose messages.
 ## Tests
 
 `@leyyo/pubsub/testing` has `PubsubMemory` for tests of code that publishes or subscribes
-(`native` keeps every published message) and `pubsubSuite` (of `@leyyo/pubsub/testing/suite`), the tests every driver passes.
+(`native` keeps every published message, readable while the connection is open) and `pubsubSuite` (of `@leyyo/pubsub/testing/suite`), the tests every driver passes.
 
 <!-- lists:start -->
 

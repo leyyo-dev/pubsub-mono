@@ -1,0 +1,203 @@
+# Design
+
+Pub/sub of the Leyyo platform: Redis, core NATS and PostgreSQL's LISTEN / NOTIFY, in the same
+shape as the other leyyo data-source repos (`dsr`): a named connection set up with
+`.configure(...)`, opened at bootstrap when a subscriber needs it (or it is eager), else on its
+first use, closed by the lifecycle, in a pool and in DI, with a health check, metrics and mapped
+errors. The READMEs keep the reference of each package; this file gathers the reasons.
+
+## 1. Goals
+
+- Signals every instance must see and that may be lost: clearing a local cache, fanning a WebSocket
+  message out to every pod, a changed setting.
+- Every subscriber listening at the moment gets every message, at most once: no consumer groups, no
+  acknowledgements, no retries, no dead letters, no history. Work that must not be lost goes through
+  a broker of leyyo/broker-mono; jobs through leyyo/queue-mono; MQTT is a monorepo of its own.
+- One API over every system, on the servers a service has already (a Redis cache, a PostgreSQL
+  database), so a signal needs no new server.
+- Every received message runs in an `event` context with the publisher's correlation id and the
+  `messaging` fields of `@leyyo/core`.
+
+## 2. Packages
+
+| Folder                | Package                  | Class            | Library                                |
+| --------------------- | ------------------------ | ---------------- | -------------------------------------- |
+| `workspaces/base`     | `@leyyo/pubsub`          | `PubsubBase`     | none                                   |
+| `workspaces/redis`    | `@leyyo/pubsub-redis`    | `PubsubRedis`    | the node-redis of `@leyyo/cache-redis` |
+| `workspaces/nats`     | `@leyyo/pubsub-nats`     | `PubsubNats`     | `@nats-io/transport-node`              |
+| `workspaces/postgres` | `@leyyo/pubsub-postgres` | `PubsubPostgres` | a database of `@leyyo/sql-postgres`    |
+
+- `@leyyo/core` is a peer dependency of every package; `@leyyo/pubsub` of every driver.
+- A driver on a system another Leyyo package already connects to builds on that package, as a peer
+  dependency (`dsr.5`): `pubsub-redis` on `@leyyo/cache-redis`, `pubsub-postgres` on
+  `@leyyo/sql-postgres`. Their configs extend the root's under their own prefix with a `fallback`
+  (secrets excepted), and `PubsubBase.shareOf` finds an attached root connection with the same
+  parameters to share when the connection opens, so nothing is configured or connected twice.
+- NATS loads its library with `await import(...)` in `open()`. No driver re-exports its library, so
+  none has a `/sdk` entry.
+- There is no `pubsub-contracts` and no `pubsub-types`.
+- `@leyyo/pubsub/testing` holds `PubsubMemory`, `@leyyo/pubsub/testing/suite` the shared
+  `pubsubSuite`, so `/testing` loads without Vitest.
+
+## 3. Lifecycle
+
+- `.attach()` adds the connection to the pool (`pubsubs.get(name)`, `main` by default);
+  `PubsubHost` reads every connection's config at bootstrap (a wrong value stops the start, also for
+  a connection that opens later), prepares the subscribers (`subscribers.prepare`) and opens the
+  connections through `connections` of `@leyyo/core`.
+- **Lazy open.** A connection with a `pull` subscriber opens at bootstrap, before its subscribers
+  subscribe; any other opens on its first publish (or `subscribe`, `iterate`, a `ping`), and
+  concurrent first calls share one open. A publish-only service that never publishes never
+  connects; the first publish pays the connect, and a wrong secret shows there. A `push`
+  subscriber never opens a connection.
+- **Eager.** `.configure({ eager: true })`, `PUBSUB_{DRIVER}_EAGER` or `PUBSUB_EAGER` opens it at
+  bootstrap; `PUBSUB_EAGER` (`PubsubConfig`) wins over both.
+- **The memory default.** `static defaultEager` is `false` on `PubsubBase` and `true` on
+  `PubsubMemory`, which loads no library and opens nothing real, so a test finds it open right after
+  the start. `eager: false` or `PUBSUB_EAGER=false` leaves it for its first use. `.native` of a
+  connection that is not open throws `leyyo.pubsub.not-open`, `PubsubMemory` included.
+- **Subscribers held.** `listeners: false` (`PUBSUB_{DRIVER}_LISTENERS=off`, `PUBSUB_LISTENERS=off`,
+  which wins) compiles and checks the subscribers at bootstrap but does not subscribe them;
+  `subscribers.start(connection?)` subscribes them later. Messages published before they start are
+  not received, since pub/sub keeps none.
+- In a task of `leyyo run` no subscriber is mounted; the publishers are declared, which opens no
+  connection.
+- `static direction` is `mixed`; a subscriber on an `outbound` driver stops the start with
+  `leyyo.core.connections.inbound-on-outbound`.
+- A required connection whose first open fails fails that call and is not marked down, so its next
+  use tries again; an optional one (`.optional()`) is marked down, fails its calls at once and is
+  opened again in the background. Its subscribers subscribe once it is back; messages published
+  meanwhile are lost.
+- Drivers implement `open()` and `disconnect()`; `connect()` is the base's. The close of the driver
+  is bounded by `callTimeoutMs`, so a half-open socket never holds the shutdown.
+- The fields that say where and as whom a driver connects (servers, credentials, the channel
+  prefix) are `@Sealed()` (`dsr.9.1`); the pending limit, the stop timeout and the baggage trust
+  stay open.
+
+## 4. Channels and delivery
+
+- Channels follow the topic names of `nam.9`: `<domain>.<event-name>`, kebab-case, no version
+  (`dataVersion` travels in a header). A pattern's `*` stands for one segment; a driver whose system
+  matches wider (Redis's `*` matches dots too) leaves the rest to the base.
+- `channelPrefix` writes a first segment on the wire only, so several environments can share one
+  server; handlers never see it.
+- A failing handler is logged in the message's `event` context and its message dropped; nothing is
+  tried again or kept.
+- Messages of one subscription are handled one after the other, in the order they came. A
+  subscriber holds at most `maxPending` (1000); one more is dropped and counted, so a slow handler
+  never fills the memory.
+- A handler takes at most `handlerTimeoutMs` (60000); past it its signal is aborted and the
+  subscriber waits `handlerGraceMs` (5 % of the timeout, at least 1 s), then leaves a hung handler
+  behind, so one hung handler never blocks its subscriber nor makes it drop every new message once
+  `maxPending` is full.
+- A stop or a close aborts the signal of the running handler and of the messages held with
+  `PubsubUnavailableError` (`op: 'stop'`) and waits at most `stopTimeoutMs`; a failure then is
+  counted `dropped`. A handler that stops its own subscription, or drains or closes its own
+  connection, never waits for its own subscriber's chain, which holds that handler (the base knows
+  it from an `AsyncLocalStorage`).
+- `pubsubEnvelope` packs a message as `{ h, v }` for the systems that carry no headers (Redis,
+  NOTIFY); `unpack` keeps only text header values.
+- A message that is not JSON is logged with its channel, the error's FQN and its size, never with
+  the parse error's text, which quotes the payload. A bad `data-version` is dropped as `invalid`.
+- The baggage fields are taken only when the connection trusts it (`isBaggageTrusted`, else
+  `PROPAGATION_TRUSTED_KINDS`), since whoever can publish to a channel could set them otherwise.
+- `iterate` (2026-11-22, for GraphQL subscriptions) answers the messages as an async iterator. It
+  subscribes before it resolves, so nothing published after the `await` is missed. A loop that
+  falls behind loses the newest messages, never memory (`maxHeld`), the same rule as a subscriber.
+- Push delivery (2026-11-27): where nothing can listen between requests (an edge runtime),
+  `deliver(channel, messages)` hands the platform's messages to the `push` subscribers and answers a
+  `DeliverResult` per message, the worst of its subscribers. Nothing is tried again in the process;
+  the platform decides what a failed message is worth.
+
+## 5. Errors
+
+- One class per kind: `PubsubUnavailableError` (503, the only one that marks the connection down),
+  `PubsubQuotaError` (429), `PubsubTimeoutError` (504), `PubsubMessageTooLargeError` (413),
+  `PubsubAuthenticationError` (500). Each driver maps its library's errors in `errorClassOf`.
+- `callTimeoutMs` (120000, `0` off) bounds every call (`dsr.10.3`); a call past it fails with
+  `PubsubTimeoutError` and leaves the connection up, a ping past it is `PubsubUnavailableError`.
+- A driver says what it cannot do (`hasPatterns`), and the base refuses it when it is asked for.
+- The markers of the channels a connection published to are bounded (`maxChannels`, 1000,
+  `prd.6.1`).
+
+## 6. Health and metrics
+
+- `PubsubHost` gives every connection a non-critical check, `pubsub-<name>`, through
+  `healthChecks` of `@leyyo/core`; `pubsubMetrics` creates its metrics through `metricFactory` at
+  their first use. `@leyyo/app-infra` plugs into these contracts; the package never imports it,
+  not even in its tests (`testTool.infra()`).
+- A connection not opened yet is `UP` with `connection: 'idle'`, without asking the server, so a
+  connection nobody used yet never takes a pod out of traffic. Once open, the check asks one cheap
+  question: Redis `PING`, NATS a PING answered with a PONG, PostgreSQL `SELECT 1`.
+- Pub/sub has no backlog to read; its subscribers are not checked yet.
+- Metrics: `pubsub_messages_published_total`, `pubsub_messages_received_total{result}`,
+  `pubsub_message_duration_seconds`. A received message is labelled with the channel or pattern it
+  was subscribed with, never the channel a pattern matched, so the label values stay bounded.
+
+## 7. Hooks
+
+- `pubsubs.hook(...)` attaches a `PubsubHook` (`SourceHook`) or a transport; `connect()` tells it
+  after the open, `close()` after the close. Hooks run after the work, never awaited by it, and
+  nothing is built while none is attached.
+- A connection's own hooks (`.hook(...)` of `PubsubSetup`) travel like `.native(...)`. A driver that
+  builds a root connection of another repo does not pass its own hooks to that root; a shared
+  connection goes out as `sharedWith`.
+- The endpoints, the channel policies and the pauses of the hub follow `docs/hooks.md` of
+  leyyo/common-mono. A pause unsubscribes, so messages published while paused are never delivered.
+
+## 8. Testing
+
+- Every driver runs `pubsubSuite` against a real server when its own keys are set (`dsr.7.1`); the
+  channels of a run start with a prefix of its own, so a shared server is fine.
+- The contract of every data-source area runs from `dataSourceContractSuite` of `@leyyo/test/vitest`
+  through the memory connection.
+
+## 9. Drivers
+
+- **Redis**: on `@leyyo/cache-redis`, sharing an attached `CacheRedis` with the same `url` and
+  `prefix`. Two connections, one publishes, one listens, since a connection in subscriber mode
+  takes no other commands. One server (or Sentinel) only (2026-11-12): pub/sub does not span the
+  shards of a Redis Cluster and a proxy does not pass it, so a cluster or proxy connection is a
+  developer error when it opens; with the cluster mode gone, patterns work everywhere.
+- **NATS**: core NATS, without JetStream (JetStream and queue groups keep or share out messages,
+  which is broker work). The client reconnects without end; a connection closed for good is
+  reported down and opened again with a growing wait, and every running subscriber listens on it
+  again.
+- **PostgreSQL**: LISTEN / NOTIFY on `@leyyo/sql-postgres`, for services that have PostgreSQL and no
+  Redis. It publishes with `pg_notify` through the pool and listens on one client taken from it;
+  only that client delivers, so a message never comes twice. No patterns (PostgreSQL has none), a
+  channel of at most 63 bytes and a message under 8000 bytes. A notification sent in a transaction
+  is delivered when the transaction commits.
+
+## 10. Decisions
+
+1. **Pub/sub is a data-source area** (`dsr`, `prv.6.1`): named connections, several side by side.
+2. **At most once, nothing kept**: pub/sub is for signals that may be lost; anything else is a
+   broker's or a queue's work.
+3. **The clouds, JetStream and NATS queue groups are brokers** (handed to leyyo/broker-mono on
+   2026-11-07): they keep or share out messages and acknowledge them.
+4. **Build on the cache and the SQL drivers** (`dsr.5`): a signal needs no new server and no second
+   connection; the config falls back to `CACHE_REDIS_*` and `SQL_POSTGRES_*`.
+5. **Redis on one server only** (2026-11-12): Redis Cluster pub/sub does not span the shards and a
+   proxy does not pass it.
+6. **Bounded memory**: `maxPending`, `maxHeld` and `maxChannels` drop the newest and count it, so a
+   slow consumer never fills the memory. An iterator drops the newest too (the user, 2026-11-22:
+   the same rule everywhere, not "drop the oldest").
+7. **A hung handler is left behind after its grace**: one handler never blocks its subscriber.
+8. **Baggage only from a trusted connection**: whoever can publish to a channel could set the
+   context fields otherwise.
+9. **Metrics labelled by the subscription, not the matched channel**: the label values stay
+   bounded.
+10. **Lazy open** (2026-11-27, broker-308, `dsr.3.8`): a connection without pull subscribers opens
+    on its first use, and NATS loads its library then; its config is still checked at start.
+    `eager` and `PUBSUB_EAGER` bring the start-time open back.
+11. **The memory connection is eager by default** (2026-11-27, `defaultEager`): it loads nothing, so
+    a test finds it open right after the start.
+12. **Subscribers can be held back** (2026-11-27): one image runs web pods without subscribers and
+    worker pods with them.
+13. **Connection fields are sealed** (2026-11-14, `dsr.9.1`): a value pushed while running cannot
+    swap the connection under the running subscribers.
+14. **The grace is 5 % of the timeout, at least 1 s** (2026-11-16, every messaging area): 10 % would
+    push the broker's defaults past Kafka's poll interval of 300 s, and the areas share one rule.
+15. **Push delivery has one attempt** (2026-11-27): the broker's `single-try` retry mode has no
+    pub/sub side, since a message always has one attempt.
