@@ -22,11 +22,12 @@ import {
   pubsubs,
   type PubsubSettings,
   PubsubSetup,
+  PubsubUnavailableError,
   Subscriber,
   subscribers,
 } from '@leyyo/pubsub';
 import { PubsubMemory, type PubsubMemoryOptions } from '@leyyo/pubsub/testing';
-import { RefusingPubsub } from './fixtures/flaky.ts';
+import { FlakyPubsub, RefusingPubsub } from './fixtures/flaky.ts';
 
 afterEach(async () => {
   await reset();
@@ -246,6 +247,99 @@ describe('connections opened on their first use', () => {
       assert.equal(subscribers.list().length, 1);
     } finally {
       await offHost.close();
+    }
+  });
+
+  // After pubsub-t167: the subscriber of pubsub-t165 is still bound to the connection `events`.
+  test('[pubsub-t171] a first open that fails: a required connection fails the call as unavailable and opens again on its next use; an optional one is marked down, fails at once and is opened again in the background', async () => {
+    config.load({ sources: [testTool.source()] });
+    const main = FlakyPubsub.flaky().configure({}).attach();
+    PubsubMemory.create('events').configure({}).attach();
+    const open = vi.spyOn(main, 'connect');
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      assert.equal(main.isConnected, false);
+      main.failOpen = new Error('connection refused');
+      await assert.rejects(
+        main.publish('orders.order-created', { data: 1 }),
+        PubsubUnavailableError,
+      );
+      assert.equal(main.isConnected, false);
+      // A required connection is not failed at once: its next use reaches the server again.
+      await assert.rejects(
+        main.publish('orders.order-created', { data: 2 }),
+        PubsubUnavailableError,
+      );
+      assert.equal(open.mock.calls.length, 2);
+      main.failOpen = undefined;
+      await main.publish('orders.order-created', { data: 3 });
+      assert.equal(main.isConnected, true);
+      assert.equal(open.mock.calls.length, 3);
+      assert.equal(connections.find('pubsub', 'main')?.isUp, true);
+      // Only the last publish reached the server.
+      assert.equal(main.native.get('orders.order-created')?.length, 1);
+    } finally {
+      await host.close();
+    }
+    await reset();
+    config.load({ sources: [testTool.source()] });
+    vi.useFakeTimers();
+    const audit = FlakyPubsub.flaky('audit').configure({}).optional().attach();
+    PubsubMemory.create('events').configure({}).attach();
+    const opens = vi.spyOn(audit, 'connect');
+    const optionalHost = new PubsubHost();
+    await optionalHost.connect();
+    try {
+      assert.equal(audit.isConnected, false);
+      assert.equal(connections.find('pubsub', 'audit')?.isIdle, true);
+      audit.failOpen = new Error('connection refused');
+      await assert.rejects(
+        audit.publish('audits.entry-written', { data: 1 }),
+        PubsubUnavailableError,
+      );
+      const connection = connections.find('pubsub', 'audit');
+      assert.equal(connection?.isUp, false);
+      // Known to be down: the next use fails at once, without an open.
+      await assert.rejects(
+        audit.publish('audits.entry-written', { data: 2 }),
+        PubsubUnavailableError,
+      );
+      assert.equal(opens.mock.calls.length, 1);
+      audit.failOpen = undefined;
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.equal(connection.isUp, true);
+      assert.equal(audit.isConnected, true);
+      await audit.publish('audits.entry-written', { data: 3 });
+      assert.equal(audit.native.get('audits.entry-written')?.length, 1);
+    } finally {
+      await optionalHost.close();
+    }
+  });
+
+  test('[pubsub-t172] a first ping opens a connection left for its first use, once for concurrent pings', async () => {
+    config.load({ sources: [testTool.source()] });
+    const main = RefusingPubsub.refusing().configure({}).attach();
+    PubsubMemory.create('events').configure({}).attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      assert.equal(main.isConnected, false);
+      assert.equal(connections.find('pubsub', 'main')?.isIdle, true);
+      const open = vi.spyOn(main, 'connect');
+      let release = (): void => undefined;
+      main.openGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const pings = [main.ping(), main.ping()];
+      release();
+      await Promise.all(pings);
+      assert.equal(main.isConnected, true);
+      assert.equal(open.mock.calls.length, 1);
+      assert.equal(connections.find('pubsub', 'main')?.isIdle, false);
+      assert.equal(connections.find('pubsub', 'main')?.isUp, true);
+    } finally {
+      await host.close();
     }
   });
 });

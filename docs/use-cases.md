@@ -543,7 +543,7 @@ await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } 
 - A subscriber on a driver that only publishes is a developer error at start
   (`leyyo.core.connections.inbound-on-outbound`), not a silent subscriber that never runs.
 
-**pubsub-u169** pubsub-t164, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64
+**pubsub-u169** pubsub-t164, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172
 
 ## Web pods and worker pods from one image
 
