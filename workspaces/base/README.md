@@ -136,7 +136,7 @@ messages at start; the others stay closed until they are used.
 
 | Connection                                                                    | Opens                                                      |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| with a `@Subscriber` on it (`pull` mode)                                      | at bootstrap, before its subscribers subscribe             |
+| with a `@Subscriber` or a lazy subscriber on it (`pull` mode)                 | at bootstrap, before its subscribers subscribe             |
 | eager: `.configure({ eager: true })`, `PUBSUB_{DRIVER}_EAGER`, `PUBSUB_EAGER` | at bootstrap                                               |
 | `PubsubMemory` of `@leyyo/pubsub/testing`, unless `eager: false`              | at bootstrap                                               |
 | any other                                                                     | on its first publish (or `subscribe`, `iterate`, a `ping`) |
@@ -411,6 +411,78 @@ up as `pubsub.endpoint-paused` and `pubsub.endpoint-resumed`, with the command's
 Pub/sub keeps nothing: messages published while a subscriber is paused are never delivered to it,
 not even after the resume. Use a broker when a pause must not lose messages.
 
+### Lazy subscribers
+
+A class of `@Subscriber` is imported at start, since its decorators must run for it to be known. A
+subscriber that handles a rare message with a heavy class (a report, an export, a large library)
+need not be in memory on every pod until that message comes. A lazy subscriber is declared by the
+FQN of its class with `subscribers.lazy(entry, options)` and found through a unit of `@leyyo/core`
+(`defineUnit`, the catalog): it subscribes at start like any subscriber, and its file is imported
+only when its first message comes.
+
+```ts
+// report.subscriber.ts: the class declares nothing on @Subscriber, only its FQN and its methods
+@Fqn('velo.reports.ReportSubscriber')
+@Subscriber()
+export class ReportSubscriber {
+  @OnChannel('reports.report-asked')
+  @Input(ReportAskedDto)
+  async asked(data: ReportAskedDto): Promise<void> { ... }
+}
+
+// reports.unit.ts: imported at start; it names the file without importing it
+import { defineUnit } from '@leyyo/core';
+import { subscribers } from '@leyyo/pubsub';
+
+export const reportsUnit = defineUnit('velo.reports.ReportsUnit', {
+  entries: { 'velo.reports.ReportSubscriber': () => import('./report.subscriber.ts') },
+});
+
+subscribers.lazy('velo.reports.ReportSubscriber', {
+  channels: ['reports.report-asked'],
+  pubsub: 'events', // optional, as on @Subscriber
+});
+```
+
+- **One source.** `subscribers.lazy` takes the option of `@Subscriber` (`pubsub`;
+  `LazySubscriberOptions`) and `channels`, channels or patterns, by name or by their policy, and is
+  the subscriber's only declaration: the class has `@Subscriber()` without options and an
+  `@OnChannel` method naming each declared channel. `entry` is the FQN or its `lazyEntry` handle.
+- **Declaring.** `subscribers.lazy` is called where the units are defined, before the application
+  starts. It refuses at once a malformed FQN (`leyyo.pubsub.invalid-subscriber`), an empty
+  `channels` (`leyyo.pubsub.no-channels`), an FQN declared already
+  (`leyyo.pubsub.duplicate-subscriber`) and a call after the subscribers were prepared at bootstrap
+  (`leyyo.pubsub.lazy-after-start`).
+- **At start** nothing is imported. An FQN that no unit lists stops the start
+  (`leyyo.pubsub.lazy-without-unit`). Each declared channel gets a subscription of its own, as each
+  `@OnChannel` method does: the subscriber is an inbound user of its connection, so the connection
+  opens at bootstrap, and it is held back like any subscriber while listeners are off
+  (`subscribers.held()` names its FQN).
+- **The first message** loads the unit through the catalog into the application's container and
+  compiles the class, once: concurrent messages share the load, later ones find it loaded, and the
+  load is logged at `info` (`lazy subscriber loaded`, with `loadMs`). The message then goes to the
+  method that names its channel.
+- **A failed load** fails that message like a failing handler, never the subscription: it is
+  logged (`a pub/sub message could not be handled`), counted `failed` and dropped. Pub/sub
+  delivers at most once and has no retries and no dead letters, so the message is lost, unlike a
+  lazy listener of leyyo/broker-mono, whose message is tried again and dead-lettered. The next
+  message loads again. A module that does not load gives `leyyo.pubsub.lazy-load-failed` (with its
+  cause), a target that is no class of `@Subscriber` `leyyo.pubsub.lazy-not-a-subscriber`, a class
+  whose `@OnChannel` channels differ from the declared ones `leyyo.pubsub.lazy-channels-mismatch`
+  (with the `unhandled` and `undeclared` channels), and a class with options on `@Subscriber`
+  `leyyo.pubsub.lazy-declared-twice`. Make a subscriber lazy only when it is rare or heavy and
+  losing its messages while a deploy is broken is acceptable.
+- **Imported early.** A class that other code imports before the start is still the lazy
+  subscriber: it is subscribed once, by its declaration, never mounted as an eager one too; options
+  on its `@Subscriber` then stop the start (`leyyo.pubsub.lazy-declared-twice`). A class of
+  `@Subscriber` that `subscribers.lazy` does not name stays eager.
+- **A unit loads as a whole.** The catalog imports every entry of the subscriber's unit; a
+  subscriber that should load alone has a unit of its own. Loaded code stays until the process
+  ends: JavaScript cannot unload a module.
+- The declaration rests on `lazyHost` of `@leyyo/core`, as `listeners.lazy` of `@leyyo/broker` and
+  `scheduler.lazy` of `@leyyo/scheduler` do: the same check at start, one shared load and a failed
+  load tried again.
+
 ## Tests
 
 `@leyyo/pubsub/testing` has `PubsubMemory` for tests of code that publishes or subscribes
@@ -445,25 +517,33 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                | Message                                                                      |
-| ----------------------------------- | ---------------------------------------------------------------------------- |
-| `leyyo.pubsub.ambiguous-share`      | Several connections have the parameters of this pub/sub connection           |
-| `leyyo.core.setup.attached`         | This pubsub setup is already attached; create a new one                      |
-| `leyyo.pubsub.duplicate-channel`    | ${channel} is handled by both ${cls.name}.${other} and ${cls.name}.${member} |
-| `leyyo.pubsub.duplicate-name`       | A pub/sub connection of this name is already attached                        |
-| `leyyo.pubsub.invalid-channel`      |                                                                              |
-| `leyyo.pubsub.invalid-data-version` | A data version is a positive integer                                         |
-| `leyyo.pubsub.invalid-name`         | A pub/sub name is kebab-case                                                 |
-| `leyyo.pubsub.invalid-options`      | ${option} is an integer from ${String(least)} to ${String(most)}             |
-| `leyyo.pubsub.invalid-prefix`       | A channel prefix is kebab-case                                               |
-| `leyyo.pubsub.missing-options`      | A pubsub setup needs .configure(...) before .attach()                        |
-| `leyyo.pubsub.no-channels`          | A subscriber takes at least a channel                                        |
-| `leyyo.pubsub.no-emit`              | @Publisher ${cls.name} has no @Emit methods                                  |
-| `leyyo.pubsub.no-patterns`          | The ${this.tech} driver takes exact channels only                            |
-| `leyyo.pubsub.not-a-publisher`      | An @Emit method runs only in a @Publisher class                              |
-| `leyyo.pubsub.not-found`            | No pub/sub connection of this name                                           |
-| `leyyo.core.setup.repeated-option`  | .${method}() can be called once on a pubsub setup                            |
-| `leyyo.pubsub.reserved-header`      | The connection writes this header                                            |
+| Code                                  | Message                                                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `leyyo.pubsub.ambiguous-share`        | Several connections have the parameters of this pub/sub connection                         |
+| `leyyo.core.setup.attached`           | This pubsub setup is already attached; create a new one                                    |
+| `leyyo.pubsub.duplicate-channel`      | ${channel} is handled by both ${cls.name}.${other} and ${cls.name}.${member}               |
+| `leyyo.pubsub.duplicate-name`         | A pub/sub connection of this name is already attached                                      |
+| `leyyo.pubsub.duplicate-subscriber`   | The lazy subscriber ${fqn} is declared twice                                               |
+| `leyyo.pubsub.invalid-channel`        |                                                                                            |
+| `leyyo.pubsub.invalid-data-version`   | A data version is a positive integer                                                       |
+| `leyyo.pubsub.invalid-name`           | A pub/sub name is kebab-case                                                               |
+| `leyyo.pubsub.invalid-options`        | ${option} is an integer from ${String(least)} to ${String(most)}                           |
+| `leyyo.pubsub.invalid-prefix`         | A channel prefix is kebab-case                                                             |
+| `leyyo.pubsub.invalid-subscriber`     | Invalid FQN of a lazy subscriber: ${subscriber}                                            |
+| `leyyo.pubsub.lazy-after-start`       | The lazy subscriber ${fqn} is declared after the subscribers were prepared                 |
+| `leyyo.pubsub.lazy-channels-mismatch` | The channels of the lazy subscriber ${fqn} differ from the @OnChannel methods of its class |
+| `leyyo.pubsub.lazy-declared-twice`    | The lazy subscriber ${fqn} declares ${Object.keys(declared).join(', ')} on its class too   |
+| `leyyo.pubsub.lazy-load-failed`       | The lazy subscriber ${subscriber} could not be loaded                                      |
+| `leyyo.pubsub.lazy-not-a-subscriber`  | The lazy subscriber ${fqn} is not a class of @Subscriber                                   |
+| `leyyo.pubsub.lazy-without-unit`      | The lazy subscriber ${subscriber} is the entry of no unit                                  |
+| `leyyo.pubsub.missing-options`        | A pubsub setup needs .configure(...) before .attach()                                      |
+| `leyyo.pubsub.no-channels`            | A subscriber takes at least a channel                                                      |
+| `leyyo.pubsub.no-emit`                | @Publisher ${cls.name} has no @Emit methods                                                |
+| `leyyo.pubsub.no-patterns`            | The ${this.tech} driver takes exact channels only                                          |
+| `leyyo.pubsub.not-a-publisher`        | An @Emit method runs only in a @Publisher class                                            |
+| `leyyo.pubsub.not-found`              | No pub/sub connection of this name                                                         |
+| `leyyo.core.setup.repeated-option`    | .${method}() can be called once on a pubsub setup                                          |
+| `leyyo.pubsub.reserved-header`        | The connection writes this header                                                          |
 
 ## Literals
 

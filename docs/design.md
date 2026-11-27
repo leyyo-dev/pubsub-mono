@@ -32,7 +32,9 @@ errors. The READMEs keep the reference of each package; this file gathers the re
   dependency (`dsr.5`): `pubsub-redis` on `@leyyo/cache-redis`, `pubsub-postgres` on
   `@leyyo/sql-postgres`. Their configs extend the root's under their own prefix with a `fallback`
   (secrets excepted), and `PubsubBase.shareOf` finds an attached root connection with the same
-  parameters to share when the connection opens, so nothing is configured or connected twice.
+  parameters to share when the connection opens, so nothing is configured or connected twice;
+  `eager` and `listeners` say when a connection opens, not where it connects, so they are left out
+  of the comparison and an eager root is shared too.
 - NATS loads its library with `await import(...)` in `open()`. No driver re-exports its library, so
   none has a `/sdk` entry.
 - There is no `pubsub-contracts` and no `pubsub-types`.
@@ -201,3 +203,10 @@ errors. The READMEs keep the reference of each package; this file gathers the re
     push the broker's defaults past Kafka's poll interval of 300 s, and the areas share one rule.
 15. **Push delivery has one attempt** (2026-11-27): the broker's `single-try` retry mode has no
     pub/sub side, since a message always has one attempt.
+16. **A lazy subscriber subscribes at start** (2026-11-27, broker-309): `subscribers.lazy` defers
+    only the class, through `lazyHost` of `@leyyo/core` as `listeners.lazy` of leyyo/broker-mono,
+    not its subscriptions, so no message published after the start is missed while the class is
+    not loaded; the channels and options are therefore declared in `subscribers.lazy`, read
+    without importing the class. A load that fails is a failed message like any other: logged and
+    dropped (at most once, no retries, no dead letters), and the next message loads again; it
+    never stops the subscription.

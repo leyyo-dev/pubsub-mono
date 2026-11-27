@@ -111,7 +111,9 @@ own options and its own clients; the team repeats the connection settings in bot
 **What Leyyo offers.** `PubsubRedis` builds on `@leyyo/cache-redis` and `PubsubPostgres` on
 `@leyyo/sql-postgres`. Their configs (`PUBSUB_REDIS_*`, `PUBSUB_POSTGRES_*`) fall back to
 `CACHE_REDIS_*` and `SQL_POSTGRES_*` for every key that is not set (secrets excepted), and an
-attached root connection with the same parameters is shared instead of opening another.
+attached root connection with the same parameters is shared instead of opening another. When a
+connection opens is no parameter: an eager cache or SQL connection (`CACHE_REDIS_EAGER`,
+`SQL_POSTGRES_EAGER`) is shared all the same.
 
 **What it brings.**
 
@@ -125,9 +127,50 @@ attached root connection with the same parameters is shared instead of opening a
   (`leyyo.cache.redis.not-single-server`): pub/sub does not span the shards of a cluster, and a
   proxy does not pass it.
 
-**pubsub-u6** pubsub-t127, pubsub-t117, pubsub-t74
+**pubsub-u6** pubsub-t127, pubsub-t117, pubsub-t74, pubsub-t177
 
 **pubsub-d141** pubsub-t128, pubsub-t129, pubsub-t130, pubsub-t118
+
+## A rarely used subscriber loaded on its first message
+
+**Situation.** A service subscribes to a dozen channels. One of them, a request to rebuild a large
+report cache, is handled by a heavy class that pulls in a report engine and its templates. Every
+pod imports that class at start and keeps it in memory, although the signal comes a few times a
+month, and a cold start pays its import every time.
+
+**In NestJS.** A handler of the Redis or NATS transport is a method of a controller found by the
+module graph at start (`@EventPattern`), so its class and its imports load with the module.
+`LazyModuleLoader` loads a module on demand, but only from code that calls it; the team either
+keeps the class eager or writes a thin handler that loads the heavy module by hand.
+
+**What Leyyo offers.** `subscribers.lazy('velo.reports.ReportSubscriber', { channels:
+['reports.report-asked'] })` declares the subscriber by the FQN of its class, an entry of a unit.
+Each declared channel is subscribed at bootstrap, so nothing published after the start is missed;
+the class is imported only when the first message comes, once, shared by the messages that arrive
+together. An FQN that no unit lists stops the start. A load that fails fails that message like a
+failing handler: it is logged and dropped, and the next message loads again. The class declares
+nothing but `@Subscriber()` and its `@OnChannel` methods, and a class whose channels differ from
+the declared ones fails its messages with the channels named.
+
+```ts
+export const reportsUnit = defineUnit('velo.reports.ReportsUnit', {
+  entries: { 'velo.reports.ReportSubscriber': () => import('./report.subscriber.ts') },
+});
+
+subscribers.lazy('velo.reports.ReportSubscriber', { channels: ['reports.report-asked'] });
+```
+
+**What it brings.**
+
+- A pod that never gets the signal never loads the class; the cold start skips its import.
+- A typo in the FQN fails the start, not the first message weeks later.
+
+**Why it is shaped this way.** Pub/sub delivers at most once and keeps nothing, so a message whose
+load failed is lost, where a lazy listener of leyyo/broker-mono tries it again and dead-letters
+it. Lazy suits a subscriber whose messages are rare or heavy and may be lost while a deploy is
+broken.
+
+**pubsub-u178** pubsub-t175, pubsub-t176
 
 ## Correlation id, data version and baggage in headers
 
@@ -517,9 +560,9 @@ image pays the same to send one message.
 package is loaded with the client either way. Whether it connects early or late is decided per
 client in code.
 
-**What Leyyo offers.** A connection with a `@Subscriber` opens at bootstrap; any other opens on its
-first publish (or `subscribe`, `iterate`). Its config is still checked by the start, so a missing
-or wrong value stops it. NATS loads its client library only when the connection opens.
+**What Leyyo offers.** A connection with a subscriber (a `@Subscriber` or a lazy one) opens at
+bootstrap; any other opens on its first publish (or `subscribe`, `iterate`). Its config is still
+checked by the start, so a missing or wrong value stops it. NATS loads its client library only when the connection opens.
 `.configure({ eager: true })`, `PUBSUB_NATS_EAGER` or `PUBSUB_EAGER` opens it at bootstrap again
 where that matters more.
 
