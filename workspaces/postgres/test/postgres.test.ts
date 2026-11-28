@@ -1,7 +1,7 @@
 import { describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { pubsubSuite } from '@leyyo/pubsub/testing/suite';
+import { pubsubSuite } from '@leyyo/pubsub-testing';
 import { PubsubPostgres } from '@leyyo/pubsub-postgres';
 import { sqls } from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';

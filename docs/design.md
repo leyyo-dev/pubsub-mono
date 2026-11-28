@@ -38,7 +38,7 @@ errors. The READMEs keep the reference of each package; this file gathers the re
 - NATS loads its library with `await import(...)` in `open()`. No driver re-exports its library, so
   none has a `/sdk` entry.
 - There is no `pubsub-contracts` and no `pubsub-types`.
-- `@leyyo/pubsub/testing` holds `PubsubMemory`, `@leyyo/pubsub/testing/suite` the shared
+- `@leyyo/pubsub/testing` holds `PubsubMemory`, `@leyyo/pubsub-testing` the shared
   `pubsubSuite`, so `/testing` loads without Vitest.
 
 ## 3. Lifecycle

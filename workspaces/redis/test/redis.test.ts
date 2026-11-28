@@ -2,7 +2,7 @@ import { describe } from 'vitest';
 import { testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheRedis } from '@leyyo/cache-redis';
-import { pubsubSuite } from '@leyyo/pubsub/testing/suite';
+import { pubsubSuite } from '@leyyo/pubsub-testing';
 import { PubsubRedis } from '@leyyo/pubsub-redis';
 
 // Runs against a real server when PUBSUB_REDIS_URL is set (e.g. `redis://leyyo:Foobar123!!@127.0.0.1:36379`

@@ -1,7 +1,7 @@
 import { describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testTool } from '@leyyo/core/testing';
-import { pubsubSuite } from '@leyyo/pubsub/testing/suite';
+import { pubsubSuite } from '@leyyo/pubsub-testing';
 import { PubsubNats } from '@leyyo/pubsub-nats';
 
 // Runs against a real server when PUBSUB_NATS_SERVERS is set (e.g. `127.0.0.1:44222`, ly-nats);
