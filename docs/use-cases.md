@@ -683,8 +683,9 @@ await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } 
   test finds it open right after the start. `eager: false` or `PUBSUB_EAGER=false` leaves it for
   its first use, to test the lazy path.
 - `connectionScope` (`process`, `request`) is in the options already, so a driver that opens a
-  client per request on an edge runtime comes later without changing the API; the open on the
-  first publish stays as it is. Subscribers have no rule under `request` yet (an open decision).
+  client per request on an edge runtime comes later without changing the API; the open on the first
+  publish stays as it is. A connection of the `request` scope never opens at start, and a subscriber
+  in `pull` mode on one stops the start; one in `push` mode is allowed.
 
 **pubsub-u169** pubsub-t164, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172, pubsub-t173, pubsub-t174
 
@@ -693,6 +694,13 @@ refused at attach, or at start when the options come from a config, never ignore
 
 **pubsub-e190** pubsub-t188 — A driver that lists `request` in its `connectionScopes` runs per
 request, and a connection of that scope still opens on its first publish.
+
+**pubsub-d191** pubsub-t188 — `eager` with `connectionScope: 'request'`: refused
+(`leyyo.pubsub.eager-request`), the option at attach, its driver's key at start, or
+`PUBSUB_EAGER=true` at start; never ignored.
+
+**pubsub-d192** pubsub-t188 — A subscriber in `pull` mode on a connection of the request scope: the
+start fails (`leyyo.pubsub.request-inbound`), also for a subscriber that is held back or lazy.
 
 ## Web pods and worker pods from one image
 

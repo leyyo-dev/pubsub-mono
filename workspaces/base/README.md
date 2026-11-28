@@ -70,6 +70,13 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   `PubsubBase`; its setup takes one `.configure(...)` (the options, or the config's token, class or
   an arrow returning it), an optional `.native(...)` with the library's own options, and
   `.attach()`. The name is `main` without one; another name reads `PUBSUB_{DRIVER}_{NAME}_*`.
+- A config reference the driver cannot read is a developer error with core's keys, the same in every
+  area: `leyyo.core.config.no-config` when the setup is built (`.attach()`, or the start for a setup
+  that is not attached) and the driver has no config, so it takes options only, or its config is not
+  a `@Config` class (for a name other than `main`); `leyyo.core.config.wrong-config` when the
+  options are read at start and the reference names another driver's config. Both carry `area`
+  (`pubsub`) and `name` (the connection) in their params; `wrong-config` adds `expected` and
+  `actual`, the two config classes.
 - `channelPrefix: 'dev'` (`PUBSUB_{DRIVER}_CHANNEL_PREFIX`) writes a first segment before every
   channel on the wire, so several environments can share one server.
 - Redis and PostgreSQL run on a connection of `@leyyo/cache-redis` and `@leyyo/sql-postgres`
@@ -214,11 +221,17 @@ scope, once the config is loaded for a connection that reads its config.
   `connectionScopes`.
 - The scope does not change when a connection opens: a `process` connection without subscribers is
   still left for its first publish unless it is eager.
-- A current limit: subscribers (and the readers of `iterate`) have no rule under `request` yet. A
-  subscriber reads for as long as the process runs, past any request, so how it would run with a
-  client per request is still open. Until that rule exists, `request` is for a connection that only
-  publishes; the base checks only that the driver lists the scope, not whether anything reads from
-  the connection.
+- A connection of the `request` scope never opens at start: `eager: true` in its options, or
+  `PUBSUB_{DRIVER}_EAGER` in its driver's config, is the developer error
+  `leyyo.pubsub.eager-request`, at `.attach()` for options in code or at start for a config, and
+  `PUBSUB_EAGER=true` fails the start with it too while such a connection is attached.
+- A subscriber in `pull` mode (the default) is refused on a connection of the `request` scope: the
+  start fails with the developer error `leyyo.pubsub.request-inbound`, for a held or a lazy
+  subscriber too. A subscriber holds its consumer open for the life of the process, while a client
+  of that scope closes with its request. Subscribers mounted in `push` mode
+  (`subscribers.mount({ mode: 'push' })`) take nothing from the connection and are allowed. The
+  check covers the subscribers the pool mounts; `subscribe(...)` and `iterate` called on the
+  connection are not checked.
 
 ## Reading channels as an async iterator
 
@@ -654,34 +667,36 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                  | Message                                                                                    |
-| ------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `leyyo.pubsub.ambiguous-share`        | Several connections have the parameters of this pub/sub connection                         |
-| `leyyo.core.setup.attached`           | This pubsub setup is already attached; create a new one                                    |
-| `leyyo.pubsub.duplicate-channel`      | ${channel} is handled by both ${cls.name}.${other} and ${cls.name}.${member}               |
-| `leyyo.pubsub.duplicate-name`         | A pub/sub connection of this name is already attached                                      |
-| `leyyo.pubsub.duplicate-subscriber`   | The lazy subscriber ${fqn} is declared twice                                               |
-| `leyyo.pubsub.invalid-channel`        |                                                                                            |
-| `leyyo.pubsub.invalid-data-version`   | A data version is a positive integer                                                       |
-| `leyyo.pubsub.invalid-name`           | A pub/sub name is kebab-case                                                               |
-| `leyyo.pubsub.invalid-options`        | ${option} is an integer from ${String(least)} to ${String(most)}                           |
-| `leyyo.pubsub.invalid-prefix`         | A channel prefix is kebab-case                                                             |
-| `leyyo.pubsub.invalid-subscriber`     | Invalid FQN of a lazy subscriber: ${subscriber}                                            |
-| `leyyo.pubsub.lazy-after-start`       | The lazy subscriber ${fqn} is declared after the subscribers were prepared                 |
-| `leyyo.pubsub.lazy-channels-mismatch` | The channels of the lazy subscriber ${fqn} differ from the @OnChannel methods of its class |
-| `leyyo.pubsub.lazy-declared-twice`    | The lazy subscriber ${fqn} declares ${Object.keys(declared).join(', ')} on its class too   |
-| `leyyo.pubsub.lazy-load-failed`       | The lazy subscriber ${subscriber} could not be loaded                                      |
-| `leyyo.pubsub.lazy-not-a-subscriber`  | The lazy subscriber ${fqn} is not a class of @Subscriber                                   |
-| `leyyo.pubsub.lazy-without-unit`      | The lazy subscriber ${subscriber} is the entry of no unit                                  |
-| `leyyo.pubsub.missing-options`        | A pubsub setup needs .configure(...) before .attach()                                      |
-| `leyyo.pubsub.no-channels`            | A subscriber takes at least a channel                                                      |
-| `leyyo.pubsub.no-emit`                | @Publisher ${cls.name} has no @Emit methods                                                |
-| `leyyo.pubsub.no-patterns`            | The ${this.tech} driver takes exact channels only                                          |
-| `leyyo.pubsub.not-a-publisher`        | An @Emit method runs only in a @Publisher class                                            |
-| `leyyo.pubsub.not-found`              | No pub/sub connection of this name                                                         |
-| `leyyo.core.setup.repeated-option`    | .${method}() can be called once on a pubsub setup                                          |
-| `leyyo.pubsub.reserved-header`        | The connection writes this header                                                          |
-| `leyyo.pubsub.unsupported-scope`      | ${driver} (${this.name}) does not run with the connection scope ${scope}                   |
+| Code                                  | Message                                                                                      |
+| ------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `leyyo.pubsub.ambiguous-share`        | Several connections have the parameters of this pub/sub connection                           |
+| `leyyo.core.setup.attached`           | This pubsub setup is already attached; create a new one                                      |
+| `leyyo.pubsub.duplicate-channel`      | ${channel} is handled by both ${cls.name}.${other} and ${cls.name}.${member}                 |
+| `leyyo.pubsub.duplicate-name`         | A pub/sub connection of this name is already attached                                        |
+| `leyyo.pubsub.duplicate-subscriber`   | The lazy subscriber ${fqn} is declared twice                                                 |
+| `leyyo.pubsub.eager-request`          | ${driver} (${this.name}) opens a client per request, so it cannot open at start              |
+| `leyyo.pubsub.invalid-channel`        |                                                                                              |
+| `leyyo.pubsub.invalid-data-version`   | A data version is a positive integer                                                         |
+| `leyyo.pubsub.invalid-name`           | A pub/sub name is kebab-case                                                                 |
+| `leyyo.pubsub.invalid-options`        | ${option} is an integer from ${String(least)} to ${String(most)}                             |
+| `leyyo.pubsub.invalid-prefix`         | A channel prefix is kebab-case                                                               |
+| `leyyo.pubsub.invalid-subscriber`     | Invalid FQN of a lazy subscriber: ${subscriber}                                              |
+| `leyyo.pubsub.lazy-after-start`       | The lazy subscriber ${fqn} is declared after the subscribers were prepared                   |
+| `leyyo.pubsub.lazy-channels-mismatch` | The channels of the lazy subscriber ${fqn} differ from the @OnChannel methods of its class   |
+| `leyyo.pubsub.lazy-declared-twice`    | The lazy subscriber ${fqn} declares ${Object.keys(declared).join(', ')} on its class too     |
+| `leyyo.pubsub.lazy-load-failed`       | The lazy subscriber ${subscriber} could not be loaded                                        |
+| `leyyo.pubsub.lazy-not-a-subscriber`  | The lazy subscriber ${fqn} is not a class of @Subscriber                                     |
+| `leyyo.pubsub.lazy-without-unit`      | The lazy subscriber ${subscriber} is the entry of no unit                                    |
+| `leyyo.pubsub.missing-options`        | A pubsub setup needs .configure(...) before .attach()                                        |
+| `leyyo.pubsub.no-channels`            | A subscriber takes at least a channel                                                        |
+| `leyyo.pubsub.no-emit`                | @Publisher ${cls.name} has no @Emit methods                                                  |
+| `leyyo.pubsub.no-patterns`            | The ${this.tech} driver takes exact channels only                                            |
+| `leyyo.pubsub.not-a-publisher`        | An @Emit method runs only in a @Publisher class                                              |
+| `leyyo.pubsub.not-found`              | No pub/sub connection of this name                                                           |
+| `leyyo.core.setup.repeated-option`    | .${method}() can be called once on a pubsub setup                                            |
+| `leyyo.pubsub.request-inbound`        | The subscriber ${name} takes its messages on ${connection}, which opens a client per request |
+| `leyyo.pubsub.reserved-header`        | The connection writes this header                                                            |
+| `leyyo.pubsub.unsupported-scope`      | ${driver} (${this.name}) does not run with the connection scope ${scope}                     |
 
 ## Literals
 
