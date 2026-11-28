@@ -1,4 +1,4 @@
-import { DeveloperError, logger, type HookSet } from '@leyyo/core';
+import { backgroundWork, DeveloperError, logger, type HookSet, type StopWork } from '@leyyo/core';
 import {
   pubsubEnvelope,
   PubsubAuthenticationError,
@@ -75,7 +75,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   private _isOwned = false;
   private _client: ListenClient | undefined;
   private readonly _channels = new Map<string, Set<WireListenOptions>>();
-  private _retry: NodeJS.Timeout | undefined;
+  /** Cancels the planned retake of the listener (`backgroundWork.retryLater`). */
+  private _cancelRetake: StopWork | undefined;
   private _isClosing = false;
   /** The open under way, so two callers never open twice. */
   private _opening: Promise<void> | undefined;
@@ -178,8 +179,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
 
   protected async disconnect(): Promise<void> {
     this._isClosing = true;
-    clearTimeout(this._retry);
-    this._retry = undefined;
+    this._cancelRetake?.();
+    this._cancelRetake = undefined;
     // A take under way gives its client back once it sees the close.
     await this._opening?.catch(() => undefined);
     await this._taking?.catch(() => undefined);
@@ -355,13 +356,17 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     if (this._isClosing || database === undefined) {
       return;
     }
-    this._retry = setTimeout(
+    // A planned try of `backgroundWork` (never keeps the process alive), not deferred: the stop
+    // must not wait for a listener it is about to close.
+    this._cancelRetake = backgroundWork.retryLater(
+      'leyyo.pubsub.postgres.PubsubPostgres.retake',
+      retryTool.delayOf(RETAKE_RETRY, attempt),
       () => {
-        this._retry = undefined;
+        this._cancelRetake = undefined;
         if (this._database !== database) {
           return;
         }
-        this._takeOnce().then(
+        return this._takeOnce().then(
           () => {
             if (this._client !== undefined) {
               log.info('the postgres listener is back', {
@@ -382,10 +387,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
           },
         );
       },
-      retryTool.delayOf(RETAKE_RETRY, attempt),
     );
-    // A wait for the database never keeps the process alive.
-    this._retry.unref();
   }
 
   /** Whether a client listens for the connection. */
