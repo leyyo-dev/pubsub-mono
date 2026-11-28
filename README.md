@@ -37,12 +37,13 @@ correlation id and the data version as headers; every received message runs in a
 own. Work that must not be lost goes through a broker (leyyo/broker-mono) instead. Each workspace
 versions on its own.
 
-| Workspace | Folder                | Package                  | What it is                                                     |
-| --------- | --------------------- | ------------------------ | -------------------------------------------------------------- |
-| base      | `workspaces/base`     | `@leyyo/pubsub`          | the pub/sub base, a memory pub/sub and the shared driver tests |
-| redis     | `workspaces/redis`    | `@leyyo/pubsub-redis`    | the Redis driver, on the node-redis of `@leyyo/cache-redis`    |
-| nats      | `workspaces/nats`     | `@leyyo/pubsub-nats`     | the NATS driver (core NATS), through the official client       |
-| postgres  | `workspaces/postgres` | `@leyyo/pubsub-postgres` | LISTEN / NOTIFY on a database of `@leyyo/sql-postgres`         |
+| Workspace | Folder                | Package                  | What it is                                                         |
+| --------- | --------------------- | ------------------------ | ------------------------------------------------------------------ |
+| base      | `workspaces/base`     | `@leyyo/pubsub`          | the pub/sub base and a memory pub/sub                              |
+| testing   | `workspaces/testing`  | `@leyyo/pubsub-testing`  | the shared driver tests, on Vitest; a dev dependency of tests only |
+| redis     | `workspaces/redis`    | `@leyyo/pubsub-redis`    | the Redis driver, on the node-redis of `@leyyo/cache-redis`        |
+| nats      | `workspaces/nats`     | `@leyyo/pubsub-nats`     | the NATS driver (core NATS), through the official client           |
+| postgres  | `workspaces/postgres` | `@leyyo/pubsub-postgres` | LISTEN / NOTIFY on a database of `@leyyo/sql-postgres`             |
 
 The reasons behind the design of the base and of each driver are in `docs/design.md`.
 

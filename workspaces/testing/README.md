@@ -47,6 +47,8 @@ npm install --save-dev vitest @leyyo/pubsub-testing
 
 ```ts
 import { pubsubSuite } from '@leyyo/pubsub-testing';
+
+pubsubSuite(2, async (prefix) => ({ pubsub, dispose }), 10_000);
 ```
 
 It is a test package: a dev dependency of tests only, never a dependency of production code, so
@@ -55,4 +57,9 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/pubsub/testing`.
 
 ## Exports
 
-- `pubsubSuite`
+- `pubsubSuite`: the behaviour every pub/sub driver must have; it closes the connection at the end, before `dispose`.
+
+Types:
+
+- `PubsubSuiteFactory`: opens a connection; `prefix` is unique per call, so suites never share channels.
+- `PubsubSuiteTarget`: a connected pub/sub, with how to clean up afterwards.
