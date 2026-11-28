@@ -221,3 +221,14 @@ errors. The READMEs keep the reference of each package; this file gathers the re
     channel the class dropped fails (logged, counted `failed`, dropped) instead of passing
     unhandled, and a class with both a record and `subscribers.lazy` stops the start, since it
     subscribes once to each channel.
+18. **An isolated worker publishes through the main thread** (2026-11-28, common-1463): in an
+    isolated worker of `@leyyo/core` a publish (`@Emit`, `publish`) goes to the main thread's
+    connection of the same name through `isolated.relay` (`leyyo.pubsub.publish`), and `PubsubHost`
+    opens nothing there, so the worker publishes as it would on the main thread. A connection of its
+    own in the worker would cost its start on every run, add a client to the server per worker
+    alive, and make a second copy of the headers, metrics and policies; the relay costs about 30 µs
+    a publish against the tens of milliseconds a worker costs anyway. The data crosses as the JSON
+    the connection would send, not as a structured clone, which would drop the methods of a class (a
+    `toJSON`). The calls are made on the main thread in the order of the worker, in the context of
+    its call. Only the producers are relayed, and a publish the main thread began is not stopped by
+    an abort of the worker's call, since it may already be on the wire.
