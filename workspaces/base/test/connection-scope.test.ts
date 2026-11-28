@@ -3,10 +3,12 @@ import { strict as assert } from 'node:assert';
 import { Config, config, connections, Field, testResets, type HookSet } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
+  OnChannel,
   PubsubConnectionScopeItems,
   PubsubHost,
   PubsubSetup,
   pubsubs,
+  Subscriber,
   subscribers,
   type PubsubConnectionScope,
   type PubsubHook,
@@ -60,6 +62,23 @@ class ScopedMemory extends PubsubMemory {
   }
 }
 
+/** A memory pub/sub with a config whose driver runs per request, as an edge driver would. */
+class ScopedEdgeMemory extends ScopedMemory {
+  static scopedEdge(
+    name?: string,
+  ): PubsubSetup<ScopedEdgeMemory, PubsubMemoryOptions, ScopedMemoryConfig> {
+    return new PubsubSetup<ScopedEdgeMemory, PubsubMemoryOptions, ScopedMemoryConfig>(
+      name,
+      (settings, n, _library, hooks) => new ScopedEdgeMemory(n, settings, hooks),
+      ScopedMemoryConfig,
+    );
+  }
+
+  protected override get connectionScopes(): readonly PubsubConnectionScope[] {
+    return ['process', 'request'];
+  }
+}
+
 /** A memory pub/sub that opens a client per request, as an edge driver would. */
 class EdgeMemory extends PubsubMemory {
   static edge(name?: string): PubsubSetup<EdgeMemory, PubsubMemoryOptions> {
@@ -108,7 +127,7 @@ describe('connection scope', () => {
     );
   });
 
-  test('[pubsub-t188] a driver that runs per request takes the request scope; every scope has a text', async () => {
+  test('[pubsub-t188] a driver that runs per request takes the request scope, never eager nor under a subscriber; every scope has a text', async () => {
     config.load({ sources: [testTool.source()] });
     const edge = EdgeMemory.edge('edge')
       .configure({ connectionScope: 'request', eager: false })
@@ -125,5 +144,46 @@ describe('connection scope', () => {
       'leyyo.pubsub.PubsubConnectionScope'
     ];
     testMatch.same(Object.keys(texts ?? {}).sort(), [...PubsubConnectionScopeItems].sort());
+
+    // Eager with request: refused at attach, and at start from the driver's key or PUBSUB_EAGER.
+    await reset();
+    assert.equal(
+      testTool.codeOf(() =>
+        EdgeMemory.edge('edge').configure({ connectionScope: 'request', eager: true }).attach(),
+      ),
+      'leyyo.pubsub.eager-request',
+    );
+    await reset();
+    ScopedEdgeMemory.scopedEdge().configure(ScopedMemoryConfig).attach();
+    config.load({ sources: [testTool.source({ PUBSUB_SCOPED_MEMORY_EAGER: 'true' })] });
+    assert.equal(
+      await testTool.rejectionCodeOf(new PubsubHost().connect()),
+      'leyyo.pubsub.eager-request',
+    );
+    await reset();
+    EdgeMemory.edge('edge').configure({ connectionScope: 'request' }).attach();
+    config.load({ sources: [testTool.source({ PUBSUB_EAGER: 'true' })] });
+    assert.equal(
+      await testTool.rejectionCodeOf(new PubsubHost().connect()),
+      'leyyo.pubsub.eager-request',
+    );
+
+    // A subscriber on a connection of the request scope: refused at start. Last: the class
+    // stays registered.
+    await reset();
+    config.load({ sources: [testTool.source()] });
+    EdgeMemory.edge('edge').configure({ connectionScope: 'request', eager: false }).attach();
+    @Subscriber({ pubsub: 'edge' })
+    class EdgeSubscriber {
+      @OnChannel('orders.order-created')
+      seen(): Promise<void> {
+        return Promise.resolve();
+      }
+    }
+    assert.equal(
+      await testTool.rejectionCodeOf(new PubsubHost().connect()),
+      'leyyo.pubsub.request-inbound',
+    );
+    assert.equal(EdgeSubscriber.name, 'EdgeSubscriber');
   });
 });

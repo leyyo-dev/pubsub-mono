@@ -38,7 +38,7 @@ describe('configure', () => {
   test('[pubsub-t93] the memory pub/sub has no config to read', () => {
     assert.equal(
       testTool.codeOf(() => PubsubMemory.create('ref').configure('leyyo.x.Config').attach()),
-      'leyyo.pubsub.no-config',
+      'leyyo.core.config.no-config',
     );
   });
 

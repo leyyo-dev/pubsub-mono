@@ -186,7 +186,9 @@ export interface SubscriberPool {
    * checks of `compileHandler`; for a lazy subscriber `leyyo.pubsub.lazy-without-unit` when no
    * unit lists its FQN, and `leyyo.pubsub.lazy-declared-twice` for its class imported before the
    * start with options on `@Subscriber`; `leyyo.pubsub.duplicate-subscriber` for a record that
-   * `subscribers.lazy` declares too, and `leyyo.pubsub.no-channels` for a record without a channel.
+   * `subscribers.lazy` declares too, `leyyo.pubsub.no-channels` for a record without a channel,
+   * and `leyyo.pubsub.request-inbound` for a subscriber in `pull` mode on a connection of the
+   * request scope.
    *
    * A class of `@Lazy()` with a record (`lazyRecords.of('subscriber')`, registered by
    * `src/leyyo.lazy.gen.ts`) subscribes from the record, importing nothing, and loads on its first
@@ -358,6 +360,9 @@ class SubscriberPoolImpl implements SubscriberPool {
     const held = new Map<string, string[]>();
     for (const entry of entries) {
       const connection = connections.find('pubsub', entry.connection);
+      if (mode !== 'push') {
+        this._checkScope(entry.name, entry.connection);
+      }
       if (pubsubs.get(entry.connection).$leyyo.isListening()) {
         // The class listens on the connection (`usedBy` of /infra/ready); one that pulls is an
         // inbound user, which opens it at start. One in `push` mode never listens through it.
@@ -448,6 +453,27 @@ class SubscriberPoolImpl implements SubscriberPool {
     this._prepared = undefined;
     this._lazy.clear();
     this._isPrepared = false;
+  }
+
+  /**
+   * Refuses a subscriber that takes its messages on a connection of the request scope: it holds its
+   * consumer open for the life of the process, a client of that scope lives for one request.
+   * @throws {DeveloperError} `leyyo.pubsub.request-inbound`.
+   */
+  private _checkScope(name: string, connection: string): void {
+    if (pubsubs.get(connection).connectionScope !== 'request') {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.pubsub.request-inbound',
+      `The subscriber ${name} takes its messages on ${connection}, which opens a client per request`,
+      {
+        connection,
+        subscriber: name,
+        hint: 'A subscriber holds its consumer open for the life of the process; a connection of the request scope closes its client with each request, so the consumer would close with it.',
+        fix: `Mount the subscriber on a connection of the process scope (leave connectionScope out of ${connection}), or deliver its messages with mode: 'push'.`,
+      },
+    );
   }
 
   /** Whether the error is of an optional connection that is down; its subscribers wait for it then. */

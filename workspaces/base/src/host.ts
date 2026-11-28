@@ -46,8 +46,9 @@ export class PubsubHost {
    * that publishes for isolated workers (`isolated.relay` of `@leyyo/core`); in an isolated worker
    * it does nothing: the worker opens no connection, mounts no subscriber, and its publishes go to
    * the main thread.
-   * @throws {DeveloperError} the checks of the setups, of `subscribers.prepare` and of
-   * `subscribers.mount`.
+   * @throws {DeveloperError} `leyyo.pubsub.eager-request` for `PUBSUB_EAGER=true` on a connection
+   * of the request scope, and the checks of the setups, of `subscribers.prepare`
+   * (`leyyo.pubsub.request-inbound`) and of `subscribers.mount`.
    */
   @OnBootstrap()
   async connect(): Promise<void> {

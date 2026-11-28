@@ -175,6 +175,8 @@ export interface PubsubBaseLeyyo<O> {
   /**
    * Whether the connection opens at start also without subscribers: `PUBSUB_EAGER`, else its own
    * `eager`. Reads its options (after the config load).
+   * @throws {DeveloperError} `leyyo.pubsub.eager-request` for `PUBSUB_EAGER=true` on a connection
+   * of the request scope.
    */
   isEager(): boolean;
   /**
@@ -510,10 +512,7 @@ export abstract class PubsubBase<
   get $leyyo(): PubsubBaseLeyyo<O> {
     this._pubsubLeyyo ??= {
       options: () => this.resolved(),
-      isEager: () =>
-        this._areaSettings()?.eager ??
-        (this.resolved().eager ?? (this.constructor as { defaultEager?: boolean }).defaultEager) ===
-          true,
+      isEager: () => this._isEager(),
       isListening: () => this._areaSettings()?.listeners ?? this.resolved().listeners !== false,
       library: this._pubsubLibrary,
       pauseReaders: (command) => this._pauseReaders(command),
@@ -525,7 +524,7 @@ export abstract class PubsubBase<
   /**
    * The options, resolved once: those given in code, or the values of the config, read after the
    * config is loaded. Drivers read them when they connect.
-   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.pubsub.wrong-config`,
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.core.config.wrong-config`,
    * `leyyo.pubsub.invalid-prefix`, `leyyo.pubsub.unsupported-scope`.
    */
   protected resolved(): O {
@@ -551,12 +550,16 @@ export abstract class PubsubBase<
   }
 
   /**
-   * Refuses a `connectionScope` the driver does not run.
-   * @throws {DeveloperError} `leyyo.pubsub.unsupported-scope`.
+   * Refuses a `connectionScope` the driver does not run, and `eager: true` (option or driver key)
+   * with `request`.
+   * @throws {DeveloperError} `leyyo.pubsub.unsupported-scope`, `leyyo.pubsub.eager-request`.
    */
   private _checkScope(options: O): void {
     const scope = this._scopeOf(options);
     if (this.connectionScopes.includes(scope)) {
+      if (scope === 'request' && options.eager === true) {
+        this._refuseEagerRequest('eager');
+      }
       return;
     }
     const driver = this.constructor.name;
@@ -571,6 +574,46 @@ export abstract class PubsubBase<
         hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
         fix: `Leave connectionScope out of the options of ${driver} (process), or use a driver that runs per request.`,
       },
+    );
+  }
+
+  /**
+   * Refuses opening a request-scoped connection at start: it has no request to belong to.
+   * @throws {DeveloperError} `leyyo.pubsub.eager-request`.
+   */
+  private _refuseEagerRequest(source: 'eager' | 'PUBSUB_EAGER'): never {
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.pubsub.eager-request',
+      `${driver} (${this.name}) opens a client per request, so it cannot open at start`,
+      {
+        pubsub: this.name,
+        driver,
+        source,
+        hint: 'A connection of the request scope opens a client for each request and closes it with the request; at start there is no request, so eager has nothing to open.',
+        fix:
+          source === 'eager'
+            ? `Leave eager out of the options and the config of ${driver} (${this.name}), or leave connectionScope out (process).`
+            : `Leave PUBSUB_EAGER out where ${this.name} runs per request, or leave connectionScope out of its options (process).`,
+      },
+    );
+  }
+
+  /**
+   * Whether the connection opens at start: `PUBSUB_EAGER`, else its own `eager`, else the driver's
+   * default.
+   * @throws {DeveloperError} `leyyo.pubsub.eager-request` for `PUBSUB_EAGER=true` on a connection of the
+   * request scope.
+   */
+  private _isEager(): boolean {
+    const area = this._areaSettings()?.eager;
+    const options = this.resolved();
+    if (area === true && this._scopeOf(options) === 'request') {
+      this._refuseEagerRequest('PUBSUB_EAGER');
+    }
+    return (
+      area ??
+      (options.eager ?? (this.constructor as { defaultEager?: boolean }).defaultEager) === true
     );
   }
 

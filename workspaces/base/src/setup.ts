@@ -35,7 +35,7 @@ export interface PubsubSetupLeyyo<D extends PubsubBase> {
   /**
    * Creates the pubsub without adding it to the pool, for a package that owns it: no
    * `attachGuard`, no name in `pubsubs`; the package opens and closes it.
-   * @throws {DeveloperError} `leyyo.pubsub.missing-options`, `leyyo.pubsub.no-config`,
+   * @throws {DeveloperError} `leyyo.pubsub.missing-options`, `leyyo.core.config.no-config`,
    * `leyyo.core.setup.attached`.
    */
   build(): D;
@@ -141,7 +141,7 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
    * eager, else on its first publish.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.pubsub.missing-options` without
-   * `.configure(...)`, `leyyo.pubsub.no-config`, `leyyo.core.setup.attached`,
+   * `.configure(...)`, `leyyo.core.config.no-config`, `leyyo.core.setup.attached`,
    * `leyyo.pubsub.duplicate-name` and the checks of the pubsub.
    */
   attach(): D {
