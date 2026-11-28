@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/pubsub-redis",
-  "version": "2.0.22",
+  "version": "2.0.23",
   "description": "The Redis driver of the Leyyo pub/sub, on the node-redis of @leyyo/cache-redis",
   "keywords": [
     "leyyo",
     "pubsub",
     "redis",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

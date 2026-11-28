@@ -601,15 +601,19 @@ export abstract class PubsubBase<
 
   /**
    * Whether the connection opens at start: `PUBSUB_EAGER`, else its own `eager`, else the driver's
-   * default.
+   * default; never with the request scope, whose client opens per request.
    * @throws {DeveloperError} `leyyo.pubsub.eager-request` for `PUBSUB_EAGER=true` on a connection of the
    * request scope.
    */
   private _isEager(): boolean {
     const area = this._areaSettings()?.eager;
     const options = this.resolved();
-    if (area === true && this._scopeOf(options) === 'request') {
-      this._refuseEagerRequest('PUBSUB_EAGER');
+    if (this._scopeOf(options) === 'request') {
+      // A client per request never opens at start, whatever the driver's default says.
+      if (area === true) {
+        this._refuseEagerRequest('PUBSUB_EAGER');
+      }
+      return false;
     }
     return (
       area ??
@@ -941,10 +945,14 @@ export abstract class PubsubBase<
    * Starts a subscriber of channels and patterns.
    * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.no-channels`,
    * `leyyo.pubsub.no-patterns` for a pattern on a driver without them, and
-   * `leyyo.core.messaging.not-allowed` when the service is not among the readers of a policy.
+   * `leyyo.core.messaging.not-allowed` when the service is not among the readers of a policy, and
+   * `leyyo.pubsub.request-inbound` for one in `pull` mode on a connection of the request scope.
    * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async subscribe<D>(options: SubscribeOptions<D>): Promise<Subscription> {
+    if ((options.mode ?? 'pull') !== 'push') {
+      this._checkInboundScope('subscribe');
+    }
     return this._startSubscriber(options, options.handler);
   }
 
@@ -991,14 +999,16 @@ export abstract class PubsubBase<
    * default); while it holds them, newer ones are dropped and counted as `dropped`. A message is
    * counted `ok` when the loop takes it. The loop runs in the caller's context, not the message's:
    * its correlation id is in `message.headers`; `message.signal` aborts when the iteration ends.
-   * @throws {DeveloperError} what `subscribe` throws, and `leyyo.pubsub.invalid-options` for a
-   * `maxHeld` that is not an integer from 1 to 100000.
+   * @throws {DeveloperError} what `subscribe` throws, `leyyo.pubsub.invalid-options` for a
+   * `maxHeld` that is not an integer from 1 to 100000, and `leyyo.pubsub.request-inbound` on a
+   * connection of the request scope.
    * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async iterate<D>(
     channels: MessagingTarget | readonly MessagingTarget[],
     options: IterateOptions = {},
   ): Promise<PubsubIterator<D>> {
+    this._checkInboundScope('iterate');
     const [least, most] = LIMITED_OPTIONS.maxPending;
     const maxHeld = options.maxHeld ?? this.resolved().maxPending ?? 1000;
     if (!Number.isSafeInteger(maxHeld) || maxHeld < least || maxHeld > most) {
@@ -1024,6 +1034,33 @@ export abstract class PubsubBase<
     );
     await iterator.attach(subscription);
     return iterator;
+  }
+
+  /**
+   * Refuses listening on a connection of the request scope (`subscribe` in `pull` mode, `iterate`),
+   * as the subscriber pool does: the subscription is held open for longer than the one request its
+   * client lives for.
+   * @throws {DeveloperError} `leyyo.pubsub.request-inbound`.
+   */
+  private _checkInboundScope(call: 'subscribe' | 'iterate'): void {
+    if (this.connectionScope !== 'request') {
+      return;
+    }
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.pubsub.request-inbound',
+      `${driver} (${this.name}) opens a client per request, so ${call} cannot listen on it`,
+      {
+        pubsub: this.name,
+        driver,
+        call,
+        hint: 'A subscription holds its consumer open until it stops; a connection of the request scope closes its client with each request, so the consumer would close with it.',
+        fix:
+          call === 'subscribe'
+            ? `Subscribe on a connection of the process scope (leave connectionScope out of ${this.name}), or give the subscription mode: 'push' and hand its messages in with deliver(...).`
+            : `Iterate on a connection of the process scope (leave connectionScope out of ${this.name}), or subscribe with mode: 'push' and hand its messages in with deliver(...).`,
+      },
+    );
   }
 
   /** Starts a subscriber; `onEnd` is told when it stops or the connection closes. */

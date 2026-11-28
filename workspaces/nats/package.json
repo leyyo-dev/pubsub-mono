@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/pubsub-nats",
-  "version": "2.0.21",
+  "version": "2.0.22",
   "description": "The NATS driver of the Leyyo pub/sub, through the official NATS client",
   "keywords": [
     "leyyo",
     "pubsub",
     "nats",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

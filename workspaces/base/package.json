@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/pubsub",
-  "version": "2.0.47",
+  "version": "2.0.48",
   "description": "The pub/sub base of the Leyyo platform for Node.js: named connections, channels and patterns, at-most-once delivery to every subscriber, and the shared driver tests",
   "keywords": [
     "leyyo",
     "pubsub",
     "events",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"
