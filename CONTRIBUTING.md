@@ -187,6 +187,17 @@ to one of them is made in all four:
   never marks the connection down), per driver in `errorClassOf`.
 - Per-channel caches and backlogs are bounded (`prd.6.1`): `maxChannels` (1000) for the publisher
   markers, `maxPending` for what a subscriber holds.
+- Isolated workers (common-1463, decided 2026-11-28): inside an isolated worker of `@leyyo/core`
+  (`isolated.isWorker`) the producers open no connection of their own. broker `publish`, queue
+  `add` / `addFlow`, pubsub `publish` and mqtt `publish` (and the `@Publish`, `@Enqueue`, `@Emit`,
+  `@PublishTopic` methods) go to the main thread through `isolated.relay` of `@leyyo/core`
+  (`src/relay.ts`: `leyyo.{area}.publish`, queue `leyyo.queue.add`) with the call's context; the
+  main thread publishes on its connection of the same name and answers the result or the error,
+  revived by FQN. JSON data crosses as the JSON that would be sent. The host registers the main
+  thread's side at bootstrap and removes it at shutdown; in a worker the host does nothing (no
+  connection, no listener, worker, subscriber or embedded broker). Measured 2026-11-28 (memory
+  broker, Node 26, Apple silicon): a relayed publish takes about 30 µs awaited one by one and about
+  13 µs when many go at once, against about 4 µs on the main thread.
 - Waits between tries come from `@leyyo/util-retry` (`retryTool.delayOf`, `retryTool.wait`), never
   a local copy (`prd.5.4`); reconnects spread their waits by ±20 %.
 

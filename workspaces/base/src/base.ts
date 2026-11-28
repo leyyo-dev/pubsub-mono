@@ -38,6 +38,7 @@ import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
 import { type IterateOptions, type PubsubIterator, PubsubIteratorImpl } from './iterator.ts';
 import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
+import { pubsubRelay } from './relay.ts';
 
 /** The options every pub/sub driver's options extend. */
 export interface PubsubOptions {
@@ -792,6 +793,11 @@ export abstract class PubsubBase<
    * @throws {PubsubUnavailableError} When the server cannot be reached or does not take it.
    */
   async publish<D>(target: MessagingTarget, input: PublishInput<D>): Promise<void> {
+    if (pubsubRelay.isActive) {
+      // An isolated worker publishes through the main thread's open connection (common-1463).
+      await pubsubRelay.publish(this.name, target, input);
+      return;
+    }
     const channel = typeof target === 'string' ? target : target.target;
     this._checkChannel(channel, false);
     if (typeof target !== 'string') {

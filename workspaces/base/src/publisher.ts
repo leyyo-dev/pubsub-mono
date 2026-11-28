@@ -15,7 +15,9 @@ import {
   type UniversalDecorator,
   typeRecords,
 } from '@leyyo/core';
+import type { PublishInput } from './base.ts';
 import { pubsubs } from './pool.ts';
+import { pubsubRelay } from './relay.ts';
 
 /** Options of `@Publisher`. */
 export interface PublisherOptions {
@@ -200,11 +202,17 @@ function install(cls: AnyClass, options: PublisherOptions): void {
     };
     Object.defineProperty(proto, member, {
       value: async (data: unknown, emit: EmitOptions = {}): Promise<void> => {
-        await pubsubs.get(options.pubsub).publish(spec.channel, {
+        const input: PublishInput = {
           data: checked(data),
           ...(spec.dataVersion === undefined ? {} : { dataVersion: spec.dataVersion }),
           ...(emit.headers === undefined ? {} : { headers: emit.headers }),
-        });
+        };
+        // An isolated worker has no connection of its own: the main thread publishes (common-1463).
+        if (pubsubRelay.isActive) {
+          await pubsubRelay.publish(options.pubsub, spec.channel, input);
+          return;
+        }
+        await pubsubs.get(options.pubsub).publish(spec.channel, input);
       },
       writable: true,
       configurable: true,
