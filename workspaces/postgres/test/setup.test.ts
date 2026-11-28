@@ -92,7 +92,7 @@ describe('config and sharing (dsr.5)', () => {
     assert.equal(opened.mock.calls.length, 1);
   });
 
-  test('[pubsub-t177] when a connection opens is no connection parameter: an eager root is shared all the same', async () => {
+  test('[pubsub-t177] when a connection opens is no connection parameter: an eager root is shared all the same, as one that names the process scope', async () => {
     // `eager` of SQL_POSTGRES_EAGER, set here as options (the options type of an older
     // @leyyo/sql-postgres lacks it, its config has it).
     const eagerRoot = { ...NOWHERE, eager: true };
@@ -103,6 +103,17 @@ describe('config and sharing (dsr.5)', () => {
       .attach();
     await assert.rejects(postgres.connect(), testMatch.error({ code: 'leyyo.sql.not-open' }));
     assert.equal(opened.mock.calls.length, 1);
+
+    // `connectionScope: 'process'` is the default: named on one side only, still shared (sql-22).
+    pubsubs.$testReset();
+    sqls.$testReset();
+    const scoped = SqlPostgres.create('app')
+      .configure({ ...NOWHERE, connectionScope: 'process' })
+      .attach();
+    const scopedOpened = vi.spyOn(scoped, 'connect').mockResolvedValue();
+    const second = PubsubPostgres.create().configure(NOWHERE).attach();
+    await assert.rejects(second.connect(), testMatch.error({ code: 'leyyo.sql.not-open' }));
+    assert.equal(scopedOpened.mock.calls.length, 1);
   });
 
   test('[pubsub-t118] several matching connections stop the start', async () => {

@@ -1,4 +1,5 @@
 import './guard.ts';
+import './literals.ts';
 
 export { PubsubAuthenticationError } from './errors/pubsub-authentication.error.ts';
 export { PubsubMessageTooLargeError } from './errors/pubsub-message-too-large.error.ts';
@@ -8,6 +9,10 @@ export { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 export { pubsubEnvelope, type PubsubEnvelope } from './envelope.ts';
 export type { IterateOptions, PubsubIterator } from './iterator.ts';
 export { PUBSUB_CONFIG, PubsubConfig } from './config/pubsub.config.ts';
+export {
+  PubsubConnectionScopeItems,
+  type PubsubConnectionScope,
+} from './pubsub-connection-scope.ts';
 export { PubsubHost } from './host.ts';
 export { pubsubMetrics, type PubsubMetrics, type ReceiveResult } from './metrics.ts';
 export { pubsubs, type PubsubPool } from './pool.ts';

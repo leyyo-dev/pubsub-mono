@@ -31,6 +31,7 @@ import {
 import { retryTool } from '@leyyo/util-retry';
 import { ChannelCache } from './channel-cache.ts';
 import { PubsubConfig } from './config/pubsub.config.ts';
+import type { PubsubConnectionScope } from './pubsub-connection-scope.ts';
 import type { PubsubAuthenticationError } from './errors/pubsub-authentication.error.ts';
 import type { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
 import { PubsubTimeoutError } from './errors/pubsub-timeout.error.ts';
@@ -110,6 +111,13 @@ export interface PubsubOptions {
    * without subscribers and worker pods with them. `PUBSUB_LISTENERS` wins over it.
    */
   readonly listeners?: boolean | undefined;
+  /**
+   * How long the client of the connection lives: `process` (default), one client for the process;
+   * `request`, one client per request, only on a driver that runs per request
+   * (`connectionScopes`), else a developer error (`leyyo.pubsub.unsupported-scope`). Given in code
+   * only: no driver config reads it, as it follows the runtime, not the deployment.
+   */
+  readonly connectionScope?: PubsubConnectionScope | undefined;
 }
 
 /** The numbers of the options, with the smallest and the largest value each takes. */
@@ -130,6 +138,9 @@ const RESUME_RETRY = { times: 0, delayMs: 1000, maxDelayMs: 30_000, jitter: 0.2 
 
 /** The most channels a connection keeps a marker for without `maxChannels`. */
 const MAX_CHANNELS = 1000;
+
+/** The scopes of a driver that opens one client for the process. */
+const PROCESS_SCOPE: readonly PubsubConnectionScope[] = Object.freeze(['process']);
 
 /** What `bounded` races a call with. */
 const LATE = Symbol('late');
@@ -459,7 +470,8 @@ export abstract class PubsubBase<
    * Takes the driver, the name, where the settings come from, what `.native(...)` gave and the
    * connection's own hooks (`.hook(...)` of its setup). Options given in code are checked here; a
    * config when it is read.
-   * @throws {DeveloperError} `leyyo.pubsub.invalid-name`, `leyyo.pubsub.invalid-prefix`.
+   * @throws {DeveloperError} `leyyo.pubsub.invalid-name`, `leyyo.pubsub.invalid-prefix`,
+   * `leyyo.pubsub.unsupported-scope`.
    */
   protected constructor(
     tech: string,
@@ -487,6 +499,7 @@ export abstract class PubsubBase<
     this._pubsubHooks = hooks;
     if ('options' in settings) {
       this._checkOptions(settings.options);
+      this._checkScope(settings.options);
     }
   }
 
@@ -513,13 +526,17 @@ export abstract class PubsubBase<
    * The options, resolved once: those given in code, or the values of the config, read after the
    * config is loaded. Drivers read them when they connect.
    * @throws {ConfigLoadError}, {DeveloperError} `leyyo.pubsub.wrong-config`,
-   * `leyyo.pubsub.invalid-prefix`.
+   * `leyyo.pubsub.invalid-prefix`, `leyyo.pubsub.unsupported-scope`.
    */
   protected resolved(): O {
     if (this._pubsubResolved === undefined) {
       const read = sourceSettings.read(this._pubsubSettings, { area: 'pubsub', name: this.name });
       const options = 'options' in read ? read.options : this.toOptions(read.config);
       this._checkOptions(options);
+      if (!('options' in read)) {
+        // Options in code were checked at attach; a driver may turn the config's values.
+        this._checkScope(options);
+      }
       this._pubsubResolved = options;
     }
     return this._pubsubResolved;
@@ -534,10 +551,40 @@ export abstract class PubsubBase<
   }
 
   /**
+   * Refuses a `connectionScope` the driver does not run.
+   * @throws {DeveloperError} `leyyo.pubsub.unsupported-scope`.
+   */
+  private _checkScope(options: O): void {
+    const scope = this._scopeOf(options);
+    if (this.connectionScopes.includes(scope)) {
+      return;
+    }
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.pubsub.unsupported-scope',
+      `${driver} (${this.name}) does not run with the connection scope ${scope}`,
+      {
+        pubsub: this.name,
+        driver,
+        scope,
+        scopes: [...this.connectionScopes],
+        hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
+        fix: `Leave connectionScope out of the options of ${driver} (process), or use a driver that runs per request.`,
+      },
+    );
+  }
+
+  /** The `connectionScope` of the options; `process` without it. */
+  private _scopeOf(options: O): PubsubConnectionScope {
+    return options.connectionScope ?? 'process';
+  }
+
+  /**
    * The attached connection of the root driver a driver built on it shares (`dsr.5.5`): of the same
    * class as `own` (the connection the driver would open), without `.native(...)`, and with the
    * same connection parameters, compared after the config is resolved; when a connection opens
-   * (`eager`, `listeners`) is no parameter of it, so an eager root is shared all the same.
+   * (`eager`, `listeners`) is no parameter of it, so an eager root is shared all the same, and
+   * `connectionScope` `process` is the default it names.
    * `undefined` when none matches; the driver then opens `own`. `area` is the root's area (`sql`, `cache`); the hooks'
    * `opened` names the shared connection with it (`sharedWith`).
    * @throws {DeveloperError} `leyyo.pubsub.ambiguous-share` when several match.
@@ -585,11 +632,33 @@ export abstract class PubsubBase<
   }
 
   /**
-   * The client of the driver's library, for what Leyyo does not offer.
+   * The client of the driver's library, for what Leyyo does not offer. With `connectionScope`
+   * `process` it is one object for the process; with `request` it may be the client of the
+   * current request only: read it where it is used, never keep it in a field or across requests
+   * (Workers refuse a socket of another request).
    * @throws {DeveloperError} `leyyo.pubsub.not-open` before the connection is open: at bootstrap
    * for a connection with subscribers or an eager one, else on its first publish.
    */
   abstract get native(): N;
+
+  /**
+   * How long the client of the connection lives: `process` (default), one client opened once and
+   * shared by every call until shutdown, so `native` is the same object for every call; `request`,
+   * one client per request (an edge driver), so `native` belongs to the request that reads it and
+   * is never kept beyond it. Read from the options, so after the config is loaded for a config
+   * source.
+   */
+  get connectionScope(): PubsubConnectionScope {
+    return this._scopeOf(this.resolved());
+  }
+
+  /**
+   * The connection scopes the driver runs: `process` only; a driver that opens a client per
+   * request adds `request`. Asked while the connection is built, so a getter, never a field.
+   */
+  protected get connectionScopes(): readonly PubsubConnectionScope[] {
+    return PROCESS_SCOPE;
+  }
 
   /** Whether the connection is open. */
   abstract get isConnected(): boolean;
@@ -1637,12 +1706,17 @@ export abstract class PubsubBase<
   /** `PUBSUB_EAGER` and `PUBSUB_LISTENERS`, once the config is loaded. */
   /**
    * The connection parameters of a root connection, compared by `shareOf`: its options without
-   * those that say when it opens (`eager`) or whether it listens (`listeners`).
+   * those that say when it opens (`eager`) or whether it listens (`listeners`), and with
+   * `connectionScope` `process` taken as the default it is, so a root that names it still matches
+   * one that leaves it out (sql-22).
    */
   private _parametersOf(root: PubsubRoot): unknown {
     const parameters: Record<string, unknown> = { ...root.$leyyo.options() };
     delete parameters['eager'];
     delete parameters['listeners'];
+    if (parameters['connectionScope'] === 'process') {
+      delete parameters['connectionScope'];
+    }
     return plain(parameters);
   }
 
