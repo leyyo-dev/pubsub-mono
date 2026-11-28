@@ -217,10 +217,10 @@ to one of them is made in all four:
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
   `expect`; ESLint asks for `test` and for an assertion in every test.
 - Every driver runs the shared suite of `@leyyo/pubsub/testing/suite` (`pubsubSuite`) against a real
-  server when its own keys are set (`dsr.7.1`): `PUBSUB_REDIS_URL` (`my-redis`),
-  `CACHE_REDIS_CLUSTER_URL` (`my-redis-cluster`) and `CACHE_REDIS_PROXY_URL` (`my-twemproxy`) for
-  the refusal of a cluster and a proxy, `PUBSUB_NATS_SERVERS` (`my-nats`),
-  `PUBSUB_POSTGRES_HOST` (or `SQL_POSTGRES_HOST`) with `PUBSUB_POSTGRES_PASSWORD` (`my-postgres`);
+  server when its own keys are set (`dsr.7.1`): `PUBSUB_REDIS_URL` (`ly-redis`),
+  `CACHE_REDIS_CLUSTER_URL` (`ly-redis-cluster`) and `CACHE_REDIS_PROXY_URL` (`ly-twemproxy`) for
+  the refusal of a cluster and a proxy, `PUBSUB_NATS_SERVERS` (`ly-nats`),
+  `PUBSUB_POSTGRES_HOST` (or `SQL_POSTGRES_HOST`) with `PUBSUB_POSTGRES_PASSWORD` (`ly-postgres`);
   it is skipped otherwise. The channels of a run start with a prefix of its own, so a shared server is fine.
 - The contract of every data source area (pool, setup, host, attach guard, optional connections,
   closed and dropped connections, health checks, hooks, metrics) runs from `dataSourceContractSuite` of `@leyyo/test/vitest` in

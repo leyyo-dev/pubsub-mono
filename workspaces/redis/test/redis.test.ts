@@ -5,8 +5,8 @@ import { CacheRedis } from '@leyyo/cache-redis';
 import { pubsubSuite } from '@leyyo/pubsub/testing/suite';
 import { PubsubRedis } from '@leyyo/pubsub-redis';
 
-// Runs against a real server when PUBSUB_REDIS_URL is set (e.g. `redis://:password@localhost:6379`
-// of the local docker Redis); skipped otherwise. Channels of a run carry a prefix of their own.
+// Runs against a real server when PUBSUB_REDIS_URL is set (e.g. `redis://yelmer:Fener77!!@127.0.0.1:36379`
+// of `ly-redis`); skipped otherwise. Channels of a run carry a prefix of their own.
 const url = testTool.envOf('PUBSUB_REDIS')['url'];
 
 describe.skipIf(url === undefined)('redis', () => {

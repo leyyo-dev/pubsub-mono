@@ -47,7 +47,7 @@ afterEach(async () => {
 
 describe('a NATS connection opened on its first use', () => {
   test('[pubsub-t168] the library loads only when the connection opens; PUBSUB_NATS_EAGER and _LISTENERS are read from its config', async () => {
-    config.load({ sources: [testTool.source({ PUBSUB_NATS_SERVERS: 'localhost:14222' })] });
+    config.load({ sources: [testTool.source({ PUBSUB_NATS_SERVERS: 'localhost:44222' })] });
     const lazy = PubsubNats.create().configure(PUBSUB_NATS_CONFIG).attach();
     const host = new PubsubHost();
     await host.connect();
@@ -63,7 +63,7 @@ describe('a NATS connection opened on its first use', () => {
     config.load({
       sources: [
         testTool.source({
-          PUBSUB_NATS_SERVERS: 'localhost:14222',
+          PUBSUB_NATS_SERVERS: 'localhost:44222',
           PUBSUB_NATS_EAGER: 'true',
           PUBSUB_NATS_LISTENERS: 'off',
         }),

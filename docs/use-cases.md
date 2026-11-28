@@ -113,7 +113,8 @@ own options and its own clients; the team repeats the connection settings in bot
 `CACHE_REDIS_*` and `SQL_POSTGRES_*` for every key that is not set (secrets excepted), and an
 attached root connection with the same parameters is shared instead of opening another. When a
 connection opens is no parameter: an eager cache or SQL connection (`CACHE_REDIS_EAGER`,
-`SQL_POSTGRES_EAGER`) is shared all the same.
+`SQL_POSTGRES_EAGER`) is shared all the same, and so is one that names the default
+`connectionScope: 'process'`.
 
 **What it brings.**
 
@@ -681,8 +682,17 @@ await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } 
 - The memory connection of the tests (`PubsubMemory`) opens at bootstrap, as it loads nothing: a
   test finds it open right after the start. `eager: false` or `PUBSUB_EAGER=false` leaves it for
   its first use, to test the lazy path.
+- `connectionScope` (`process`, `request`) is in the options already, so a driver that opens a
+  client per request on an edge runtime comes later without changing the API; the open on the
+  first publish stays as it is. Subscribers have no rule under `request` yet (an open decision).
 
 **pubsub-u169** pubsub-t164, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172, pubsub-t173, pubsub-t174
+
+**pubsub-d189** pubsub-t187 — `connectionScope: 'request'` on a driver that runs `process` only:
+refused at attach, or at start when the options come from a config, never ignored.
+
+**pubsub-e190** pubsub-t188 — A driver that lists `request` in its `connectionScopes` runs per
+request, and a connection of that scope still opens on its first publish.
 
 ## Web pods and worker pods from one image
 

@@ -102,7 +102,7 @@ describe('config and sharing (dsr.5)', () => {
   });
 });
 
-// Against the local my-redis-cluster and my-twemproxy when their URLs are set
+// Against the local ly-redis-cluster and ly-twemproxy when their URLs are set
 // (CACHE_REDIS_CLUSTER_URL, CACHE_REDIS_PROXY_URL); skipped otherwise.
 const env = testTool.envOf('CACHE_REDIS');
 const clusterUrl = env['clusterUrl'];

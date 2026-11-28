@@ -4,7 +4,7 @@ import { testTool } from '@leyyo/core/testing';
 import { pubsubSuite } from '@leyyo/pubsub/testing/suite';
 import { PubsubNats } from '@leyyo/pubsub-nats';
 
-// Runs against a real server when PUBSUB_NATS_SERVERS is set (e.g. `localhost:14222`, my-nats);
+// Runs against a real server when PUBSUB_NATS_SERVERS is set (e.g. `127.0.0.1:44222`, ly-nats);
 // skipped otherwise. Subjects of a run carry a prefix of their own.
 const servers = testTool.envOf('PUBSUB_NATS')['servers'];
 

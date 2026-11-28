@@ -19,7 +19,7 @@ export const server: SqlPostgresOptions | undefined =
     ? undefined
     : {
         host,
-        port: Number(key('port') ?? '5432'),
+        port: Number(key('port') ?? '35432'),
         database: key('database') ?? 'postgres',
         user: key('user') ?? 'postgres',
         password: env['password'],
