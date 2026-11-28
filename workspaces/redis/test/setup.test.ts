@@ -204,7 +204,7 @@ describe('refused credentials', () => {
     for (const reply of [
       'NOAUTH Authentication required.',
       'WRONGPASS invalid username-password pair or user is disabled.',
-      "NOPERM User yelmer has no permissions to access the 'orders' channel",
+      "NOPERM User leyyo has no permissions to access the 'orders' channel",
     ]) {
       assert.ok(map(new Error(reply)) instanceof PubsubAuthenticationError, reply);
     }
