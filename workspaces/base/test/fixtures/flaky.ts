@@ -19,6 +19,8 @@ import { PubsubMemory, type PubsubMemoryOptions } from '@leyyo/pubsub/testing';
 export class FlakyPubsub extends PubsubMemory {
   failOpen: Error | undefined;
   isDropped = false;
+  /** The error its listeners fail to start with while set (another than `isDropped`'s). */
+  failListen: Error | undefined;
 
   /** The setup of a flaky pub/sub. */
   static flaky(name?: string): PubsubSetup<FlakyPubsub, PubsubMemoryOptions> {
@@ -42,6 +44,9 @@ export class FlakyPubsub extends PubsubMemory {
   }
 
   protected override listen(options: WireListenOptions): Promise<WireListener> {
+    if (this.failListen !== undefined) {
+      return Promise.reject(this.failListen);
+    }
     return this.isDropped ? this._dropped('subscribe') : super.listen(options);
   }
 

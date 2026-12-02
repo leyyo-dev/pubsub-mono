@@ -70,6 +70,12 @@ errors. The READMEs keep the reference of each package; this file gathers the re
   use tries again; an optional one (`.optional()`) is marked down, fails its calls at once and is
   opened again in the background. Its subscribers subscribe once it is back; messages published
   meanwhile are lost.
+  The subscribers come back through `ConnectionSpec.restore` of `@leyyo/core` (common-1590, 2026-12-02): the
+  core runs the host's restore each time the connection is back, by a background try or by an
+  operation's success, and runs it again with backoff while it fails, whatever the error; before,
+  the probe mounted them and one error other than a 503 dropped them for good while the health
+  check said `UP` (review 2: 10a-01, 10b-02, 10c-01, 10d-03). The check is `DOWN` while one waits
+  (`waiting`, `connection: 'restoring'`); a developer error is dropped and logged.
 - Drivers implement `open()` and `disconnect()`; `connect()` is the base's. The close of the driver
   is bounded by `callTimeoutMs`, so a half-open socket never holds the shutdown.
 - The fields that say where and as whom a driver connects (servers, credentials, the channel

@@ -34,18 +34,19 @@ export class PubsubHost {
 
   /**
    * Attaches the setups left without `.attach()`, reads the config of every attached connection (a
-   * wrong config stops the start, opened or not), prepares the subscribers, opens the connections
-   * a subscriber uses and the eager ones (`.configure({ eager: true })`,
-   * `PUBSUB_<DRIVER>_EAGER`, `PUBSUB_EAGER`), registers their health checks, declares the
-   * publishers, then subscribes the subscribers. Any other connection opens on its first publish
-   * (its driver loads its library then), and its health check is `UP` until then. A required
-   * connection that fails stops the start; an optional one (`.optional()`) is tried again in the
-   * background, and its subscribers subscribe once it is back. In a task of `leyyo run` the
-   * subscribers are not mounted (`tasks.isTask`): the publishers are declared and the task may
-   * publish, but nothing takes messages. It also registers the main thread's side of the relay
-   * that publishes for isolated workers (`isolated.relay` of `@leyyo/core`); in an isolated worker
-   * it does nothing: the worker opens no connection, mounts no subscriber, and its publishes go to
-   * the main thread.
+   * wrong config stops the start, opened or not), prepares the subscribers, opens the connections a
+   * subscriber uses and the eager ones (`.configure({ eager: true })`, `PUBSUB_<DRIVER>_EAGER`,
+   * `PUBSUB_EAGER`), registers their health checks, declares the publishers, then subscribes the
+   * subscribers. Any other connection opens on its first publish (its driver loads its library
+   * then), and its health check is `UP` until then. A required connection that fails stops the
+   * start; an optional one (`.optional()`) is tried again in the background, and its subscribers
+   * subscribe once it is back (the restore of its connection, run again with backoff while one of
+   * them fails; a developer error drops it; its check is `DOWN` meanwhile). In a task of
+   * `leyyo run` the subscribers are not mounted (`tasks.isTask`): the publishers are declared and
+   * the task may publish, but nothing takes messages. It also registers the main thread's side of
+   * the relay that publishes for isolated workers (`isolated.relay` of `@leyyo/core`); in an
+   * isolated worker it does nothing: the worker opens no connection, mounts no subscriber, and its
+   * publishes go to the main thread.
    * @throws {DeveloperError} `leyyo.pubsub.eager-request` for `PUBSUB_EAGER=true` on a connection
    * of the request scope, and the checks of the setups, of `subscribers.prepare`
    * (`leyyo.pubsub.request-inbound`) and of `subscribers.mount`.
@@ -100,7 +101,8 @@ export class PubsubHost {
       area: 'pubsub',
       name: pubsub.name,
       open: () => pubsub.connect(),
-      probe: () => this._probe(pubsub),
+      probe: () => connections.probe(pubsub),
+      restore: () => this._restore(pubsub.name),
       unavailable: () => new PubsubUnavailableError({ pubsub: pubsub.name, op: 'down' }),
       direction: pubsub.direction,
       isEager: pubsub.$leyyo.isEager(),
@@ -120,8 +122,7 @@ export class PubsubHost {
           idleDetails: () => this._heldOf(connection.name),
           check: async () => {
             await connection.ping();
-            const held = this._heldOf(connection.name);
-            return held === undefined ? undefined : { status: 'UP', details: held };
+            return this._subscribersOf(connection.name);
           },
         });
       }
@@ -135,16 +136,33 @@ export class PubsubHost {
   }
 
   /**
-   * Tells whether a connection known to be down is back; once it is, the subscribers that waited
-   * for it subscribe (not in a task of `leyyo run`).
+   * Subscribes the subscribers that waited for a connection that was down (not in a task of
+   * `leyyo run`): the restore of its connection, run by the core each time it is back and again
+   * with backoff while one of them fails.
    */
-  private async _probe(pubsub: PubsubBase): Promise<void> {
-    await connections.probe(pubsub);
-    // Up before the subscribers subscribe, or their calls would fail at once again.
-    connections.find('pubsub', pubsub.name)?.report();
+  private async _restore(connection: string): Promise<void> {
     if (!tasks.isTask) {
-      await subscribers.mountWaiting(pubsub.name);
+      await subscribers.mountWaiting(connection);
     }
+  }
+
+  /**
+   * The subscribers of a connection for its check: `DOWN` while one still waits for it
+   * (`waiting`: it takes nothing though the connection answers), with the held and waiting ones in
+   * the details; nothing (`UP`) without either.
+   */
+  private _subscribersOf(
+    connection: string,
+  ): { status: 'UP' | 'DOWN'; details: Record<string, unknown> } | undefined {
+    const held = this._heldOf(connection);
+    const waiting = subscribers.waiting(connection);
+    if (held === undefined && waiting.length === 0) {
+      return undefined;
+    }
+    return {
+      status: waiting.length > 0 ? 'DOWN' : 'UP',
+      details: { ...held, ...(waiting.length === 0 ? {} : { waiting }) },
+    };
   }
 
   /** The state of a connection for its health check, once it was opened. */

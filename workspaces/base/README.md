@@ -362,7 +362,10 @@ the server (`PubsubQuotaError`, 429), a timed-out call (`PubsubTimeoutError`, 50
 credentials or a missing grant (`PubsubAuthenticationError`, 500: a problem of the setup) fail that
 call only. Each driver maps its library's errors to them (`errorClassOf`). Its
 subscribers do not stop the start: they subscribe once the connection is back (messages published
-meanwhile are not received; pub/sub keeps none). Its health check shows `required: false`, and
+meanwhile are not received; pub/sub keeps none) (mounted back through the restore of its connection, `ConnectionSpec.restore` of `@leyyo/core`): one that fails to subscribe, with any error, keeps
+waiting and is tried again with backoff (1 s doubling up to 30 s), and the health check is `DOWN`
+with the waiting classes in `waiting` and `connection: 'restoring'` until all are subscribed; a
+developer error (a mistake of the setup) is dropped and logged as `error`. Its health check shows `required: false`, and
 `usedBy` lists its `@Subscriber` and `@Publisher` classes.
 
 ## Health and metrics

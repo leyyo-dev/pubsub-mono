@@ -234,11 +234,17 @@ export interface SubscriberPool {
   /** The subscriber classes held back at start, of one connection or of all, not started yet. */
   held(connection?: string): readonly string[];
   /**
-   * Subscribes the subscribers of an optional connection that was down when they were mounted;
-   * `PubsubHost` calls it once the connection is back. A subscriber whose connection is still down
-   * keeps waiting.
+   * Subscribes the subscribers of an optional connection that was down when they were mounted: the
+   * restore of the connection (`ConnectionSpec.restore` of `@leyyo/core`), run by the core each
+   * time it is back. A subscriber that cannot subscribe keeps waiting; the first error comes out,
+   * so the core runs it again with backoff (an unavailable error marks the connection down, and its
+   * return runs it again). A developer error (a mistake of the setup) never heals: that subscriber
+   * is dropped and logged as `error`.
+   * @throws {Error} the first error of a subscriber that could not subscribe.
    */
   mountWaiting(connection: string): Promise<void>;
+  /** The subscriber classes waiting for their connection to take them, of one connection or of all. */
+  waiting(connection?: string): readonly string[];
   /** Stops every subscription; `PubsubHost` calls it at shutdown, before the connections close. */
   stop(): Promise<void>;
   /**
@@ -415,6 +421,7 @@ class SubscriberPoolImpl implements SubscriberPool {
   }
 
   async mountWaiting(connection: string): Promise<void> {
+    let failure: { readonly error: unknown } | undefined;
     for (const entry of this._waiting.filter((w) => w.connection === connection)) {
       try {
         const subscription = await pubsubs.get(connection).subscribe(entry.options);
@@ -422,16 +429,33 @@ class SubscriberPoolImpl implements SubscriberPool {
         this._subscriptions.push(subscription);
       } catch (e) {
         if (this._isDown(connection, e)) {
-          // Down again: the connection is tried again in the background and comes back here.
-          return;
+          // Down again: the core marks it down and runs this again once it is back.
+          throw e;
         }
-        this._waiting.splice(this._waiting.indexOf(entry), 1);
-        log.error('a subscriber could not subscribe', e, {
-          connection,
-          subscriber: entry.name,
-        });
+        if (e instanceof DeveloperError) {
+          // A mistake of the setup never heals by trying again: dropped, loudly.
+          this._waiting.splice(this._waiting.indexOf(entry), 1);
+          log.error('a subscriber could not subscribe', e, { connection, subscriber: entry.name });
+          continue;
+        }
+        // Kept waiting, never dropped: the core runs this again with backoff.
+        log.debug('a subscriber could not subscribe', e, { connection, subscriber: entry.name });
+        failure ??= { error: e };
       }
     }
+    if (failure !== undefined) {
+      throw failure.error;
+    }
+  }
+
+  waiting(connection?: string): readonly string[] {
+    return [
+      ...new Set(
+        this._waiting
+          .filter((w) => connection === undefined || w.connection === connection)
+          .map((w) => w.name),
+      ),
+    ];
   }
 
   async stop(): Promise<void> {
