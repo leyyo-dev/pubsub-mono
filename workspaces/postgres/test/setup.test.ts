@@ -1,6 +1,14 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, ConfigLoadError, envSource, registry, Sealed, stereotypes } from '@leyyo/core';
+import {
+  config,
+  ConfigLoadError,
+  envSource,
+  registry,
+  Sealed,
+  stereotypes,
+  transportPolicy,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PubsubAuthenticationError,
@@ -16,6 +24,7 @@ import {
 } from '@leyyo/pubsub-postgres';
 import { sqls } from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
+import { pg } from '@leyyo/sql-postgres/sdk';
 
 // Nothing listens here, so a connection the pub/sub opens itself fails.
 const NOWHERE = { host: '127.0.0.1', port: 1, database: 'app', user: 'u', connectTimeoutMs: 500 };
@@ -24,7 +33,9 @@ afterEach(() => {
   pubsubs.$testReset();
   sqls.$testReset();
   config.$testReset();
+  transportPolicy.$testReset();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe('setup without a server', () => {
@@ -210,5 +221,34 @@ describe('a listening client taken again during a LISTEN', () => {
       inner._client = undefined;
       inner._database = undefined;
     }
+  });
+});
+
+describe('the transport policy', () => {
+  test('[pubsub-t202] the insecure exception of the options reaches the PostgreSQL connection the pub/sub opens', async () => {
+    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'production' })] });
+    vi.spyOn(pg, 'Pool').mockImplementation(function () {
+      throw new Error('no server in this test');
+    });
+    const pubsub = PubsubPostgres.create('legacy')
+      .configure({
+        host: 'db.internal',
+        database: 'app',
+        user: 'u',
+        ssl: false,
+        insecure: { reason: 'legacy server on a closed network' },
+      })
+      .attach();
+    // pg fails to open here, after the policy let the connection through
+    const code = await testTool.rejectionCodeOf(pubsub.connect());
+    assert.ok(code?.startsWith('not-developer-error'), String(code));
+    testMatch.like(transportPolicy.exceptions(), [
+      {
+        kind: 'postgres',
+        name: 'legacy',
+        tls: 'none',
+        reason: 'legacy server on a closed network',
+      },
+    ]);
   });
 });

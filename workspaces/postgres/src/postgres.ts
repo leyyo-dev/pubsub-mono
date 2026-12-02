@@ -301,6 +301,9 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
       connectTimeoutMs: o.connectTimeoutMs,
       statementTimeoutMs: o.statementTimeoutMs,
       ssl: o.ssl,
+      // the exception from the transport policy goes with the server it is for; an unset one
+      // (`PUBSUB_POSTGRES_INSECURE_REASON` missing) is none, and leaves the parameters as they are
+      ...(o.insecure?.reason === undefined ? {} : { insecure: { reason: o.insecure.reason } }),
     };
   }
 
