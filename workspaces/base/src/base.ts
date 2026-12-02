@@ -875,10 +875,15 @@ export abstract class PubsubBase<
 
   /**
    * Asks the server for an answer (`sendPing`), within `callTimeoutMs`; the health check of the
-   * connection.
+   * connection. In an isolated worker the main thread pings its connection of the name (the relay
+   * `leyyo.pubsub.ping`), so nothing opens in the worker.
    * @throws {PubsubUnavailableError} When it does not answer, or not in time.
    */
   async ping(): Promise<void> {
+    if (pubsubRelay.isActive) {
+      await pubsubRelay.ping(this.name);
+      return;
+    }
     await this._run('ping', () => this.sendPing());
   }
 
@@ -946,10 +951,12 @@ export abstract class PubsubBase<
    * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.no-channels`,
    * `leyyo.pubsub.no-patterns` for a pattern on a driver without them, and
    * `leyyo.core.messaging.not-allowed` when the service is not among the readers of a policy, and
-   * `leyyo.pubsub.request-inbound` for one in `pull` mode on a connection of the request scope.
+   * `leyyo.pubsub.request-inbound` for one in `pull` mode on a connection of the request scope,
+   * and `leyyo.pubsub.subscribe-in-worker` in an isolated worker.
    * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async subscribe<D>(options: SubscribeOptions<D>): Promise<Subscription> {
+    this._checkNotWorker('subscribe');
     if ((options.mode ?? 'pull') !== 'push') {
       this._checkInboundScope('subscribe');
     }
@@ -1001,13 +1008,14 @@ export abstract class PubsubBase<
    * its correlation id is in `message.headers`; `message.signal` aborts when the iteration ends.
    * @throws {DeveloperError} what `subscribe` throws, `leyyo.pubsub.invalid-options` for a
    * `maxHeld` that is not an integer from 1 to 100000, and `leyyo.pubsub.request-inbound` on a
-   * connection of the request scope.
+   * connection of the request scope, and `leyyo.pubsub.subscribe-in-worker` in an isolated worker.
    * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async iterate<D>(
     channels: MessagingTarget | readonly MessagingTarget[],
     options: IterateOptions = {},
   ): Promise<PubsubIterator<D>> {
+    this._checkNotWorker('iterate');
     this._checkInboundScope('iterate');
     const [least, most] = LIMITED_OPTIONS.maxPending;
     const maxHeld = options.maxHeld ?? this.resolved().maxPending ?? 1000;
@@ -1034,6 +1042,27 @@ export abstract class PubsubBase<
     );
     await iterator.attach(subscription);
     return iterator;
+  }
+
+  /**
+   * Refuses listening in an isolated worker: the worker answers one call and ends, so a
+   * subscription would end with it, and it would need a connection of the worker's own.
+   * @throws {DeveloperError} `leyyo.pubsub.subscribe-in-worker`.
+   */
+  private _checkNotWorker(call: 'subscribe' | 'iterate'): void {
+    if (!pubsubRelay.isActive) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.pubsub.subscribe-in-worker',
+      `An isolated worker cannot ${call} on the pub/sub connection ${this.name}`,
+      {
+        pubsub: this.name,
+        call,
+        hint: 'An isolated worker answers one call and ends; it opens no pub/sub connection, and a subscription would end with the worker. Only publishes and pings go to the main thread.',
+        fix: "Subscribe on the main thread with a @Subscriber class; for a rare heavy message mark it @Lazy() @Isolated(), so each message runs in a worker of its own: @Lazy() @Isolated() @Subscriber() export class ReportSubscriber { @OnChannel('reports.report-requested') async build(data: ReportDto) { ... } }",
+      },
+    );
   }
 
   /**

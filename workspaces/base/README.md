@@ -479,8 +479,18 @@ export class StockReport {
 - An abort of the worker's call rejects a publish still waiting; a publish the main thread
   already began is not stopped and may still go out.
 - In a worker `PubsubHost` does nothing: no connection opens and no subscriber subscribes.
-- A connection taken by hand (`pubsubs.get('events')`) must be attached in the worker too, as the
-  worker has its own pool; its publish then goes to the main thread as well.
+- A connection taken by hand needs nothing attached in the worker (common-1683):
+  `pubsubs.get('events')` there answers a relaying connection for a name the worker did not
+  attach, and `pubsubs.find('events')` answers it too, since the worker cannot know which
+  connections the main thread has. Its `publish` goes to the main thread's connection of the name
+  (`leyyo.pubsub.publish`) and its `ping` too (`leyyo.pubsub.ping`, registered and removed with
+  the other by `PubsubHost`); a name the main thread lacks comes back as `leyyo.pubsub.not-found`.
+  `connect` and `close` do nothing, `isConnected` is `false`, and `native` is
+  `leyyo.pubsub.worker-connection`: no client exists in the worker. A connection the worker
+  attached itself relays its `publish` and `ping` the same way.
+- `subscribe` and `iterate` in a worker are `leyyo.pubsub.subscribe-in-worker`, on any connection:
+  a worker answers one call and ends, so a subscription would end with it. A heavy handler runs
+  in a worker the other way round: an isolated subscriber (below).
 
 ### Channel policies
 
@@ -648,6 +658,43 @@ data: {
 - **One declaration.** A class with a record that `subscribers.lazy` declares too stops the start
   (`leyyo.pubsub.duplicate-subscriber`): keep one of the two. A record without a channel stops it
   too (`leyyo.pubsub.no-channels`).
+
+#### An isolated subscriber: `@Lazy() @Isolated()`
+
+A `@Lazy()` subscriber marked `@Isolated()` of `@leyyo/core` too (common-1682) is never loaded on
+the main thread: every message runs in a `worker_threads` worker of its own that ends after the
+message, so a rare heavy message frees what it imported. `leyyo gen` writes `isolated: true` and
+the module's `url` on its record; the main thread subscribes from the record, as for any
+`@Lazy()` subscriber, and hands each message to a worker through the invoker
+`leyyo.pubsub.message`. The worker loads the class, compiles the `@OnChannel` method of the
+subscribed channel or pattern and handles the message in the event context the connection opened
+(correlation id, messaging fields, propagated fields), with `ctx.get(CHANNEL_MESSAGE)` and
+`@Input` as on the main thread.
+
+```ts
+@Fqn('velo.reports.ReportSubscriber')
+@Lazy()
+@Isolated()
+@Subscriber()
+export class ReportSubscriber {
+  @OnChannel('reports.report-requested')
+  @Input(ReportRequestedDto)
+  async build(data: ReportRequestedDto): Promise<void> { ... } // in a worker, per message
+}
+```
+
+- The message's `signal` (its `handlerTimeoutMs`, the stop of its subscriber, the close of its
+  connection) aborts the worker's `isolated.signal`; the worker is terminated after the abort
+  grace of `isolated.run`.
+- An error of the handler is revived as its class (its stack ends in the worker) and fails the
+  message as on the main thread: logged as `a pub/sub message could not be handled`, counted
+  `failed`, dropped.
+- Its publishes and pings go out on the main thread's connections (the relays above).
+- **Cost.** A message costs a worker start, about 80-170 ms with the imports of the class, against
+  microseconds on the main thread, and the messages of one subscription are handled one after the
+  other. Mark only the class whose rare message is heavy; it is opt-in per class, never a default.
+- Under `LEYYO_LAZY=off` the class loads before the start like every lazy class and runs on the
+  main thread.
 
 ## Tests
 

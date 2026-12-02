@@ -6,6 +6,8 @@ import {
   defineEndpoint,
   defineHost,
   DeveloperError,
+  isolated,
+  type IsolatedTarget,
   lazyFqnOf,
   lazyHost,
   lazyRecords,
@@ -65,7 +67,22 @@ interface LazySubscriber {
   readonly isRecorded: boolean;
   /** The compile options of `prepare`, which the load of the class uses. */
   compile: CompileOptions;
+  /**
+   * The class of a subscriber of `@Lazy() @Isolated()` (its record says `isolated`): every message
+   * runs in a worker thread of its own (`isolated.run`), which loads the class; this process never
+   * does.
+   */
+  readonly isolated?: IsolatedTarget;
 }
+
+/**
+ * A message of an isolated subscriber as it crosses into its worker thread: the message without
+ * its signal, which the worker thread takes from its call.
+ */
+type IsolatedMessage = Omit<PubsubMessage, 'signal'>;
+
+/** The name of the invoker that handles a message of an isolated subscriber in its worker thread. */
+const MESSAGE_INVOKER = 'leyyo.pubsub.message';
 
 /** Options of `@Subscriber`; they hold for every channel of the class. */
 export interface SubscriberOptions {
@@ -555,6 +572,10 @@ class SubscriberPoolImpl implements SubscriberPool {
             channels: [target],
             ...(mode === undefined ? {} : { mode }),
             handler: async (message: PubsubMessage) => {
+              if (declared.isolated !== undefined) {
+                await this._runIsolated(declared.isolated, channel, message);
+                return;
+              }
               const loaded = await host.load(container === undefined ? {} : { container });
               const plan = loaded.get(channel);
               if (plan === undefined) {
@@ -710,6 +731,10 @@ class SubscriberPoolImpl implements SubscriberPool {
       host: this._lazyHost(record.fqn),
       isRecorded: true,
       compile: {},
+      // The core registers an isolated record only with its URL.
+      ...(record.isolated === true && record.url !== undefined
+        ? { isolated: { fqn: record.fqn, url: record.url } }
+        : {}),
     };
   }
 
@@ -819,6 +844,76 @@ class SubscriberPoolImpl implements SubscriberPool {
     return subscriptions;
   }
 
+  /**
+   * Handles a message of an isolated subscriber in a worker thread of its own (`isolated.run`
+   * through the invoker `leyyo.pubsub.message`), in the event context the connection opened, which
+   * the worker thread takes over: the message's signal (its timeout, the stop of its subscriber)
+   * aborts it. Its error is revived as its class and thrown, so the connection logs the message as
+   * failed and drops it, as for a handler on this thread.
+   */
+  private async _runIsolated(
+    target: IsolatedTarget,
+    channel: string,
+    message: PubsubMessage,
+  ): Promise<void> {
+    const carried: IsolatedMessage = {
+      channel: message.channel,
+      data: message.data,
+      dataVersion: message.dataVersion,
+      headers: message.headers,
+    };
+    await isolated.run(target, channel, [carried], {
+      invoker: MESSAGE_INVOKER,
+      signal: message.signal,
+    });
+  }
+
+  /**
+   * In the worker thread of an isolated subscriber: compiles the `@OnChannel` method of `channel`
+   * (the channel or pattern it subscribed) of the class and handles the message, as the main
+   * thread handles a message of a subscriber it loaded.
+   * @throws {DeveloperError} `leyyo.pubsub.lazy-not-a-subscriber`,
+   * `leyyo.pubsub.lazy-channels-mismatch`; the error of the handler.
+   */
+  async runIsolated(cls: AnyClass, channel: string, carried: IsolatedMessage): Promise<void> {
+    const fqn = nameOf(cls);
+    if (!registry.has(cls, subscriberDef)) {
+      throw new DeveloperError(
+        'leyyo.pubsub.lazy-not-a-subscriber',
+        `The isolated subscriber ${fqn} is not a class of @Subscriber`,
+        {
+          subscriber: fqn,
+          hint: 'The record of an isolated subscriber names its class by FQN; the worker thread loaded a class with that FQN which is no subscriber.',
+          fix: `@Fqn('${fqn}')\n@Lazy()\n@Isolated()\n@Subscriber()\nexport class ReportSubscriber { @OnChannel('reports.report-requested') async build(data: ReportDto) { ... } }`,
+        },
+      );
+    }
+    const entry = registry
+      .decoratorsOf(cls, { def: onChannelDef })
+      .find((e) =>
+        (e.options as readonly MessagingTarget[]).some(
+          (t) => messagingPolicyTool.nameOf(t) === channel,
+        ),
+      );
+    if (entry === undefined) {
+      throw new DeveloperError(
+        'leyyo.pubsub.lazy-channels-mismatch',
+        `The class of the isolated subscriber ${fqn} handles no ${channel}`,
+        {
+          subscriber: fqn,
+          channel,
+          hint: 'The subscriber subscribed at start to the channels of its record; its class has no @OnChannel method of this one, so leyyo gen was not run after the class changed.',
+          fix: 'Run leyyo gen (npm run dev keeps it fresh) and start again.',
+        },
+      );
+    }
+    const plan = compileHandler(cls, entry.member ?? '', { joinScope: true });
+    await this._handle(plan, {
+      ...carried,
+      signal: isolated.signal ?? new AbortController().signal,
+    });
+  }
+
   /** Runs the method; an error result is thrown, so the connection logs it. */
   private async _handle(plan: HandlerPlan, message: PubsubMessage): Promise<void> {
     // The plan joins the event context the connection opened, with its correlation id and
@@ -832,8 +927,15 @@ class SubscriberPoolImpl implements SubscriberPool {
   }
 }
 
+const subscribersImpl = new SubscriberPoolImpl();
 /** The subscribers of the process. */
-export const subscribers: SubscriberPool = new SubscriberPoolImpl();
+export const subscribers: SubscriberPool = subscribersImpl;
+
+// The worker thread of an isolated subscriber imports this package with the class (its
+// `@Subscriber`), so the invoker that handles its messages is there.
+isolated.$leyyo.defineInvoker(MESSAGE_INVOKER, (cls, channel, args) =>
+  subscribersImpl.runIsolated(cls, channel, args[0] as IsolatedMessage),
+);
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.pubsub.subscribers', () => {

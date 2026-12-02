@@ -8,9 +8,10 @@ import {
   testResets,
   type IsolatedRunOptions,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { PubsubHost, pubsubs, subscribers, type PubsubMessage } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
+import type { ChatReport } from './fixtures/isolated/chat-report.ts';
 import type { StockReport } from './fixtures/isolated/stock-report.ts';
 
 afterEach(async () => {
@@ -29,6 +30,17 @@ const report = isolated.entry<StockReport>(
   'pubsub-test.StockReport',
   new URL('./fixtures/isolated/stock-report.ts', import.meta.url),
 );
+const chat = isolated.entry<ChatReport>(
+  'pubsub-test.ChatReport',
+  new URL('./fixtures/isolated/chat-report.ts', import.meta.url),
+);
+
+/** What a promise rejects with; `undefined` when it resolves. */
+const rejectionOf = (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
 
 describe('isolated workers', { timeout: 30_000 }, () => {
   test('[pubsub-t184] a publish in an isolated worker goes out on the main thread connection with the call context; its error comes back', async () => {
@@ -64,5 +76,65 @@ describe('isolated workers', { timeout: 30_000 }, () => {
     await subscription.stop();
     await host.close();
     assert.equal(isolated.relay.has('leyyo.pubsub.publish'), false);
+  });
+
+  test('[pubsub-t196] pubsubs.get(name).publish in a worker goes out on the main thread connection, with nothing attached in the worker', async () => {
+    const pubsub = PubsubMemory.create('chat').configure({}).attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      const received: PubsubMessage[] = [];
+      const subscription = await pubsub.subscribe({
+        channels: 'chat.message-sent',
+        handler: (message) => {
+          received.push(message);
+          return Promise.resolve();
+        },
+      });
+      const { attached, callerId } = await asl.run('cron', async () => ({
+        attached: await chat.run('publish', ['hello'], OPTIONS),
+        callerId: asl.correlationId,
+      }));
+      // The worker attached no connection: the pool answered a relaying one.
+      assert.equal(attached, 0);
+      await testTool.until(() => received.length === 1);
+      assert.deepEqual(received[0]?.data, { text: 'hello' });
+      assert.equal(received[0].headers['correlation-id'], callerId);
+      await subscription.stop();
+    } finally {
+      await host.close();
+    }
+    assert.equal(isolated.relay.has('leyyo.pubsub.publish'), false);
+  });
+
+  test('[pubsub-t197] pubsubs.get(name).ping in a worker pings the main thread connection; a name it lacks comes back as its error', async () => {
+    PubsubMemory.create('chat').configure({}).attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      assert.equal(isolated.relay.has('leyyo.pubsub.ping'), true);
+      assert.equal(await chat.run('ping', ['chat'], OPTIONS), 0);
+      const missing = await rejectionOf(chat.run('ping', ['absent'], OPTIONS));
+      assert.ok(missing instanceof DeveloperError);
+      assert.equal(missing.code, 'leyyo.pubsub.not-found');
+      assert.match(missing.stack ?? '', /<isolated main thread> \(relay leyyo\.pubsub\.ping\)/);
+    } finally {
+      await host.close();
+    }
+    assert.equal(isolated.relay.has('leyyo.pubsub.ping'), false);
+  });
+
+  test('[pubsub-t198] a subscribe in a worker is refused: a worker opens no connection and ends with its call', async () => {
+    PubsubMemory.create('chat').configure({}).attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      const refused = await rejectionOf(chat.run('subscribe', [], OPTIONS));
+      assert.ok(refused instanceof DeveloperError);
+      assert.equal(refused.code, 'leyyo.pubsub.subscribe-in-worker');
+      testMatch.like(refused.params, { pubsub: 'chat', call: 'subscribe' });
+    } finally {
+      await host.close();
+    }
   });
 });

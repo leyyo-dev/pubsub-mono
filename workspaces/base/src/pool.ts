@@ -8,6 +8,8 @@ import {
 } from '@leyyo/core';
 import { PUBSUB_DEFAULT_NAME, type PubsubBase } from './base.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
+import { PubsubRelayed } from './relayed.ts';
+import { pubsubRelay } from './relay.ts';
 
 declare module '@leyyo/core' {
   interface StereotypeMap {
@@ -25,11 +27,17 @@ if (!stereotypes.has('pubsub')) {
 /** The pub/sub connections of the process, by name. */
 export interface PubsubPool {
   /**
-   * The connection of the name (`main` when none is given).
-   * @throws {DeveloperError} `leyyo.pubsub.not-found` when there is none.
+   * The connection of the name (`main` when none is given). In an isolated worker a name the worker
+   * did not attach answers a relaying connection (common-1683): its `publish` and `ping` go to the
+   * main thread's connection of the name, nothing opens in the worker, and the main thread answers
+   * `leyyo.pubsub.not-found` for a name it lacks.
+   * @throws {DeveloperError} `leyyo.pubsub.not-found` when there is none (on the main thread).
    */
   get(name?: string): PubsubBase;
-  /** The connection of the name, or `undefined`. */
+  /**
+   * The connection of the name, or `undefined`. In an isolated worker it answers the relaying
+   * connection of `get` too: the worker cannot know which connections the main thread has.
+   */
   find(name?: string): PubsubBase | undefined;
   /** Every connection, in the order they were attached. */
   list(): PubsubBase[];
@@ -105,9 +113,11 @@ class PubsubPoolImpl implements PubsubPool {
 
   private readonly _connections = new Map<string, PubsubBase>();
   private readonly _pending = new Set<object>();
+  /** The relaying connections of an isolated worker, by name. */
+  private readonly _relayed = new Map<string, PubsubRelayed>();
 
   get(name = PUBSUB_DEFAULT_NAME): PubsubBase {
-    const found = this._connections.get(name);
+    const found = this.find(name);
     if (found === undefined) {
       throw new DeveloperError('leyyo.pubsub.not-found', 'No pub/sub connection of this name', {
         name,
@@ -119,7 +129,17 @@ class PubsubPoolImpl implements PubsubPool {
   }
 
   find(name = PUBSUB_DEFAULT_NAME): PubsubBase | undefined {
-    return this._connections.get(name);
+    const found = this._connections.get(name);
+    if (found !== undefined || !pubsubRelay.isActive) {
+      return found;
+    }
+    // An isolated worker opens no connection: the one of the main thread publishes (common-1683).
+    let relayed = this._relayed.get(name);
+    if (relayed === undefined) {
+      relayed = new PubsubRelayed(name);
+      this._relayed.set(name, relayed);
+    }
+    return relayed;
   }
 
   list(): PubsubBase[] {
@@ -133,6 +153,7 @@ class PubsubPoolImpl implements PubsubPool {
   $testReset(): void {
     this._connections.clear();
     this._pending.clear();
+    this._relayed.clear();
     pubsubHooks.$testReset();
   }
 

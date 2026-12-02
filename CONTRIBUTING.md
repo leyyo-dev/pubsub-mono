@@ -124,6 +124,13 @@ standard TC39 decorators, `@leyyo/core` imported first.
   with it (`lazyRecords.verify` of `lazyRecords.hostDataOf`); a message of a recorded channel the
   class no longer handles fails (`lazy-channels-mismatch`). One loaded at start is mounted eagerly
   and compared there; a record that `subscribers.lazy` declares too stops the start.
+  A record marked `isolated` (`@Lazy() @Isolated()`, common-1682) handles each message in a
+  worker thread through the invoker `leyyo.pubsub.message` (`subscribers.runIsolated` in the
+  worker, the queue's `leyyo.queue.job` in shape); the class never loads on the main thread.
+- In an isolated worker `pubsubs.get` / `find` answer a `PubsubRelayed` (`src/relayed.ts`, not
+  exported) for a name the worker did not attach (common-1683); `PubsubBase.publish` and `ping`
+  relay (`leyyo.pubsub.publish`, `leyyo.pubsub.ping`), `subscribe` and `iterate` refuse
+  (`leyyo.pubsub.subscribe-in-worker`).
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 
