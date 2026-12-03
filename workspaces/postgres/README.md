@@ -63,6 +63,15 @@ PubsubPostgres.named('events').configure({ host, database, user, password });
   (`SQL_POSTGRES_EAGER`) is shared all the same, and so is a pub/sub connection that is eager or
   holds its listeners back; otherwise it opens one of its own with the code of `@leyyo/sql-postgres` and
   closes it with the pub/sub. A shared one stays its own host's.
+- The connection goes through the transport policy of `@leyyo/core` (`transportPolicy`), as in
+  `@leyyo/sql-postgres`: off loopback it needs TLS with the server's certificate verified, else it
+  is refused with `leyyo.core.transport.refused`; on loopback (`localhost`, `127.0.0.1`, `::1`, a
+  Unix socket) nothing is needed, and a host of the trusted network (`TRANSPORT_TRUSTED_HOSTS`)
+  passes too. A connection that is protected another way (a legacy server on a closed network)
+  takes an exception with its reason, `.configure({ ..., ssl: false, insecure: { reason } })` or
+  `PUBSUB_POSTGRES_INSECURE_REASON` (else `SQL_POSTGRES_INSECURE_REASON`). The pub/sub passes it to the
+  connection it opens; the exception is listed in the health output (`transport-exceptions`,
+  pubsub-t202). The reason is required in `staging` and `production`.
 - It publishes with `pg_notify` through the pool and listens on one client taken from it (one
   connection of the pool less); closing the pub/sub gives the client back.
 - When the listening client breaks (the server restarts, the connection is killed), another one is

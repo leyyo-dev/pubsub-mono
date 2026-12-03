@@ -236,5 +236,22 @@ errors. The READMEs keep the reference of each package; this file gathers the re
     a publish against the tens of milliseconds a worker costs anyway. The data crosses as the JSON
     the connection would send, not as a structured clone, which would drop the methods of a class (a
     `toJSON`). The calls are made on the main thread in the order of the worker, in the context of
-    its call. Only the producers are relayed, and a publish the main thread began is not stopped by
-    an abort of the worker's call, since it may already be on the wire.
+    its call. A publish the main thread began is not stopped by an abort of the worker's call, since
+    it may already be on the wire. The producers were relayed first; `ping`, connections taken by
+    hand and isolated subscribers followed (decision 19).
+19. **Relayed connections and isolated subscribers** (2026-12-02, common-1682, common-1683): in an
+    isolated worker `pubsubs.get(name)` and `pubsubs.find(name)` answer a relaying connection for a
+    name the worker did not attach, since the worker cannot know which connections the main thread
+    has. Its `publish` goes through `leyyo.pubsub.publish` and its `ping` through
+    `leyyo.pubsub.ping` (registered and removed with the other by `PubsubHost`) to the main
+    thread's connection of the name; a name the main thread lacks comes back as
+    `leyyo.pubsub.not-found`. `connect` and `close` do nothing, `isConnected` is `false`, and
+    `native` is `leyyo.pubsub.worker-connection`. A connection the worker attached itself relays
+    the same way. `subscribe` and `iterate` stay refused in a worker
+    (`leyyo.pubsub.subscribe-in-worker`): a worker answers one call and ends, so a subscription
+    would end with it. A heavy handler runs in a worker the other way round: a subscriber marked
+    `@Lazy()` and `@Isolated()` is never loaded on the main thread, which subscribes from its record
+    and hands each message to a worker of its own through the invoker `leyyo.pubsub.message`, in
+    the event context of the message; its `signal` aborts the worker, and an error of the handler
+    is revived as its class and fails the message as on the main thread. A message then costs a
+    worker start (about 80-170 ms), so it is opt-in per class, for a rare heavy message.
