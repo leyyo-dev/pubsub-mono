@@ -33,7 +33,8 @@ async function reset(): Promise<void> {
 
 @Config('pubsub.test.ScopedMemoryConfig', { prefix: 'PUBSUB_SCOPED_MEMORY', onDemand: true })
 class ScopedMemoryConfig implements PubsubMemoryOptions {
-  @Field('boolean') eager!: boolean;
+  @Field('boolean')
+  eager!: boolean;
 }
 
 /**

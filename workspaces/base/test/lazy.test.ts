@@ -49,7 +49,8 @@ const got: string[] = [];
 
 @Config('pubsub.test.LazyMemoryConfig', { prefix: 'PUBSUB_LAZY_MEMORY', onDemand: true })
 class LazyMemoryConfig implements PubsubOptions {
-  @Field('leyyo.core.Integer') maxPending!: number;
+  @Field('leyyo.core.Integer')
+  maxPending!: number;
 }
 
 /** A memory pub/sub that reads `PUBSUB_LAZY_MEMORY_*`, like a driver with a config class. */

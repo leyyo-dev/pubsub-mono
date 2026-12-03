@@ -419,7 +419,8 @@ trusts the baggage.
 ## Subscribers and publishers
 
 ```ts
-@Subscriber() // { pubsub: 'events' } for another connection
+@Subscriber()
+// { pubsub: 'events' } for another connection
 export class LocalCacheSubscriber {
   @OnChannel('caches.entry-changed')
   @Input(EntryChangedDto)
