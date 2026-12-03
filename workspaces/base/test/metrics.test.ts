@@ -1,7 +1,8 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import fs from 'node:fs';
 import { config, testResets, type MetricLabels } from '@leyyo/core';
-import { testTool, type RecordingInfra } from '@leyyo/core/testing';
+import { testMatch, testTool, type RecordingInfra } from '@leyyo/core/testing';
 import { pubsubMetrics, pubsubs } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 
@@ -107,5 +108,32 @@ describe('metrics', () => {
     const received = infra.metrics.get('pubsub_messages_received_total')?.calls ?? [];
     assert.ok(received.every((c) => !(c.labels['channel'] ?? '').startsWith('orders.order-')));
     await pubsub.close();
+  });
+});
+
+/** An import of `@leyyo/app-infra`, static or dynamic. */
+const IMPORT = /(?:from|import\()\s*['"]@leyyo\/app-infra/;
+
+describe('without @leyyo/app-infra', () => {
+  test('[pubsub-t209] the package never depends on @leyyo/app-infra nor imports it', () => {
+    const pkg = JSON.parse(
+      fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as Record<string, Record<string, string> | undefined>;
+    for (const section of [
+      'dependencies',
+      'peerDependencies',
+      'optionalDependencies',
+      'devDependencies',
+    ]) {
+      assert.equal(pkg[section]?.['@leyyo/app-infra'], undefined, section);
+    }
+    for (const folder of ['../src/', './']) {
+      const root = new URL(folder, import.meta.url);
+      const importers = fs
+        .readdirSync(root, { recursive: true, encoding: 'utf8' })
+        .filter((f) => f.endsWith('.ts'))
+        .filter((f) => IMPORT.test(fs.readFileSync(new URL(f, root), 'utf8')));
+      testMatch.same(importers, []);
+    }
   });
 });

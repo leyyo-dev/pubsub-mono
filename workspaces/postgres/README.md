@@ -79,7 +79,7 @@ PubsubPostgres.named('events').configure({ host, database, user, password });
   again; `isConnected` is `false` meanwhile, and what was sent then is lost. An open meanwhile
   (the host's probe) joins that take: there is only ever one listening client, a client taken
   when one listens already goes back to the pool, and only the listening client delivers, so a
-  message never comes twice. A channel is known before its LISTEN, so a client taken during the
+  message never comes twice (pubsub-t111). A channel is known before its LISTEN, so a client taken during the
   LISTEN listens on it too.
 - Channels are exact: PostgreSQL has no patterns, so a pattern is refused when it subscribes. A
   channel, the prefix included, is at most 63 bytes.

@@ -348,3 +348,34 @@ describe('pause and resume while subscribers start', () => {
     assert.equal(pubsub.running, 0);
   });
 });
+
+describe('hooks beside the work', () => {
+  test('[pubsub-t208] a hook runs after the work, never awaited by it; a failing hook is logged and dropped', async () => {
+    const lines = logger.$testCapture();
+    let release = (): void => undefined;
+    const opened: string[] = [];
+    pubsubs.hook({
+      opened: (e) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            opened.push(e.name);
+            resolve();
+          };
+        }),
+    });
+    pubsubs.hook({ opened: () => Promise.reject(new Error('the registry is down')) });
+    const db = PubsubMemory.create('beside').configure({}).attach();
+    // The open ends while the first hook still waits and the second one failed.
+    await db.connect();
+    assert.equal(db.isConnected, true);
+    await db.publish('orders.order-created', { data: 1 });
+    await testTool.flush();
+    testMatch.same(opened, []);
+    release();
+    await testTool.flush();
+    testMatch.same(opened, ['beside']);
+    assert.equal(lines.filter((l) => l.message === 'a hook failed').length, 1);
+    await db.close();
+    logger.$testReset();
+  });
+});

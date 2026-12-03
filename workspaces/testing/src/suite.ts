@@ -10,7 +10,10 @@ export interface PubsubSuiteTarget {
   readonly dispose?: () => Promise<void>;
 }
 
-/** Opens a pub/sub connection; `prefix` is unique per call, so suites never share channels. */
+/**
+ * Opens a pub/sub connection; `prefix` is made of the process id and the time the suite is defined
+ * (`t{pid}x{ms}`), so the suites of separate test files and runs keep to their own channels.
+ */
 export type PubsubSuiteFactory = (prefix: string) => Promise<PubsubSuiteTarget>;
 
 /** Waits until the check passes or the time is up. */

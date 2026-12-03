@@ -126,4 +126,21 @@ describe('push delivery', () => {
       { data: undefined, destination: 'caches.entry-changed', correlationId: 'push-1' },
     ]);
   });
+
+  test('[pubsub-t207] a push subscriber never opens its connection, and deliver needs none', async () => {
+    const pubsub = PubsubMemory.create().configure({ eager: false }).attach();
+    const got: unknown[] = [];
+    await pubsub.subscribe<number>({
+      channels: 'orders.order-created',
+      mode: 'push',
+      handler: (m) => {
+        got.push(m.data);
+        return Promise.resolve();
+      },
+    });
+    assert.equal(pubsub.isConnected, false);
+    testMatch.same(await pubsub.deliver('orders.order-created', [wire(1)]), ['ok']);
+    testMatch.same(got, [1]);
+    assert.equal(pubsub.isConnected, false);
+  });
 });

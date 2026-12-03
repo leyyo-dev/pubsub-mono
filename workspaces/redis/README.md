@@ -71,7 +71,7 @@ PubsubRedis.create('events')
   other publishers are logged and dropped.
 - Redis's `*` matches dots too; the base keeps only the channels a pattern matches by segment.
 - A subscription of channels and patterns whose pattern part fails leaves its channels again, so
-  no handler runs for a subscription that was never returned.
+  no handler runs for a subscription that was never returned (pubsub-t137).
 
 ## One server only
 

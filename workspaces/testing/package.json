@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-testing",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "The shared tests of the pubsub packages of the Leyyo platform, on Vitest (pubsubSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",

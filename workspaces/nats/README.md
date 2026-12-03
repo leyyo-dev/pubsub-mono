@@ -64,7 +64,7 @@ PubsubNats.named('events').configure({ servers, user, password }).native({ tls: 
 - The client reconnects without end (`maxReconnectAttempts: -1`; `.native(...)` may set another
   value). When the connection closes for good anyway (e.g. refused credentials), it is reported
   down, a new one is opened with a growing wait (1 s doubled up to 30 s, spread by ±20 %), and every running
-  subscriber listens on it again; what was published meanwhile is lost (at most once).
+  subscriber listens on it again; what was published meanwhile is lost (at most once) (pubsub-t96).
 - A timeout of the client is `PubsubTimeoutError` (504) and does not mark the connection down;
   a failed ping does.
 
@@ -81,7 +81,7 @@ offered it.
   plain text (`none`), `rejectUnauthorized: false` is `unverified`.
 - Off loopback, a server without verified TLS is refused at attach (or when the config is read, at
   start) with `leyyo.core.transport.refused`. On loopback (`localhost`, `127.0.0.1`, `::1`)
-  nothing changes. TLS is never turned on by itself: give `tls://` or the `tls` of `.native(...)`.
+  nothing changes. TLS is never turned on by itself: give `tls://` or the `tls` of `.native(...)` (pubsub-t204).
 - Fix: use `tls://host:4222` and give a private CA as `.native({ tls: { ca } })`, never
   `rejectUnauthorized: false`. Only when something else protects the path (a service mesh doing
   mTLS, a server on a closed network), give the connection an exception with its reason,
