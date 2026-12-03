@@ -44,8 +44,8 @@ npm install @leyyo/core @leyyo/util-retry @leyyo/pubsub @leyyo/pubsub-nats
 ```
 
 ```ts
-PubsubNats.configure(PUBSUB_NATS_CONFIG); // PUBSUB_NATS_SERVERS=n1:4222;n2:4222
-PubsubNats.named('events').configure({ servers, user, password }).native({ tls: {} });
+PubsubNats.configure(PUBSUB_NATS_CONFIG); // PUBSUB_NATS_SERVERS=tls://n1:4222;tls://n2:4222
+PubsubNats.named('events').configure({ servers, user, password }).native({ tls: { ca } });
 ```
 
 - `PUBSUB_NATS_*` (`PubsubNatsConfig`) is read at bootstrap when the connection is configured with
@@ -68,6 +68,29 @@ PubsubNats.named('events').configure({ servers, user, password }).native({ tls: 
 - A timeout of the client is `PubsubTimeoutError` (504) and does not mark the connection down;
   a failed ping does.
 
+**Behaviour change (2026-12-03, common-1660):** off loopback the connection must be protected by
+TLS with the server's certificate verified, in every environment, through the transport policy of
+`@leyyo/core` (`transportPolicy`). Before, a server without TLS (with the user, password or token
+of the CONNECT in plain text) went as it was, and nats.js upgraded to TLS only when the server
+offered it.
+
+- Every server of `servers` is reported (kind `nats`). TLS is verified with a `tls://` server
+  (the driver then gives nats.js `tls: {}`, which requires TLS and verifies the certificate;
+  nats.js itself drops the scheme) or with the `tls` of `.native(...)`. Without either the client
+  upgrades only when the server offers it (reported `opportunistic`); `.native({ tls: null })` is
+  plain text (`none`), `rejectUnauthorized: false` is `unverified`.
+- Off loopback, a server without verified TLS is refused at attach (or when the config is read, at
+  start) with `leyyo.core.transport.refused`. On loopback (`localhost`, `127.0.0.1`, `::1`)
+  nothing changes. TLS is never turned on by itself: give `tls://` or the `tls` of `.native(...)`.
+- Fix: use `tls://host:4222` and give a private CA as `.native({ tls: { ca } })`, never
+  `rejectUnauthorized: false`. Only when something else protects the path (a service mesh doing
+  mTLS, a server on a closed network), give the connection an exception with its reason,
+  `.configure({ ..., insecure: { reason: 'mTLS by the mesh' } })` or `PUBSUB_NATS_INSECURE_REASON`,
+  or trust the network of the deployment (`TRANSPORT_TRUSTED_HOSTS`). The reason is required in
+  `staging` and `production`; every exception is warned about once and listed in the health output
+  (`transport-exceptions`).
+- Servers that the cluster announces later (gossip) are not checked; with `tls` they need TLS too.
+
 <!-- lists:start -->
 
 ## Environment variables
@@ -82,6 +105,7 @@ PubsubNats.named('events').configure({ servers, user, password }).native({ tls: 
 | `PUBSUB_NATS_IS_BAGGAGE_TRUSTED` | boolean \| undefined | (optional) |        |         |
 | `PUBSUB_NATS_EAGER`              | boolean \| undefined | (optional) |        |         |
 | `PUBSUB_NATS_LISTENERS`          | boolean \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_INSECURE_REASON`    | text \| undefined    | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

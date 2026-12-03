@@ -92,14 +92,14 @@ describe('stereotype', () => {
 
 describe('config', () => {
   test('[pubsub-t103] the main connection reads PUBSUB_NATS_*, another name its own keys', () => {
-    vi.stubEnv('PUBSUB_NATS_SERVERS', 'a:1;b:2');
-    vi.stubEnv('PUBSUB_NATS_EVENTS_SERVERS', 'c:3');
+    vi.stubEnv('PUBSUB_NATS_SERVERS', 'localhost:1;127.0.0.1:2');
+    vi.stubEnv('PUBSUB_NATS_EVENTS_SERVERS', 'localhost:3');
     vi.stubEnv('PUBSUB_NATS_EVENTS_CHANNEL_PREFIX', 'dev');
     const main = PubsubNats.create().configure(PUBSUB_NATS_CONFIG).attach();
     const events = PubsubNats.create('events').configure(PUBSUB_NATS_CONFIG).attach();
     config.load({ sources: [envSource()] });
-    testMatch.same(main.$leyyo.options().servers, ['a:1', 'b:2']);
-    testMatch.like(events.$leyyo.options(), { servers: ['c:3'], channelPrefix: 'dev' });
+    testMatch.same(main.$leyyo.options().servers, ['localhost:1', '127.0.0.1:2']);
+    testMatch.like(events.$leyyo.options(), { servers: ['localhost:3'], channelPrefix: 'dev' });
   });
 });
 
@@ -126,7 +126,7 @@ describe('hooks', () => {
     const events: SourceOpened[] = [];
     pubsubs.hook({ opened: (e) => void events.push(e) }, { digestKey: key });
     const db = PubsubNats.create()
-      .configure({ servers: ['nats:4222'], user: 'app', password: 'the-password' })
+      .configure({ servers: ['localhost:4222'], user: 'app', password: 'the-password' })
       .attach();
     await db.connect();
     await testTool.flush();
@@ -135,7 +135,7 @@ describe('hooks', () => {
       tech: 'nats',
       name: 'main',
       given: 'options',
-      fields: { servers: ['nats:4222'], user: 'app' },
+      fields: { servers: ['localhost:4222'], user: 'app' },
     });
     testMatch.same(events[0]?.fields['password'], sourceHookTool.digest('the-password', key));
     assert.ok(!JSON.stringify(events).includes('the-password'));
@@ -146,7 +146,7 @@ describe('hooks', () => {
     const transport = testTool.transport();
     pubsubs.hook(transport);
     const db = PubsubNats.create()
-      .configure({ servers: ['nats:4222'], user: 'app', password: 'the-password' })
+      .configure({ servers: ['localhost:4222'], user: 'app', password: 'the-password' })
       .attach();
     await db.connect();
     await testTool.flush();
@@ -162,7 +162,7 @@ describe('sealed fields', () => {
       .decoratorsOf(PubsubNatsConfig, { def: registry.get(Sealed) })
       .map((e) => e.member)
       .sort();
-    testMatch.same(sealed, ['channelPrefix', 'password', 'servers', 'token', 'user']);
+    testMatch.same(sealed, ['channelPrefix', 'insecure', 'password', 'servers', 'token', 'user']);
   });
 });
 

@@ -1,4 +1,12 @@
-import { connections, DeveloperError, logger, systemInfo, type HookSet } from '@leyyo/core';
+import {
+  connections,
+  DeveloperError,
+  logger,
+  systemInfo,
+  transportPolicy,
+  type HookSet,
+  type TransportTls,
+} from '@leyyo/core';
 import {
   PubsubAuthenticationError,
   PubsubBase,
@@ -107,6 +115,19 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   ) {
     super('nats', name, settings, library, hooks);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read.
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: PubsubNatsOptions): PubsubNatsOptions {
+    this._checkTransport(values);
+    return values;
   }
 
   /**
@@ -182,11 +203,66 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
       pingInterval: PING_INTERVAL_MS,
       maxPingOut: MAX_PING_OUT,
       ...this._library,
+      ...this._tlsOf(servers),
       servers: [...servers],
       ...(user === undefined ? {} : { user }),
       ...(password === undefined ? {} : { pass: password }),
       ...(token === undefined ? {} : { token }),
     };
+  }
+
+  /**
+   * The `tls` of the connection: the one of `.native(...)`, else `{}` (TLS required, the
+   * certificate verified) when a server is `tls://`. nats.js drops the scheme of a server, so
+   * without it a `tls://` server would get TLS only when the server offers it.
+   */
+  private _tlsOf(servers: readonly string[]): Pick<PubsubNatsNative, 'tls'> {
+    const own = this._library.tls;
+    if (own !== undefined) {
+      return { tls: own };
+    }
+    return servers.some((s) => /^tls:\/\//i.test(s.trim())) ? { tls: {} } : {};
+  }
+
+  /**
+   * Reports every server to the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * connection goes with TLS and the certificate verified (a `tls://` server or the `tls` of
+   * `.native(...)`; the user, password or token travel in the CONNECT of the protocol), unless it
+   * has an exception (`insecure`). Without a `tls` the client upgrades only when the server offers
+   * it, so that is reported as `opportunistic`; `tls: null` is plain text.
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(options: PubsubNatsOptions): void {
+    const { tls: given } = this._tlsOf(options.servers);
+    const tls: TransportTls =
+      given === undefined
+        ? 'opportunistic'
+        : given === null
+          ? 'none'
+          : (given as { readonly rejectUnauthorized?: unknown }).rejectUnauthorized === false
+            ? 'unverified'
+            : 'verified';
+    const native = this._library;
+    const hasCredentials =
+      options.user !== undefined ||
+      options.password !== undefined ||
+      options.token !== undefined ||
+      native.user !== undefined ||
+      native.pass !== undefined ||
+      native.token !== undefined ||
+      native.authenticator !== undefined;
+    for (const server of options.servers) {
+      transportPolicy.check({
+        kind: 'nats',
+        name: this.name,
+        address: server,
+        tls,
+        hasCredentials,
+        insecure: options.insecure,
+        setting:
+          'PUBSUB_NATS_SERVERS (tls://; a private CA: .native({ tls: { ca } })), or PUBSUB_NATS_INSECURE_REASON',
+      });
+    }
   }
 
   /**

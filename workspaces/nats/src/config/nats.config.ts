@@ -1,4 +1,11 @@
-import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import type { PubsubOptions } from '@leyyo/pubsub';
 
 /** The FQN of `PubsubNatsConfig`, its token in `.configure(...)`. */
@@ -9,7 +16,10 @@ export const PUBSUB_NATS_CONFIG = 'leyyo.pubsub.nats.PubsubNatsConfig';
  * connection go to `.native(...)`.
  */
 export interface PubsubNatsOptions extends PubsubOptions {
-  /** `host:port` of the servers. */
+  /**
+   * `host:port` of the servers; `tls://host:port` asks for TLS with the certificate verified (a
+   * plain one on loopback only, or with `insecure`).
+   */
   readonly servers: readonly string[];
   /** The user, with `password`. */
   readonly user?: string | undefined;
@@ -17,6 +27,13 @@ export interface PubsubNatsOptions extends PubsubOptions {
   readonly password?: string | undefined;
   /** A token, instead of a user and a password. */
   readonly token?: string | undefined;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * connection must use TLS with the certificate verified (a `tls://` server or the `tls` of
+   * `.native(...)`) unless it has `insecure: { reason }`, which lets plain text or
+   * `rejectUnauthorized: false` through. The reason is required in `staging` and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 }
 
 /**
@@ -26,7 +43,7 @@ export interface PubsubNatsOptions extends PubsubOptions {
  */
 @Config(PUBSUB_NATS_CONFIG, { prefix: 'PUBSUB_NATS', onDemand: true })
 export class PubsubNatsConfig implements PubsubNatsOptions {
-  /** `PUBSUB_NATS_SERVERS`: `host:port` of the servers, separated by `;`. */
+  /** `PUBSUB_NATS_SERVERS`: `host:port` (or `tls://host:port`) of the servers, separated by `;`. */
   @Field('List<leyyo.core.PlainText>') @Sealed() servers!: string[];
   /** `PUBSUB_NATS_USER`: the user, with `PUBSUB_NATS_PASSWORD`. */
   @Field('leyyo.core.PlainText | undefined') @Sealed() user: string | undefined;
@@ -64,4 +81,6 @@ export class PubsubNatsConfig implements PubsubNatsOptions {
    * `subscribers.start(...)`; on when missing. `PUBSUB_LISTENERS` wins over it.
    */
   @Field('boolean | undefined') listeners: boolean | undefined;
+  /** `PUBSUB_NATS_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
 }
