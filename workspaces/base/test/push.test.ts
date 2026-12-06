@@ -51,6 +51,34 @@ afterEach(async () => {
 });
 
 describe('push delivery', () => {
+  test('[pubsub-t216] Pub/Sub push does not invoke the handler before activation', async () => {
+    const connection = await open();
+    const activation = Promise.withResolvers<boolean>();
+    let handled = 0;
+    const subscription = await connection.subscribe({
+      channels: 'orders.order-created',
+
+      mode: 'push',
+      activationOutcome: activation.promise,
+      handler: () => {
+        handled++;
+        return Promise.resolve();
+      },
+    });
+    const deliver = () => connection.deliver('orders.order-created', [wire(1)]);
+    try {
+      assert.deepEqual(await deliver(), ['dropped']);
+      assert.equal(handled, 0);
+      activation.resolve(true);
+      await activation.promise;
+      assert.deepEqual(await deliver(), ['ok']);
+      assert.equal(handled, 1);
+    } finally {
+      activation.resolve(false);
+      await subscription.stop();
+    }
+  });
+
   test('[pubsub-t159] a push subscriber never listens; deliver hands it the messages in their event context and answers per message', async () => {
     const pubsub = await open();
     const lines = logger.$testCapture();

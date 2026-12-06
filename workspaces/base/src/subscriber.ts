@@ -176,6 +176,8 @@ export const OnChannel = onChannelDef.factory(
 
 /** Options of `subscribers.mount`. */
 export interface SubscriberMountOptions extends CompileOptions {
+  /** Outcome of the serve phase for drivers that defer delivery. */
+  readonly activationOutcome?: Promise<boolean>;
   /**
    * The subscriber classes; by default every `@Subscriber` class of `container` (the global one by
    * default), so an application with its own `classes` mounts only its own.
@@ -236,7 +238,7 @@ export interface SubscriberPool {
   /**
    * Subscribes each prepared class with its channels (`prepare` runs first, with these options,
    * when nothing was prepared). A subscriber of an optional connection that is down waits for it
-   * (`mountWaiting`). `PubsubHost` calls it at bootstrap.
+   * (`mountWaiting`). `PubsubHost` calls it during serve.
    * @throws {DeveloperError} the checks of `prepare` and of `subscribe`.
    */
   mount(options?: SubscriberMountOptions): Promise<void>;
@@ -416,7 +418,7 @@ class SubscriberPoolImpl implements SubscriberPool {
     const prepared = this._prepared ?? [];
     this._prepared = undefined;
     for (const entry of prepared) {
-      this._subscriptions.push(...(await this._subscribe(entry)));
+      this._subscriptions.push(...(await this._subscribe(entry, options.activationOutcome)));
     }
   }
 
@@ -817,12 +819,22 @@ class SubscriberPoolImpl implements SubscriberPool {
    * Subscribes the methods of a prepared class; a method of an optional connection that is down
    * waits for it. Another failure stops the methods of the class subscribed so far.
    */
-  private async _subscribe(prepared: PreparedSubscriber): Promise<Subscription[]> {
+  private async _subscribe(
+    prepared: PreparedSubscriber,
+    activationOutcome?: Promise<boolean>,
+  ): Promise<Subscription[]> {
     const pubsub = pubsubs.get(prepared.connection);
     const connection = connections.find('pubsub', pubsub.name);
     const subscriptions: Subscription[] = [];
     try {
-      for (const entry of prepared.methods) {
+      for (const method of prepared.methods) {
+        const entry =
+          activationOutcome === undefined
+            ? method
+            : {
+                ...method,
+                options: { ...method.options, activationOutcome },
+              };
         // An optional connection that is down: the method subscribes once it is back.
         if (connection !== undefined && !connection.isRequired && !connection.isUp) {
           this._waiting.push(entry);

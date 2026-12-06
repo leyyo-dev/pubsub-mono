@@ -1,0 +1,13 @@
+{
+  "leyyo.pubsub.PubsubAuthenticationError": "2.0.0",
+  "leyyo.pubsub.PubsubConfig": "2.0.0",
+  "leyyo.pubsub.PubsubConfig.eager": "2.0.0",
+  "leyyo.pubsub.PubsubConfig.listeners": "2.0.0",
+  "leyyo.pubsub.PubsubConnectionScope": "2.0.0",
+  "leyyo.pubsub.PubsubConnectionScope#process": "2.0.0",
+  "leyyo.pubsub.PubsubConnectionScope#request": "2.0.0",
+  "leyyo.pubsub.PubsubMessageTooLargeError": "2.0.0",
+  "leyyo.pubsub.PubsubQuotaError": "2.0.0",
+  "leyyo.pubsub.PubsubTimeoutError": "2.0.0",
+  "leyyo.pubsub.PubsubUnavailableError": "2.0.0"
+}

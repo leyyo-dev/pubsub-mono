@@ -241,6 +241,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
+    const signal = options.signal;
+    signal?.throwIfAborted();
     this._ready();
     options.channels.forEach((c) => {
       this._checkLength(c);
@@ -262,7 +264,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
         listeners.add(options);
         this._channels.set(channel, listeners);
         if (isNew) {
-          await this._listenOn(channel);
+          await this._listenOn(channel, signal);
+          signal?.throwIfAborted();
         }
       }
     } catch (e) {
@@ -277,9 +280,10 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
    * one may have missed the channel (its take read the channels before), so it LISTENs there too;
    * LISTEN twice changes nothing. Without a client the next take listens on it.
    */
-  private async _listenOn(channel: string): Promise<void> {
+  private async _listenOn(channel: string, signal?: AbortSignal): Promise<void> {
     let client = this._client;
     while (client !== undefined) {
+      signal?.throwIfAborted();
       await client.query(`LISTEN "${channel}"`);
       if (this._client === client) {
         return;

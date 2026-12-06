@@ -211,6 +211,8 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
+    const signal = options.signal;
+    signal?.throwIfAborted();
     const { subscriber } = this._ready();
     const listener = (text: string, channel: string): void => {
       const message = pubsubEnvelope.unpack(text);
@@ -223,37 +225,37 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
     const channels = [...options.channels];
     // Redis's * matches dots too; the base keeps only the channels of one segment.
     const patterns = [...options.patterns];
-    if (channels.length > 0) {
-      await subscriber.subscribe(channels, listener);
-    }
-    if (patterns.length > 0) {
-      try {
-        await subscriber.pSubscribe(patterns, listener);
-      } catch (e) {
-        // The subscription is never returned: its channels must not keep running the handler.
-        if (channels.length > 0 && subscriber.isOpen) {
-          await subscriber.unsubscribe(channels, listener).catch((again: unknown) => {
-            log.warn('the channels of a failed subscription could not be left', again, {
-              pubsub: this.name,
-            });
-          });
-        }
-        throw e;
+    let hasChannels = false;
+    let hasPatterns = false;
+    const stop = async (): Promise<void> => {
+      if (!subscriber.isOpen) {
+        return;
       }
-    }
-    return {
-      stop: async () => {
-        if (!subscriber.isOpen) {
-          return;
-        }
-        if (channels.length > 0) {
-          await subscriber.unsubscribe(channels, listener);
-        }
-        if (patterns.length > 0) {
-          await subscriber.pUnsubscribe(patterns, listener);
-        }
-      },
+      await Promise.all([
+        hasChannels ? subscriber.unsubscribe(channels, listener) : undefined,
+        hasPatterns ? subscriber.pUnsubscribe(patterns, listener) : undefined,
+      ]);
     };
+    try {
+      if (channels.length > 0) {
+        await subscriber.subscribe(channels, listener);
+        hasChannels = true;
+        signal?.throwIfAborted();
+      }
+      if (patterns.length > 0) {
+        await subscriber.pSubscribe(patterns, listener);
+        hasPatterns = true;
+        signal?.throwIfAborted();
+      }
+    } catch (error) {
+      await stop().catch((cleanup: unknown) => {
+        log.warn('a failed or cancelled Redis subscription could not be released', cleanup, {
+          pubsub: this.name,
+        });
+      });
+      throw error;
+    }
+    return { stop };
   }
 
   /** Logs the errors of a client instead of letting them crash the process. */

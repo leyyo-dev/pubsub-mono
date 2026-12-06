@@ -5,10 +5,14 @@ import {
   type ConnectionSpec,
   containerOf,
   healthChecks,
+  type HookCall,
   Injectable,
+  logger,
   OnBootstrap,
+  OnServe,
   OnShutdown,
   tasks,
+  timeLimits,
 } from '@leyyo/core';
 import type { PubsubBase } from './base.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
@@ -17,7 +21,8 @@ import { publishers } from './publisher.ts';
 import { subscribers } from './subscriber.ts';
 import { pubsubRelay } from './relay.ts';
 
-// The pool with the methods the package uses itself.
+const log = logger.named('leyyo.pubsub.PubsubHost');
+const DEFAULT_SHUTDOWN_MS = 10_000;
 
 /**
  * Puts the pub/sub connections into the lifecycle: a connection with a subscriber (or an eager one)
@@ -32,12 +37,18 @@ export class PubsubHost {
   /** Removes the main thread's side of the relay of isolated workers. */
   private _unserve: (() => void) | undefined;
 
+  /** Starts the host explicitly outside the application lifecycle. */
+  async connect(): Promise<void> {
+    await this.bootstrap();
+    await this.activate();
+  }
+
   /**
    * Attaches the setups left without `.attach()`, reads the config of every attached connection (a
    * wrong config stops the start, opened or not), prepares the subscribers, opens the connections a
    * subscriber uses and the eager ones (`.configure({ eager: true })`, `PUBSUB_<DRIVER>_EAGER`,
-   * `PUBSUB_EAGER`), registers their health checks, declares the publishers, then subscribes the
-   * subscribers. Any other connection opens on its first publish (its driver loads its library
+   * `PUBSUB_EAGER`), registers their health checks and declares the publishers. The serve hook subscribes after
+   * startup checks. Any other connection opens on its first publish (its driver loads its library
    * then), and its health check is `UP` until then. A required connection that fails stops the
    * start; an optional one (`.optional()`) is tried again in the background, and its subscribers
    * subscribe once it is back (the restore of its connection, run again with backoff while one of
@@ -49,10 +60,10 @@ export class PubsubHost {
    * publishes go to the main thread.
    * @throws {DeveloperError} `leyyo.pubsub.eager-request` for `PUBSUB_EAGER=true` on a connection
    * of the request scope, and the checks of the setups, of `subscribers.prepare`
-   * (`leyyo.pubsub.request-inbound`) and of `subscribers.mount`.
+   * (`leyyo.pubsub.request-inbound`).
    */
   @OnBootstrap()
-  async connect(): Promise<void> {
+  async bootstrap(): Promise<void> {
     if (pubsubRelay.isActive) {
       // An isolated worker opens no connection and mounts no subscriber: its publishes go to the
       // main thread's connections (common-1463).
@@ -75,23 +86,44 @@ export class PubsubHost {
     await Promise.all(specs.map((s) => connections.start(s)));
     this._registerChecks();
     publishers.declare(container);
-    if (!tasks.isTask) {
-      await subscribers.mount({ container });
+  }
+
+  /** Starts delivery after startup verification. Subscription failures still fail startup. */
+  @OnServe()
+  async activate(
+    call?: HookCall & { readonly activationOutcome?: Promise<boolean> },
+  ): Promise<void> {
+    if (!pubsubRelay.isActive && !tasks.isTask) {
+      const outcome = call?.activationOutcome;
+      await subscribers.mount({
+        container: containerOf(this),
+        ...(outcome === undefined ? {} : { activationOutcome: outcome }),
+      });
     }
   }
 
   /** Stops the subscribers, then closes every connection; one that fails to close keeps no other open. */
   @OnShutdown()
-  async close(): Promise<void> {
+  async close(call?: HookCall): Promise<void> {
     this._unserve?.();
     this._unserve = undefined;
     connections.stop('pubsub');
-    await subscribers.stop();
-    // One failed close never stops the others, and it is logged, never swallowed.
+    const phaseMs = Math.floor((call?.timeoutMs ?? DEFAULT_SHUTDOWN_MS) / 3);
+    const stopping = closing.quietly(() => subscribers.stop(), {
+      area: 'pubsub',
+      phase: 'subscribers',
+    });
+    if (await timeLimits.outlasts(stopping, phaseMs)) {
+      log.warn('pubsub subscribers did not stop in time', { timeoutMs: phaseMs });
+    }
     await Promise.all(
-      pubsubs
-        .list()
-        .map((c) => closing.quietly(() => c.close(), { area: 'pubsub', connection: c.name })),
+      pubsubs.list().map(async (connection) => {
+        const fields = { area: 'pubsub', connection: connection.name };
+        const disconnecting = closing.quietly(() => connection.close(phaseMs), fields);
+        if (await timeLimits.outlasts(disconnecting, phaseMs)) {
+          log.warn('a pubsub connection did not close in time', { ...fields, timeoutMs: phaseMs });
+        }
+      }),
     );
   }
 

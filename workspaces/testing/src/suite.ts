@@ -43,6 +43,41 @@ export function pubsubSuite(_file: number, create: PubsubSuiteFactory, waitMs = 
   });
 
   describe(`publish and subscribe`, () => {
+    test('[pubsub-t217] at-most-once wire delivery is gated before activation', async () => {
+      const name = channel('activation');
+      const activation = Promise.withResolvers<boolean>();
+      const seen: number[] = [];
+      const control: number[] = [];
+      const gated = await pubsub.subscribe<number>({
+        channels: name,
+        activationOutcome: activation.promise,
+        handler: (message) => {
+          seen.push(message.data);
+          return Promise.resolve();
+        },
+      });
+      const reference = await pubsub.subscribe<number>({
+        channels: name,
+        handler: (message) => {
+          control.push(message.data);
+          return Promise.resolve();
+        },
+      });
+      try {
+        await pubsub.publish(name, { data: 1 });
+        await testTool.until(() => control.length === 1, { timeoutMs: waitMs, intervalMs: 20 });
+        await testTool.settle(50);
+        assert.deepEqual(seen, []);
+        activation.resolve(true);
+        await pubsub.publish(name, { data: 2 });
+        await testTool.until(() => seen.length > 0, { timeoutMs: waitMs, intervalMs: 20 });
+        assert.deepEqual(seen, [2]);
+      } finally {
+        activation.resolve(false);
+        await Promise.all([gated.stop(), reference.stop()]);
+      }
+    });
+
     test(`[pubsub-t20] delivers the data, version, headers and correlation id`, async () => {
       const name = channel('order-created');
       const got: PubsubMessage<{ orderId: number }>[] = [];

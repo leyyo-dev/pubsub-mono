@@ -1,6 +1,7 @@
 import { describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testTool } from '@leyyo/core/testing';
+import { PubsubUnavailableError } from '@leyyo/pubsub';
 import { pubsubSuite } from '@leyyo/pubsub-testing';
 import { PubsubNats } from '@leyyo/pubsub-nats';
 
@@ -17,7 +18,140 @@ describe.skipIf(servers === undefined)('nats', () => {
     return { pubsub };
   });
 
+  test('[pubsub-t215] startup messages are discarded and subsequent messages are delivered after activation', async () => {
+    const prefix = 'activate' + String(process.pid) + 'x' + String(Date.now());
+    const pubsub = PubsubNats.create(prefix)
+      .configure({ servers: (servers ?? '').split(';'), channelPrefix: prefix })
+      .attach();
+    await pubsub.connect();
+    const outcome = Promise.withResolvers<boolean>();
+    const seen: unknown[] = [];
+    const subscribe = (channel: string, activationOutcome?: Promise<boolean>) =>
+      pubsub.subscribe({
+        channels: channel,
+        ...(activationOutcome === undefined ? {} : { activationOutcome }),
+        handler: (message) => {
+          seen.push(message.data);
+          return Promise.resolve();
+        },
+      });
+    try {
+      await subscribe('orders.gated', outcome.promise);
+      await pubsub.publish('orders.gated', { data: 'before activation' });
+      await pubsub.publish('orders.late', { data: 'before subscribe' });
+      await pubsub.native.flush();
+      assert.deepEqual(seen, []);
+      outcome.resolve(true);
+      await subscribe('orders.late');
+      await pubsub.publish('orders.gated', { data: 'after activation' });
+      await pubsub.publish('orders.late', { data: 'after subscribe' });
+      await pubsub.native.flush();
+      await vi.waitFor(() => {
+        assert.deepEqual(seen, ['after activation', 'after subscribe']);
+      });
+    } finally {
+      outcome.resolve(false);
+      await pubsub.close();
+    }
+  });
+
   describe('connection', () => {
+    test('[pubsub-t213] retries after a replacement socket opens but restoring subscriptions fails', async () => {
+      const prefix = 'restore' + String(process.pid) + 'x' + String(Date.now());
+      const pubsub = PubsubNats.create(prefix)
+        .configure({ servers: (servers ?? '').split(';'), channelPrefix: prefix })
+        .attach();
+      await pubsub.connect();
+      const original = pubsub.native;
+      const seen = new Set<string>();
+      const subscriptions = await Promise.all(
+        ['orders.first', 'orders.second'].map((channel) =>
+          pubsub.subscribe({
+            channels: channel,
+            handler: () => {
+              seen.add(channel);
+              return Promise.resolve();
+            },
+          }),
+        ),
+      );
+      const driver = pubsub as unknown as { open(): Promise<void> };
+      const open = driver.open.bind(driver);
+      let rejectedSocket: typeof original | undefined;
+      const opening = vi.spyOn(driver, 'open').mockImplementation(async () => {
+        await open();
+        if (rejectedSocket === undefined) {
+          rejectedSocket = pubsub.native;
+          vi.spyOn(rejectedSocket, 'flush').mockRejectedValueOnce(
+            new Error('restore flush failed'),
+          );
+        }
+      });
+      try {
+        await original.close();
+        await vi.waitFor(
+          () => {
+            assert.ok(rejectedSocket?.isClosed());
+            assert.ok(pubsub.isConnected);
+            assert.notEqual(pubsub.native, rejectedSocket);
+          },
+          { timeout: 6_000 },
+        );
+        await vi.waitFor(
+          async () => {
+            await pubsub.publish('orders.first', { data: 1 });
+            await pubsub.publish('orders.second', { data: 2 });
+            assert.equal(seen.size, 2);
+          },
+          { timeout: 3_000 },
+        );
+      } finally {
+        opening.mockRestore();
+        await Promise.all(subscriptions.map((sub) => sub.stop()));
+        await pubsub.close();
+      }
+    }, 15_000);
+
+    test('[pubsub-t214] ping stays unavailable until a replacement socket restores its listeners', async () => {
+      const prefix = 'health' + String(process.pid) + 'x' + String(Date.now());
+      const pubsub = PubsubNats.create(prefix)
+        .configure({ servers: (servers ?? '').split(';') })
+        .attach();
+      await pubsub.connect();
+      const original = pubsub.native;
+      const restoring = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      const driver = pubsub as unknown as { open(): Promise<void> };
+      const open = driver.open.bind(driver);
+      const opening = vi.spyOn(driver, 'open').mockImplementationOnce(async () => {
+        await open();
+        const socket = pubsub.native;
+        const flush = socket.flush.bind(socket);
+        vi.spyOn(socket, 'flush').mockImplementationOnce(async () => {
+          restoring.resolve(undefined);
+          await release.promise;
+          await flush();
+        });
+      });
+      const sub = await pubsub.subscribe({
+        channels: 'orders.health',
+        handler: () => Promise.resolve(),
+      });
+      try {
+        await original.close();
+        await restoring.promise;
+        assert.ok(pubsub.isConnected);
+        await assert.rejects(pubsub.ping(), PubsubUnavailableError);
+        release.resolve(undefined);
+        await vi.waitFor(() => pubsub.ping());
+      } finally {
+        release.resolve(undefined);
+        opening.mockRestore();
+        await sub.stop();
+        await pubsub.close();
+      }
+    }, 10_000);
+
     test('[pubsub-t96] the client reconnects without end; a connection that closed is opened again and its subscribers listen on it', async () => {
       const prefix = `r${String(process.pid)}x${String(Date.now())}`;
       const pubsub = PubsubNats.create(prefix)

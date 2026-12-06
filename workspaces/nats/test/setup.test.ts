@@ -201,6 +201,74 @@ describe('refused credentials', () => {
 });
 
 describe('a listener that cannot start', () => {
+  test('[pubsub-t219] cancellation unsubscribes a subject without waiting for NATS flush', async () => {
+    const pubsub = PubsubNats.create('cancelled')
+      .configure({ servers: ['localhost:1'] })
+      .attach();
+    const flushing = Promise.withResolvers<undefined>();
+    const unsubscribe = vi.fn();
+    const inner = pubsub as unknown as {
+      _connection: unknown;
+      _listening: Set<unknown>;
+      listen(options: object): Promise<unknown>;
+    };
+    inner._connection = {
+      isClosed: () => false,
+      subscribe: () => ({ unsubscribe }),
+      flush: () => flushing.promise,
+    };
+    const abort = new AbortController();
+    const pending = inner.listen({
+      signal: abort.signal,
+      channels: ['orders.cancelled'],
+      patterns: [],
+      onMessage: () => undefined,
+    });
+    const rejected = assert.rejects(pending, { name: 'AbortError' });
+    try {
+      abort.abort();
+      await rejected;
+      assert.equal(unsubscribe.mock.calls.length, 1);
+      assert.equal(inner._listening.size, 0);
+    } finally {
+      flushing.resolve(undefined);
+      inner._connection = undefined;
+    }
+  });
+
+  test('[pubsub-t212] a subscription failure rolls back the subjects registered before it', async () => {
+    const pubsub = PubsubNats.create('partial')
+      .configure({ servers: ['localhost:1'] })
+      .attach();
+    const failure = new Error('injected subscribe failure');
+    const left: string[] = [];
+    const inner = pubsub as unknown as {
+      _connection: unknown;
+      _listening: Set<unknown>;
+      listen(options: object): Promise<unknown>;
+    };
+    inner._connection = {
+      subscribe: (subject: string) => {
+        if (subject === 'orders.*') throw failure;
+        return { unsubscribe: () => left.push(subject) };
+      },
+    };
+    try {
+      await assert.rejects(
+        inner.listen({
+          channels: ['orders.order-placed'],
+          patterns: ['orders.*'],
+          onMessage: () => undefined,
+        }),
+        (error) => error === failure,
+      );
+      assert.deepEqual(left, ['orders.order-placed']);
+      assert.equal(inner._listening.size, 0);
+    } finally {
+      inner._connection = undefined;
+    }
+  });
+
   test('[pubsub-t109] a listener whose flush fails leaves its subscriptions and is never subscribed again', async () => {
     const pubsub = PubsubNats.create('unflushed')
       .configure({ servers: ['localhost:1'] })

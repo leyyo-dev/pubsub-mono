@@ -1,0 +1,13 @@
+{
+  "leyyo.pubsub.redis.PubsubRedisConfig": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.callTimeoutMs": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.channelPrefix": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.eager": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.handlerGraceMs": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.handlerTimeoutMs": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.isBaggageTrusted": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.listeners": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.maxChannels": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.maxPending": "2.0.0",
+  "leyyo.pubsub.redis.PubsubRedisConfig.stopTimeoutMs": "2.0.0"
+}

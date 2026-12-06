@@ -1,0 +1,18 @@
+{
+  "leyyo.pubsub.nats.PubsubNatsConfig": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.callTimeoutMs": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.channelPrefix": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.eager": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.handlerGraceMs": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.handlerTimeoutMs": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.insecure": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.isBaggageTrusted": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.listeners": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.maxChannels": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.maxPending": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.password": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.servers": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.stopTimeoutMs": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.token": "2.0.0",
+  "leyyo.pubsub.nats.PubsubNatsConfig.user": "2.0.0"
+}

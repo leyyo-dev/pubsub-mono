@@ -1,4 +1,5 @@
 import {
+  closing,
   connections,
   DeveloperError,
   logger,
@@ -89,6 +90,9 @@ const AUTH_NAMES = new Set([
 export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   private readonly _library: PubsubNatsNative;
   private _connection: NatsConnection | undefined;
+
+  /** The replacement socket until its subscriptions have been flushed. */
+  private _restoring: NatsConnection | undefined;
   /** The NATS library, loaded on the first open: a connection that never opens never loads it. */
   private _transport: typeof NatsTransport | undefined;
   /** The open under way, so two callers never build two connections. */
@@ -288,19 +292,38 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
         if (isClosing()) {
           return;
         }
+        let current: NatsConnection | undefined;
         try {
           await this.open();
-          const current = this._ready();
+          if (isClosing()) {
+            return;
+          }
+          current = this._ready();
+          this._restoring = current;
           for (const listening of this._listening) {
             listening.subscriptions = this._subscribe(current, listening.options);
           }
           await current.flush();
+          if (isClosing() || this._connection !== current) {
+            return;
+          }
+          this._restoring = undefined;
           connections.find('pubsub', this.name)?.report();
           log.info('the connection is open again', { pubsub: this.name });
         } catch (e) {
+          if (current !== undefined && this._connection === current) {
+            // A socket with incomplete subscriptions is not a successful reconnect.
+            this._connection = undefined;
+            const failed = current;
+            await closing.quietly(() => failed.close(), { area: 'pubsub', connection: this.name });
+          }
           log.warn('the connection could not open again; trying later', e, {
             pubsub: this.name,
           });
+        } finally {
+          if (this._restoring === current) {
+            this._restoring = undefined;
+          }
         }
       }
     })();
@@ -317,7 +340,14 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   }
 
   protected async sendPing(): Promise<void> {
-    await this._ready().flush();
+    const current = this._ready();
+    if (this._restoring === current) {
+      throw new PubsubUnavailableError({ pubsub: this.name, op: 'restore' });
+    }
+    await current.flush();
+    if (this._connection !== current) {
+      throw new PubsubUnavailableError({ pubsub: this.name, op: 'ping' });
+    }
   }
 
   /**
@@ -354,18 +384,29 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
+    const signal = options.signal;
+    signal?.throwIfAborted();
     const connection = this._ready();
     const listening: Listening = { options, subscriptions: this._subscribe(connection, options) };
     this._listening.add(listening);
     // The server knows the subscriptions once the client's buffer is flushed.
+    const cancelled = Promise.withResolvers<never>();
+    const onAbort = (): void => {
+      cancelled.reject(signal?.reason);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      await connection.flush();
+      signal?.throwIfAborted();
+      await Promise.race([connection.flush(), cancelled.promise]);
+      signal?.throwIfAborted();
     } catch (e) {
       // The caller gets no listener to stop: its subscriptions must not keep running the handler,
       // nor be subscribed again after a reconnect.
       this._listening.delete(listening);
       this._unsubscribe(listening);
       throw e;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
     return {
       stop: () => {
@@ -389,22 +430,30 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   private _subscribe(connection: NatsConnection, options: WireListenOptions): NatsSubscription[] {
     const subscriptions: NatsSubscription[] = [];
     // A NATS `*` is one token, as in the base.
-    for (const subject of [...options.channels, ...options.patterns]) {
-      subscriptions.push(
-        connection.subscribe(subject, {
-          callback: (e, msg) => {
-            if (e !== null) {
-              log.warn('a nats subscription failed', e, { subject });
-              return;
-            }
-            const received: Record<string, string> = {};
-            for (const key of msg.headers?.keys() ?? []) {
-              received[key.toLowerCase()] = msg.headers?.get(key) ?? '';
-            }
-            options.onMessage(msg.subject, { value: msg.string(), headers: received });
-          },
-        }),
-      );
+    try {
+      for (const subject of [...options.channels, ...options.patterns]) {
+        subscriptions.push(
+          connection.subscribe(subject, {
+            callback: (e, msg) => {
+              if (e !== null) {
+                log.warn('a nats subscription failed', e, { subject });
+                return;
+              }
+              const received: Record<string, string> = {};
+              for (const key of msg.headers?.keys() ?? []) {
+                received[key.toLowerCase()] = msg.headers?.get(key) ?? '';
+              }
+              options.onMessage(msg.subject, { value: msg.string(), headers: received });
+            },
+          }),
+        );
+      }
+    } catch (error) {
+      // The caller has no stop handle if registration fails partway through.
+      subscriptions.forEach((subscription) => {
+        subscription.unsubscribe();
+      });
+      throw error;
     }
     return subscriptions;
   }

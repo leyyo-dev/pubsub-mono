@@ -1,0 +1,13 @@
+{
+  "leyyo.pubsub.postgres.PubsubPostgresConfig": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.callTimeoutMs": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.channelPrefix": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.eager": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.handlerGraceMs": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.handlerTimeoutMs": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.isBaggageTrusted": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.listeners": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.maxChannels": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.maxPending": "2.0.0",
+  "leyyo.pubsub.postgres.PubsubPostgresConfig.stopTimeoutMs": "2.0.0"
+}

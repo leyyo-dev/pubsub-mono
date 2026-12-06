@@ -69,6 +69,8 @@ export class RefusingPubsub extends PubsubMemory {
   listenGate: Promise<void> | undefined;
   /** When set, closing the connection waits for it (the connection counts as closed meanwhile). */
   closeGate: Promise<void> | undefined;
+  /** When set, stopping a wire subscription waits for it. */
+  stopGate: Promise<undefined> | undefined;
   /** How many of the next listeners fail to start, as a lost connection would. */
   failListens = 0;
   /** Listeners started and not stopped. */
@@ -120,6 +122,7 @@ export class RefusingPubsub extends PubsubMemory {
     this.running++;
     return {
       stop: async () => {
+        await this.stopGate;
         this.running--;
         await listener.stop();
       },

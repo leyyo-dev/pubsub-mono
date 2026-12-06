@@ -218,6 +218,10 @@ export interface PubsubMessage<D = unknown> {
 
 /** A subscriber: the channels and what it does with each message. */
 export interface SubscribeOptions<D = unknown> {
+  /** Cancels subscription setup, without closing the shared connection. */
+  readonly signal?: AbortSignal;
+  /** Serve outcome. At-most-once messages received before successful activation are dropped. */
+  readonly activationOutcome?: Promise<boolean>;
   /**
    * Channels, or patterns where `*` stands for one segment (`orders.*`). A channel matched by two
    * entries of one subscription comes twice. Each may be given by its policy (`MessagingPolicy` of
@@ -270,6 +274,8 @@ export interface WireMessage {
 
 /** What the driver needs to start listening. */
 export interface WireListenOptions {
+  /** Cancels native listener setup. A late listener is stopped by the base. */
+  readonly signal?: AbortSignal;
   /** Exact channels, with the prefix. */
   readonly channels: readonly string[];
   /** Patterns, with the prefix; `*` stands for one segment. */
@@ -749,38 +755,47 @@ export abstract class PubsubBase<
     op: string,
     work: (signal: AbortSignal) => Promise<T>,
     onLate?: (value: T) => Promise<void> | void,
+    external?: AbortSignal,
   ): Promise<T> {
+    external?.throwIfAborted();
     const timeoutMs = this.resolved().callTimeoutMs ?? CALL_TIMEOUT_MS;
     const controller = new AbortController();
-    const running = Promise.resolve().then(() => work(controller.signal));
-    if (timeoutMs === 0) {
+    const signal =
+      external === undefined ? controller.signal : AbortSignal.any([controller.signal, external]);
+    const running = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return work(signal);
+    });
+    if (timeoutMs === 0 && external === undefined) {
       return running;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const interrupted = Promise.withResolvers<typeof LATE>();
+    const onAbort = (): void => {
+      interrupted.resolve(LATE);
+    };
+    external?.addEventListener('abort', onAbort, { once: true });
+    const timer = timeoutMs === 0 ? undefined : setTimeout(onAbort, timeoutMs);
     try {
-      const first = await Promise.race([
-        running.then((value) => ({ value })),
-        new Promise<typeof LATE>((resolve) => {
-          timer = setTimeout(() => {
-            resolve(LATE);
-          }, timeoutMs);
-        }),
-      ]);
-      if (first !== LATE) {
+      const first = await Promise.race([running.then((value) => ({ value })), interrupted.promise]);
+      if (first !== LATE && external?.aborted !== true) {
         return first.value;
       }
     } finally {
       clearTimeout(timer);
+      external?.removeEventListener('abort', onAbort);
     }
-    const error = new PubsubTimeoutError({ pubsub: this.name, op, timeoutMs });
+    const error: unknown =
+      external?.aborted === true
+        ? external.reason
+        : new PubsubTimeoutError({ pubsub: this.name, op, timeoutMs });
     controller.abort(error);
-    running
+    void running
       .then(
         (value) => onLate?.(value),
         () => undefined,
       )
       .catch((e: unknown) => {
-        log.warn('what a timed-out call made later could not be released', e, {
+        log.warn('what an interrupted call made later could not be released', e, {
           pubsub: this.name,
           driver: this.tech,
           op,
@@ -850,12 +865,17 @@ export abstract class PubsubBase<
    * handler, it does not wait for that handler's own subscriber (that would wait for itself). The
    * driver's close of the connection is given up after `callTimeoutMs`, with a warning.
    */
-  async close(): Promise<void> {
+  async close(timeoutMs?: number): Promise<void> {
     this._pubsubEpoch++;
     const running = [...this._running];
     this._running.clear();
     running.forEach((r) => r.resuming?.abort());
-    await Promise.allSettled(running.map((r) => this._stop(r)));
+    const stopping = Promise.allSettled(running.map((r) => this._stop(r)));
+    if (timeoutMs === undefined) {
+      await stopping;
+    } else if (await timeLimits.outlasts(stopping, Math.floor(timeoutMs / 2))) {
+      log.warn('pubsub subscribers outlasted the close budget', { pubsub: this.name, timeoutMs });
+    }
     try {
       await this._disconnectWithin();
     } finally {
@@ -956,6 +976,7 @@ export abstract class PubsubBase<
    * @throws {PubsubUnavailableError} When the server does not take it.
    */
   async subscribe<D>(options: SubscribeOptions<D>): Promise<Subscription> {
+    options.signal?.throwIfAborted();
     this._checkNotWorker('subscribe');
     if ((options.mode ?? 'pull') !== 'push') {
       this._checkInboundScope('subscribe');
@@ -1173,10 +1194,34 @@ export abstract class PubsubBase<
     // Messages are handled one after the other, in the order they came, also across a pause.
     const maxPending = this.resolved().maxPending ?? 1000;
     const mode = options.mode ?? 'pull';
+    const outcome = options.activationOutcome;
+    let active = outcome === undefined;
+    let earlyDrops = 0;
+    const settle = (started: boolean): void => {
+      active = started;
+      if (earlyDrops > 0) {
+        log.warn('messages were discarded before activation', {
+          pubsub: this.name,
+          driver: this.tech,
+          count: earlyDrops,
+          activationSucceeded: started,
+        });
+      }
+    };
+    if (outcome !== undefined) {
+      void outcome.then(settle, () => {
+        settle(false);
+      });
+    }
     const accept = (channel: string, wire: WireMessage): Promise<DeliverResult> => {
       const subscribed = subscribedOf(channel);
       if (subscribed === undefined) {
         return Promise.resolve('unmatched');
+      }
+      if (!active) {
+        earlyDrops++;
+        pubsubMetrics.received(this.name, subscribed, 'dropped');
+        return Promise.resolve('dropped');
       }
       // One channel or pattern (the usual case): the message is its own, no second match.
       if (single !== undefined) {
@@ -1259,12 +1304,13 @@ export abstract class PubsubBase<
           ? Promise.resolve(PUSHED)
           : this._run(
               'subscribe',
-              () =>
+              (signal) =>
                 this.listen({
+                  signal,
                   channels: exact.map((c) => this._wirePrefix() + c),
                   patterns: patterns.map((p) => this._wirePrefix() + p),
                   onMessage: (wireChannel, wire) => {
-                    if (!wireChannel.startsWith(this._wirePrefix())) {
+                    if (signal.aborted || !wireChannel.startsWith(this._wirePrefix())) {
                       return;
                     }
                     accept(wireChannel.slice(this._wirePrefix().length), wire).catch(
@@ -1279,6 +1325,7 @@ export abstract class PubsubBase<
                 }),
               // A listener that started after its call timed out must not keep listening.
               (late) => late.stop(),
+              options.signal,
             ),
     };
     // The hub may pause the subscriber (unsubscribe) and resume it (subscribe again); it starts
@@ -1900,14 +1947,16 @@ export abstract class PubsubBase<
    */
   private async _run<T>(
     op: string,
-    call: () => Promise<T>,
+    call: (signal: AbortSignal) => Promise<T>,
     onLate?: (value: T) => Promise<void> | void,
+    signal?: AbortSignal,
   ): Promise<T> {
+    signal?.throwIfAborted();
     const connection = connections.find('pubsub', this.name);
     if (op !== 'ping') {
       connection?.assertUp();
     }
-    try {
+    const ensure = async (): Promise<void> => {
       // A connection left for its first use opens here; concurrent first calls share one open.
       if (connection !== undefined && !this.isConnected) {
         await connection.ensureOpen();
@@ -1915,10 +1964,27 @@ export abstract class PubsubBase<
       if (!this.isConnected) {
         throw new PubsubUnavailableError({ pubsub: this.name, op });
       }
-      const result = await this.bounded(op, call, onLate);
+    };
+    try {
+      if (signal === undefined) {
+        await ensure();
+      }
+      const result = await this.bounded(
+        op,
+        async (within) => {
+          if (signal !== undefined) {
+            await ensure();
+            within.throwIfAborted();
+          }
+          return call(within);
+        },
+        onLate,
+        signal,
+      );
       connection?.report();
       return result;
     } catch (e) {
+      signal?.throwIfAborted();
       const error = this.mapError(e, op);
       connection?.report(error);
       throw error;
