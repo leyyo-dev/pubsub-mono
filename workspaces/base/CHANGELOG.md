@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.59 (2026-12-07)
+
+Say that subscribers subscribe in the serve stage
+
 ## 2.0.58 (2026-12-07)
 
 Bound pub/sub disconnect and drop messages that arrive before the start succeeded

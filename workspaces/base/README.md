@@ -439,7 +439,7 @@ export class LocalCachePublisher {
 }
 ```
 
-- `@Subscriber` classes are subscribed at bootstrap, one subscription per `@OnChannel` method, and
+- `@Subscriber` classes are subscribed in the serve stage (`@OnServe`), one subscription per `@OnChannel` method, and
   stopped at shutdown; data that does not pass `@Input` is logged and dropped. Held back
   (`listeners: false`), they subscribe on `subscribers.start(...)` instead. In a task of
   `leyyo run` (`tasks.isTask` of `@leyyo/core`) the publishers are declared, but no subscriber is
