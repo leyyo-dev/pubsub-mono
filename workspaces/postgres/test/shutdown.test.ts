@@ -107,3 +107,27 @@ test('[pubsub-t224] a checkout returning after shutdown is destroyed without clo
     gate.resolve(client);
   }
 });
+
+test('[pubsub-t229] a close aborts the listener work with PubsubUnavailableError, never a bare abort', async () => {
+  const options = { host: '127.0.0.1', port: 1, database: 'app', user: 'user' };
+  const shared = SqlPostgres.create('shared').configure(options).attach();
+  const pool = new pg.Pool(options);
+  vi.spyOn(shared, 'connect').mockResolvedValue(undefined);
+  vi.spyOn(shared, 'native', 'get').mockReturnValue(pool);
+  vi.spyOn(shared, 'close').mockResolvedValue(undefined);
+  const requested = Promise.withResolvers<undefined>();
+  const gate = Promise.withResolvers<never>();
+  vi.spyOn(pool, 'connect').mockImplementation((() => {
+    requested.resolve(undefined);
+    return gate.promise;
+  }) as never);
+  const source = PubsubPostgres.create()
+    .configure({ ...options, callTimeoutMs: 0 })
+    .attach();
+  const connecting = source.connect().catch((e: unknown) => e);
+  const lifetime = (source as unknown as { _listenerAbort: AbortController })._listenerAbort.signal;
+  await requested.promise;
+  await source.close(80);
+  assert.ok((await connecting) instanceof PubsubUnavailableError);
+  assert.ok(lifetime.reason instanceof PubsubUnavailableError);
+});

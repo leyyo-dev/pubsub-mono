@@ -106,8 +106,12 @@ export class RefusingPubsub extends PubsubMemory {
     await super.open();
   }
 
+  /** The signal of the last close of the connection. */
+  closeSignal: AbortSignal | undefined;
+
   /** Forgets the connection at once, as a driver does, then waits for `closeGate`. */
-  protected override async disconnect(): Promise<void> {
+  protected override async disconnect(signal?: AbortSignal): Promise<void> {
+    this.closeSignal = signal;
     await super.disconnect();
     await this.closeGate;
   }

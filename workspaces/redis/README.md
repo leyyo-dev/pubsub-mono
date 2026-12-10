@@ -64,7 +64,8 @@ PubsubRedis.create('events')
   connection opens is no parameter: an eager cache connection (`CACHE_REDIS_EAGER`) is shared all
   the same, and so is a pub/sub connection that is eager or holds its listeners back. Otherwise it
   opens a cache connection of its own with the code of `@leyyo/cache-redis` and closes it with the
-  pub/sub.
+  pub/sub; a close given up past its limit force-closes the listening copy and that own client
+  (pubsub-t222, pubsub-t230).
 - Two connections: one publishes, one listens (a connection in subscriber mode takes no other
   commands). Commands fail at once while the connection is down (no offline queue).
 - Redis pub/sub has no headers, so a message travels as a JSON envelope (`{ h, v }`, `pubsubEnvelope` of the base); messages of

@@ -201,6 +201,17 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
       } catch (e) {
         log.warn('redis subscriber could not be force-closed', e, { pubsub: this.name });
       }
+      // An own root whose close stalls is torn down too; a shared one belongs to its host.
+      if (isOwned) {
+        try {
+          const client = root.native as RedisClient;
+          if (client.isOpen) {
+            client.destroy();
+          }
+        } catch (e) {
+          log.warn('redis root client could not be force-closed', e, { pubsub: this.name });
+        }
+      }
     };
     const closeSubscriber = async (): Promise<void> => {
       if (signal?.aborted) {

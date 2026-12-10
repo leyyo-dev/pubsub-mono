@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-10)
+
+pubsub: no 120 s disconnect fallback, leyyo errors as abort reasons, redis destroys its own root client
+
 ## 2.0.33 (2026-12-10)
 
 Pub/Sub: cancel subscriber sockets and late opens on shutdown

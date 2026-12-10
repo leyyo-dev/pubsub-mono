@@ -92,7 +92,10 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
 - `@leyyo/pubsub/testing` has `PubsubMemory` (`PubsubMemory.create().configure({}).attach()`) and
   `pubsubSuite` (of `@leyyo/pubsub-testing`), the tests every driver passes.
 - `drain()` waits for the messages received so far; `close()` stops the subscribers, waits for them
-  and closes the connection. `ping()` asks the server for an answer.
+  and closes the connection. The close of the connection is given up past `callTimeoutMs`, or
+  past half of the budget of `close(timeoutMs)` (its driver aborted with `PubsubTimeoutError`, one
+  warning); a plain `close()` with `callTimeoutMs: 0` waits for it without a limit (pubsub-t72,
+  pubsub-t227, pubsub-t228). `ping()` asks the server for an answer.
 - A subscriber handles its messages one after the other and holds at most `maxPending` of them
   (1000 by default, 1 to 100000, `PUBSUB_{DRIVER}_MAX_PENDING`); one more is dropped and counted
   as `dropped`, with one warning per overflow, so a slow handler never fills the memory (pubsub-t42). A stop

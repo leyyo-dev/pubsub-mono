@@ -15,6 +15,7 @@ import {
   PubsubQuotaError,
   PubsubSetup,
   PubsubTimeoutError,
+  PubsubUnavailableError,
   type PubsubHook,
   type PubsubSettings,
   type WireListener,
@@ -212,7 +213,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
 
   protected async disconnect(): Promise<void> {
     this._isClosing = true;
-    this._listenerAbort.abort();
+    this._listenerAbort.abort(new PubsubUnavailableError({ pubsub: this.name, op: 'close' }));
     this._cancelRetake?.();
     this._cancelRetake = undefined;
     // A pending checkout is released when it arrives. It need not block an owned pool close.

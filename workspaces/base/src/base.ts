@@ -814,19 +814,28 @@ export abstract class PubsubBase<
   }
 
   /**
-   * Closes the driver's connection within `callTimeoutMs` (`dsr.10.3`): a close that waits on a
-   * half-open socket would hold the shutdown until SIGKILL. Past the limit it is given up with one
-   * warning; the driver forgot its client already, so a later `connect` opens a new one. A
-   * connection whose options were never read (never opened) closes without a limit.
+   * Closes the driver's connection within `callTimeoutMs` (`dsr.10.3`) and within the close budget
+   * `timeoutMs` when one is given: a close that waits on a half-open socket would hold the shutdown
+   * until SIGKILL. Past the limit the driver's signal is aborted with `PubsubTimeoutError` and the
+   * close is given up with one warning; the driver forgot its client already, so a later `connect`
+   * opens a new one. Without a budget, `callTimeoutMs: 0` (or options never read: never opened)
+   * waits for the close without a limit.
    */
   private async _disconnectWithin(timeoutMs?: number): Promise<void> {
     const configuredMs = this._pubsubResolved?.callTimeoutMs ?? 0;
-    const configured = configuredMs > 0 ? configuredMs : CALL_TIMEOUT_MS;
-    const limit = timeoutMs === undefined ? configured : Math.min(configured, timeoutMs);
+    const limits = [configuredMs, timeoutMs ?? 0].filter((ms) => ms > 0);
     const controller = new AbortController();
     const disconnecting = Promise.resolve().then(() => this.disconnect(controller.signal));
+    if (limits.length === 0) {
+      await disconnecting;
+      return;
+    }
+    const limit = Math.min(...limits);
     if (await timeLimits.outlasts(disconnecting, limit)) {
-      controller.abort();
+      controller.abort(
+        new PubsubTimeoutError({ pubsub: this.name, op: 'close', timeoutMs: limit }),
+      );
+      void disconnecting.catch(() => undefined);
       log.warn('a pub/sub connection did not close within callTimeoutMs; the close is given up', {
         pubsub: this.name,
         driver: this.tech,
@@ -868,7 +877,8 @@ export abstract class PubsubBase<
    * Stops the subscribers, waits for their messages, then closes the connection. The hooks are
    * told (`closed`) when it was open, also when the driver fails to close it. Called from a
    * handler, it does not wait for that handler's own subscriber (that would wait for itself). The
-   * driver's close of the connection is given up after `callTimeoutMs`, with a warning.
+   * driver's close of the connection is given up after `callTimeoutMs`, with a warning; with
+   * `callTimeoutMs: 0` and no `timeoutMs`, it waits for that close without a limit.
    */
   async close(timeoutMs?: number): Promise<void> {
     this._pubsubEpoch++;

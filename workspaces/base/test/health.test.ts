@@ -283,4 +283,44 @@ describe('the time limit of a call', () => {
       logger.$testReset();
     }
   });
+  test('[pubsub-t227] with callTimeoutMs 0 a plain close waits for the connection to close, without a limit', async () => {
+    const pubsub = RefusingPubsub.refusing('unbounded-close')
+      .configure({ callTimeoutMs: 0 })
+      .attach();
+    await pubsub.connect();
+    const gate = Promise.withResolvers<undefined>();
+    pubsub.closeGate = gate.promise;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let isClosed = false;
+    const closing = pubsub.close().then(() => {
+      isClosed = true;
+    });
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    assert.equal(isClosed, false);
+    assert.equal(pubsub.closeSignal?.aborted, false);
+    gate.resolve(undefined);
+    await closing;
+    assert.equal(isClosed, true);
+  });
+  test('[pubsub-t228] a close budget bounds a close with callTimeoutMs 0 and aborts the driver with PubsubTimeoutError', async () => {
+    const lines = logger.$testCapture();
+    try {
+      const pubsub = RefusingPubsub.refusing('budget-close')
+        .configure({ callTimeoutMs: 0 })
+        .attach();
+      await pubsub.connect();
+      pubsub.closeGate = new Promise(() => undefined);
+      await pubsub.close(60);
+      assert.equal(pubsub.isConnected, false);
+      assert.ok(pubsub.closeSignal?.reason instanceof PubsubTimeoutError);
+      assert.equal(
+        lines.filter((l) =>
+          l.message.startsWith('a pub/sub connection did not close within callTimeoutMs'),
+        ).length,
+        1,
+      );
+    } finally {
+      logger.$testReset();
+    }
+  });
 });

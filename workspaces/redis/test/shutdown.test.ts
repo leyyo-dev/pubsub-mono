@@ -136,3 +136,55 @@ test('[pubsub-t222] shutdown force-closes a Redis subscriber draining an unanswe
   assert.ok((await answered) instanceof Error);
   assert.equal(closeRoot.mock.calls.length, 1);
 });
+
+test('[pubsub-t230] a close past its budget force-closes the own root Redis client whose close stalls', async () => {
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.once('close', () => {
+      sockets.delete(socket);
+    });
+    let pending = '';
+    socket.on('data', (data) => {
+      pending += data.toString('utf8');
+      const lines = pending.split('\r\n');
+      pending = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('*')) {
+          socket.write('+OK\r\n');
+        }
+      }
+    });
+  });
+  onTestFinished(async () => {
+    for (const socket of sockets) {
+      socket.destroy();
+    }
+    await new Promise<void>((resolve) => {
+      server.close(() => {
+        resolve();
+      });
+    });
+  });
+  const listening = once(server, 'listening');
+  server.listen(0, '127.0.0.1');
+  await listening;
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== 'string');
+  const url = `redis://127.0.0.1:${String(address.port)}`;
+  const subscriber = createClient({ url, socket: { reconnectStrategy: false } });
+  const root = createClient({ url });
+  vi.spyOn(root, 'duplicate').mockReturnValue(
+    subscriber as unknown as ReturnType<typeof root.duplicate>,
+  );
+  vi.spyOn(root, 'isOpen', 'get').mockReturnValue(true);
+  const destroyRoot = vi.spyOn(root, 'destroy').mockReturnValue(undefined);
+  vi.spyOn(CacheRedis.prototype, 'connect').mockResolvedValue(undefined);
+  vi.spyOn(CacheRedis.prototype, 'native', 'get').mockReturnValue(root as unknown as RedisClient);
+  vi.spyOn(CacheRedis.prototype, 'close').mockReturnValue(new Promise(() => undefined));
+  const source = PubsubRedis.create().configure({ url, callTimeoutMs: 0 }).attach();
+  await source.connect();
+  await source.close(80);
+  assert.equal(destroyRoot.mock.calls.length, 1);
+  assert.equal(subscriber.isOpen, false);
+});
