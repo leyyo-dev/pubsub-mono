@@ -153,20 +153,26 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
    * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
    * {DeveloperError} `leyyo.pubsub.nats.missing-servers` for an empty list of servers.
    */
-  protected open(): Promise<void> {
+  protected open(signal?: AbortSignal): Promise<void> {
     if (this.isConnected) {
       return Promise.resolve();
+    }
+    if (this._opening !== undefined) {
+      return this._opening;
     }
     if (this._closing.signal.aborted) {
       this._closing = new AbortController();
     }
-    this._opening ??= this._open().finally(() => {
+    const lifetime = this._closing.signal;
+    const openingSignal = signal === undefined ? lifetime : AbortSignal.any([signal, lifetime]);
+    this._opening = this._open(openingSignal).finally(() => {
       this._opening = undefined;
     });
     return this._opening;
   }
 
-  private async _open(): Promise<void> {
+  private async _open(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     const { servers, user, password, token } = this.resolved();
     if (servers.length === 0) {
       throw new DeveloperError('leyyo.pubsub.nats.missing-servers', 'Give at least one server', {
@@ -186,7 +192,12 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     }
     // Loaded on the first open: an application whose connection never opens never loads it.
     this._transport ??= await import('@nats-io/transport-node');
+    signal.throwIfAborted();
     const connection = await this._transport.connect(this._connectOptions());
+    if (signal.aborted) {
+      await closing.quietly(() => connection.close(), { area: 'pubsub', connection: this.name });
+      signal.throwIfAborted();
+    }
     this._connection = connection;
     void connection.closed().then((e) => {
       this._lost(connection, e);
@@ -294,7 +305,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
         }
         let current: NatsConnection | undefined;
         try {
-          await this.open();
+          await this.open(signal);
           if (isClosing()) {
             return;
           }
@@ -317,6 +328,9 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
             const failed = current;
             await closing.quietly(() => failed.close(), { area: 'pubsub', connection: this.name });
           }
+          if (isClosing()) {
+            return;
+          }
           log.warn('the connection could not open again; trying later', e, {
             pubsub: this.name,
           });
@@ -331,9 +345,10 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
 
   protected async disconnect(): Promise<void> {
     this._closing.abort();
-    await this._opening?.catch(() => undefined);
     const connection = this._connection;
     this._connection = undefined;
+    this._restoring = undefined;
+    this._listening.clear();
     if (connection !== undefined && !connection.isClosed()) {
       await connection.close();
     }
@@ -384,21 +399,23 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
-    const signal = options.signal;
-    signal?.throwIfAborted();
+    const lifetime = this._closing.signal;
+    const signal =
+      options.signal === undefined ? lifetime : AbortSignal.any([options.signal, lifetime]);
+    signal.throwIfAborted();
     const connection = this._ready();
     const listening: Listening = { options, subscriptions: this._subscribe(connection, options) };
     this._listening.add(listening);
     // The server knows the subscriptions once the client's buffer is flushed.
     const cancelled = Promise.withResolvers<never>();
     const onAbort = (): void => {
-      cancelled.reject(signal?.reason);
+      cancelled.reject(signal.reason);
     };
-    signal?.addEventListener('abort', onAbort, { once: true });
+    signal.addEventListener('abort', onAbort, { once: true });
     try {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       await Promise.race([connection.flush(), cancelled.promise]);
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
     } catch (e) {
       // The caller gets no listener to stop: its subscriptions must not keep running the handler,
       // nor be subscribed again after a reconnect.
@@ -406,7 +423,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
       this._unsubscribe(listening);
       throw e;
     } finally {
-      signal?.removeEventListener('abort', onAbort);
+      signal.removeEventListener('abort', onAbort);
     }
     return {
       stop: () => {

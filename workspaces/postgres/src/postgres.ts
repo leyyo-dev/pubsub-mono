@@ -1,4 +1,11 @@
-import { backgroundWork, DeveloperError, logger, type HookSet, type StopWork } from '@leyyo/core';
+import {
+  backgroundWork,
+  closing,
+  DeveloperError,
+  logger,
+  type HookSet,
+  type StopWork,
+} from '@leyyo/core';
 import {
   pubsubEnvelope,
   PubsubAuthenticationError,
@@ -78,6 +85,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   /** Cancels the planned retake of the listener (`backgroundWork.retryLater`). */
   private _cancelRetake: StopWork | undefined;
   private _isClosing = false;
+  private _listenerAbort = new AbortController();
   /** The open under way, so two callers never open twice. */
   private _opening: Promise<void> | undefined;
   /** The take of a listening client under way: an open and a retake share it, never take two. */
@@ -124,13 +132,21 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
    * @throws {ConfigLoadError} when the config of the connection is missing or wrong;
    * {DeveloperError} `leyyo.pubsub.ambiguous-share` when several attached connections match.
    */
-  protected open(): Promise<void> {
+  protected open(signal?: AbortSignal): Promise<void> {
     if (this._client !== undefined) {
       return Promise.resolve();
     }
-    this._opening ??= this._open().finally(() => {
-      this._opening = undefined;
-    });
+    if (this._opening === undefined) {
+      if (this._isClosing) {
+        this._listenerAbort = new AbortController();
+        this._isClosing = false;
+      }
+      const lifetime = this._listenerAbort.signal;
+      const openingSignal = signal === undefined ? lifetime : AbortSignal.any([signal, lifetime]);
+      this._opening = this._open(openingSignal).finally(() => {
+        this._opening = undefined;
+      });
+    }
     return this._opening;
   }
 
@@ -138,7 +154,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
    * Opens the database once; while it is open and its listener is being taken again (a probe of
    * the host), it only joins that take.
    */
-  private async _open(): Promise<void> {
+  private async _open(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     if (this._database === undefined) {
       const own = SqlPostgres.create(this.name).configure(this._serverOf()).$leyyo.build();
       const attached = sqls.list().filter((d): d is SqlPostgres => d instanceof SqlPostgres);
@@ -147,43 +164,59 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
       // A shared connection may not be open yet when this host starts first; opening it again is
       // nothing, and its own host closes it.
       await database.connect();
-      this._isClosing = false;
+      if (signal.aborted) {
+        if (shared === undefined) {
+          await closing.quietly(() => database.close(), {
+            area: 'pubsub',
+            tech: 'postgres',
+            what: 'opening root',
+          });
+        }
+        signal.throwIfAborted();
+      }
       this._database = database;
       this._isOwned = shared === undefined;
     }
-    await this._takeOnce();
+    await this._takeOnce(signal);
   }
 
   /**
    * Takes the listening client, one take at a time; a client taken when another listens already,
    * or after the connection closed, goes back to the pool.
    */
-  private _takeOnce(): Promise<void> {
-    this._taking ??= (async () => {
+  private _takeOnce(signal: AbortSignal): Promise<void> {
+    if (this._taking !== undefined) {
+      return this._taking;
+    }
+    const taking = (async () => {
       const database = this._database;
       if (this._client !== undefined || database === undefined) {
         return;
       }
-      const client = await this._take(database);
+      const client = await this._take(database, signal);
       // Read anew after the await: an open or a retake may have installed one meanwhile.
-      if (this._isClosing || this._database !== database || this._hasClient()) {
+      if (signal.aborted || this._isClosing || this._database !== database || this._hasClient()) {
         this._release(client);
+        signal.throwIfAborted();
         return;
       }
       this._client = client;
     })().finally(() => {
-      this._taking = undefined;
+      if (this._taking === taking) {
+        this._taking = undefined;
+      }
     });
-    return this._taking;
+    this._taking = taking;
+    return taking;
   }
 
   protected async disconnect(): Promise<void> {
     this._isClosing = true;
+    this._listenerAbort.abort();
     this._cancelRetake?.();
     this._cancelRetake = undefined;
-    // A take under way gives its client back once it sees the close.
-    await this._opening?.catch(() => undefined);
-    await this._taking?.catch(() => undefined);
+    // A pending checkout is released when it arrives. It need not block an owned pool close.
+    this._taking = undefined;
     const client = this._client;
     this._client = undefined;
     this._channels.clear();
@@ -312,8 +345,16 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   }
 
   /** Takes a client from the pool that listens on the channels known so far. */
-  private async _take(database: SqlPostgres): Promise<ListenClient> {
+  private async _take(database: SqlPostgres, signal: AbortSignal): Promise<ListenClient> {
+    signal.throwIfAborted();
     const client: ListenClient = await database.native.connect();
+    let released = false;
+    const release = (): void => {
+      if (!released) {
+        released = true;
+        this._release(client);
+      }
+    };
     client.on('notification', (n) => {
       // Only the client that listens for the connection delivers, so a message never comes twice.
       if (this._client === client) {
@@ -326,13 +367,18 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     client.on('end', () => {
       this._lose(client, undefined);
     });
+    signal.addEventListener('abort', release, { once: true });
     try {
+      signal.throwIfAborted();
       for (const channel of this._channels.keys()) {
         await client.query(`LISTEN "${channel}"`);
+        signal.throwIfAborted();
       }
     } catch (e) {
-      this._release(client);
+      release();
       throw e;
+    } finally {
+      signal.removeEventListener('abort', release);
     }
     return client;
   }
@@ -363,6 +409,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     if (this._isClosing || database === undefined) {
       return;
     }
+    const signal = this._listenerAbort.signal;
     // A planned try of `backgroundWork` (never keeps the process alive), not deferred: the stop
     // must not wait for a listener it is about to close.
     this._cancelRetake = backgroundWork.retryLater(
@@ -370,12 +417,12 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
       retryTool.delayOf(RETAKE_RETRY, attempt),
       () => {
         this._cancelRetake = undefined;
-        if (this._database !== database) {
+        if (signal.aborted || this._database !== database) {
           return;
         }
-        return this._takeOnce().then(
+        return this._takeOnce(signal).then(
           () => {
-            if (this._client !== undefined) {
+            if (!signal.aborted && this._client !== undefined) {
               log.info('the postgres listener is back', {
                 pubsub: this.name,
                 channels: this._channels.size,
@@ -383,6 +430,9 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
             }
           },
           (e: unknown) => {
+            if (signal.aborted) {
+              return;
+            }
             log.warn(
               'the postgres listener could not be taken again',
               e instanceof Error ? e : undefined,

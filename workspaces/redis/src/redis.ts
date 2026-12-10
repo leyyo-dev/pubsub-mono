@@ -1,4 +1,4 @@
-import { DeveloperError, logger, type HookSet } from '@leyyo/core';
+import { closing, DeveloperError, logger, type HookSet } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   CacheRedis,
@@ -124,7 +124,8 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
    * `leyyo.cache.redis.not-single-server` when the server is a Redis Cluster or a proxy (the
    * shared connection's `.cluster()` / `.proxy()`, or what the server answers).
    */
-  protected async open(): Promise<void> {
+  protected async open(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (this._connected !== undefined) {
       return;
     }
@@ -144,41 +145,82 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
     const root = shared ?? own;
     // A shared connection may not be open yet when this host starts first; opening it again is
     // nothing, and its own host closes it.
-    await root.connect();
     let subscriber: RedisClient | undefined;
+    let closingRoot: Promise<void> | undefined;
+    const release = (): Promise<void> | undefined => {
+      if (subscriber?.isOpen === true) {
+        subscriber.destroy();
+      }
+      if (shared === undefined) {
+        closingRoot ??= closing.quietly(() => own.close(), {
+          area: 'pubsub',
+          tech: 'redis',
+          what: 'opening root',
+        });
+      }
+      return closingRoot;
+    };
+    const onAbort = (): void => {
+      void release();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
+      await root.connect();
+      signal?.throwIfAborted();
       // The connection is set up as a single server (checked above), so its client is a single
       // one; a shared one is asked what it is (an own one asked before it opened).
       const client = root.native as RedisClient;
       if (shared !== undefined) {
         await redisSingleServer.verify(client, user);
       }
+      signal?.throwIfAborted();
       subscriber = client.duplicate();
       this._watch(subscriber);
       await subscriber.connect();
+      signal?.throwIfAborted();
+      this._connected = { root, isOwned: shared === undefined, subscriber };
     } catch (e) {
-      subscriber?.destroy();
-      if (shared === undefined) {
-        await own.close();
-      }
+      await release();
       throw e;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
-    this._connected = { root, isOwned: shared === undefined, subscriber };
   }
 
-  protected async disconnect(): Promise<void> {
+  protected async disconnect(signal?: AbortSignal): Promise<void> {
     const connected = this._connected;
     this._connected = undefined;
     if (connected === undefined) {
       return;
     }
-    if (connected.subscriber.isOpen) {
-      await connected.subscriber.close();
-    }
-    // A shared cache connection belongs to its own host; only the one this connection opened is
-    // closed.
-    if (connected.isOwned) {
-      await connected.root.close();
+    const { subscriber, root, isOwned } = connected;
+    const abort = (): void => {
+      // Graceful close marks the client closed before the socket finishes draining.
+      try {
+        subscriber.destroy();
+      } catch (e) {
+        log.warn('redis subscriber could not be force-closed', e, { pubsub: this.name });
+      }
+    };
+    const closeSubscriber = async (): Promise<void> => {
+      if (signal?.aborted) {
+        abort();
+      } else if (subscriber.isOpen) {
+        await subscriber.close();
+      }
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      const results = await Promise.allSettled([
+        isOwned ? root.close() : undefined,
+        closeSubscriber(),
+      ]);
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed !== undefined) {
+        throw this.mapError(failed.reason, 'close');
+      }
+    } finally {
+      signal?.removeEventListener('abort', abort);
     }
   }
 

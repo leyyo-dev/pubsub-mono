@@ -471,6 +471,7 @@ export abstract class PubsubBase<
   private readonly _pubsubWriters: ChannelCache<() => void>;
   /** The open under way, shared by the callers of `connect` meanwhile. */
   private _pubsubOpening: Promise<void> | undefined;
+  private _pubsubOpenAbort: AbortController | undefined;
   /** Grows with every close: an open that ends after a close closes again. */
   private _pubsubEpoch = 0;
 
@@ -734,13 +735,21 @@ export abstract class PubsubBase<
    * @throws {PubsubTimeoutError} When the open takes longer than `callTimeoutMs`.
    */
   async connect(): Promise<void> {
+    this.resolved();
     const epoch = this._pubsubEpoch;
-    await this.bounded('connect', () => {
-      this._pubsubOpening ??= this._pubsubOpen(epoch).finally(() => {
+    const controller = (this._pubsubOpenAbort ??= new AbortController());
+    const opening = (this._pubsubOpening ??= Promise.resolve()
+      .then(() => {
+        controller.signal.throwIfAborted();
+        return this._pubsubOpen(epoch, controller.signal);
+      })
+      .finally(() => {
         this._pubsubOpening = undefined;
-      });
-      return this._pubsubOpening;
-    });
+        this._pubsubOpenAbort = undefined;
+      }));
+    // Shutdown can cancel the bounded waiter before it attaches to the raw attempt.
+    void opening.catch(() => undefined);
+    await this.bounded('connect', () => opening, undefined, controller.signal);
   }
 
   /**
@@ -810,34 +819,30 @@ export abstract class PubsubBase<
    * warning; the driver forgot its client already, so a later `connect` opens a new one. A
    * connection whose options were never read (never opened) closes without a limit.
    */
-  private async _disconnectWithin(): Promise<void> {
-    if (this._pubsubResolved === undefined) {
-      await this.disconnect();
+  private async _disconnectWithin(timeoutMs?: number): Promise<void> {
+    const configuredMs = this._pubsubResolved?.callTimeoutMs ?? 0;
+    const configured = configuredMs > 0 ? configuredMs : CALL_TIMEOUT_MS;
+    const limit = timeoutMs === undefined ? configured : Math.min(configured, timeoutMs);
+    const controller = new AbortController();
+    const disconnecting = Promise.resolve().then(() => this.disconnect(controller.signal));
+    if (await timeLimits.outlasts(disconnecting, limit)) {
+      controller.abort();
+      log.warn('a pub/sub connection did not close within callTimeoutMs; the close is given up', {
+        pubsub: this.name,
+        driver: this.tech,
+        timeoutMs: limit,
+      });
       return;
     }
-    try {
-      await this.bounded('close', () => this.disconnect());
-    } catch (e) {
-      if (!(e instanceof PubsubTimeoutError)) {
-        throw e;
-      }
-      log.warn(
-        'a pub/sub connection did not close within callTimeoutMs; the close is given up',
-        e,
-        {
-          pubsub: this.name,
-          driver: this.tech,
-        },
-      );
-    }
+    await disconnecting;
   }
 
   /**
    * Opens the driver, then tells the hooks once. A connection closed meanwhile (`epoch`) is closed
    * again: a late open must not leave a connection behind.
    */
-  private async _pubsubOpen(epoch: number): Promise<void> {
-    await this.open();
+  private async _pubsubOpen(epoch: number, signal: AbortSignal): Promise<void> {
+    await this.open(signal);
     if (epoch !== this._pubsubEpoch) {
       await this.disconnect();
       throw new PubsubUnavailableError({ pubsub: this.name, op: 'connect' });
@@ -867,6 +872,7 @@ export abstract class PubsubBase<
    */
   async close(timeoutMs?: number): Promise<void> {
     this._pubsubEpoch++;
+    this._pubsubOpenAbort?.abort(new PubsubUnavailableError({ pubsub: this.name, op: 'connect' }));
     const running = [...this._running];
     this._running.clear();
     running.forEach((r) => r.resuming?.abort());
@@ -877,7 +883,9 @@ export abstract class PubsubBase<
       log.warn('pubsub subscribers outlasted the close budget', { pubsub: this.name, timeoutMs });
     }
     try {
-      await this._disconnectWithin();
+      await this._disconnectWithin(
+        timeoutMs === undefined ? undefined : Math.max(1, Math.floor(timeoutMs / 2)),
+      );
     } finally {
       const openedAt = this._pubsubOpenedAt;
       if (openedAt !== undefined) {
@@ -1546,7 +1554,7 @@ export abstract class PubsubBase<
    * loads its library here (`await import(...)`, types with `import type`), so an application
    * whose connection never opens never loads it.
    */
-  protected abstract open(): Promise<void>;
+  protected abstract open(signal?: AbortSignal): Promise<void>;
   /** Asks the server for an answer. */
   protected abstract sendPing(): Promise<void>;
   /** Sends a message to a channel; a message over the system's limit is a `PubsubMessageTooLargeError`. */
@@ -1554,7 +1562,7 @@ export abstract class PubsubBase<
   /** Starts listening on channels and patterns. */
   protected abstract listen(options: WireListenOptions): Promise<WireListener>;
   /** Closes the connection; listeners are stopped already. */
-  protected abstract disconnect(): Promise<void>;
+  protected abstract disconnect(signal?: AbortSignal): Promise<void>;
 
   /** The marker of the publisher side of a channel, made on its first publish. */
   private _writerOf(channel: string, target: MessagingTarget): () => void {

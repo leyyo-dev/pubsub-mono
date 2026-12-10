@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.36 (2026-12-10)
+
+Pub/Sub: cancel subscriber sockets and late opens on shutdown
+
 ## 2.0.35 (2026-12-07)
 
 Raise the base floors of the drivers to the names they import

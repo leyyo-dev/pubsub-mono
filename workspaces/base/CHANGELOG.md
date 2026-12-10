@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.60 (2026-12-10)
+
+Pub/Sub: cancel subscriber sockets and late opens on shutdown
+
 ## 2.0.59 (2026-12-07)
 
 Say that subscribers subscribe in the serve stage
