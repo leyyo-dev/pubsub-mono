@@ -94,10 +94,11 @@ class SendOnlyMemory extends PubsubMemory {
 }
 
 describe('connections opened on their first use', () => {
-  test('[pubsub-t164] a connection without subscribers stays closed at start, healthy, and opens on its first publish, once for concurrent ones', async () => {
+  test('[pubsub-t164] a connection without subscribers stays closed at start, healthy while optional, and opens on its first publish, once for concurrent ones; a required one is opened by its check', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
-    const main = RefusingPubsub.refusing().configure({ eager: false }).attach();
+    const main = RefusingPubsub.refusing().configure({ eager: false }).optional().attach();
+    const needed = PubsubMemory.create('needed').configure({ eager: false }).attach();
     const host = new PubsubHost();
     await host.connect();
     try {
@@ -123,6 +124,15 @@ describe('connections opened on their first use', () => {
       assert.equal(main.native.get('orders.order-created')?.length, 3);
       assert.equal(connections.find('pubsub', 'main')?.isIdle, false);
       await check.check(new AbortController().signal);
+      // A required connection left idle is opened by its check, so a server that is down reads
+      // DOWN before the first call.
+      assert.equal(needed.isConnected, false);
+      // A ping resolves with nothing: the check holds.
+      assert.equal(
+        await infra.checks.get('pubsub-needed')?.check(new AbortController().signal),
+        undefined,
+      );
+      assert.equal(needed.isConnected, true);
     } finally {
       await host.close();
     }
@@ -197,6 +207,7 @@ describe('connections opened on their first use', () => {
     const lines = logger.$testCapture();
     const events = PubsubMemory.create('events')
       .configure({ listeners: false, eager: false })
+      .optional()
       .attach();
     const host = new PubsubHost();
     await host.connect();

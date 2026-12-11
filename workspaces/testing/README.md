@@ -61,5 +61,5 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/pubsub/testing`.
 
 Types:
 
-- `PubsubSuiteFactory`: opens a connection; `prefix` is made of the process id and the time the suite is defined (`t{pid}x{ms}`), so the suites of separate test files and runs keep to their own channels.
+- `PubsubSuiteFactory`: opens a connection; `prefix` is made of the process id, the time the suite is defined and the count of suites defined in this process (`t{pid}x{ms}n{count}`), so the suites of separate test files and runs, and two defined in the same millisecond, keep to their own channels.
 - `PubsubSuiteTarget`: a connected pub/sub, with how to clean up afterwards.

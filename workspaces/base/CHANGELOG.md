@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.62 (2026-12-11)
+
+pubsub: unique suite prefixes, bounded fields
+
 ## 2.0.61 (2026-12-10)
 
 pubsub: no 120 s disconnect fallback, leyyo errors as abort reasons, redis destroys its own root client

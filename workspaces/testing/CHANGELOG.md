@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.7 (2026-12-11)
+
+pubsub: unique suite prefixes, bounded fields
+
 ## 2.0.6 (2026-12-07)
 
 Bound pub/sub disconnect and drop messages that arrive before the start succeeded

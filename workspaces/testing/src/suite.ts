@@ -10,9 +10,13 @@ export interface PubsubSuiteTarget {
   readonly dispose?: () => Promise<void>;
 }
 
+/** The suites set up in this process, so two set up in one millisecond still differ. */
+let suiteCount = 0;
+
 /**
- * Opens a pub/sub connection; `prefix` is made of the process id and the time the suite is defined
- * (`t{pid}x{ms}`), so the suites of separate test files and runs keep to their own channels.
+ * Opens a pub/sub connection; `prefix` is made of the process id, the time the suite is defined
+ * and the count of suites in this process (`t{pid}x{ms}n{count}`), so the suites of separate test
+ * files and runs, and two defined in the same millisecond, keep to their own channels.
  */
 export type PubsubSuiteFactory = (prefix: string) => Promise<PubsubSuiteTarget>;
 
@@ -24,7 +28,7 @@ export type PubsubSuiteFactory = (prefix: string) => Promise<PubsubSuiteTarget>;
  * connection at the end, before `dispose`.
  */
 export function pubsubSuite(_file: number, create: PubsubSuiteFactory, waitMs = 5000): void {
-  const prefix = `t${String(process.pid)}x${String(Date.now())}`;
+  const prefix = `t${String(process.pid)}x${String(Date.now())}n${String(++suiteCount)}`;
   const channel = (name: string): string => `${prefix}.${name}`;
   let target: PubsubSuiteTarget | undefined;
   let pubsub: PubsubBase;

@@ -378,9 +378,10 @@ developer error (a mistake of the setup) is dropped and logged as `error`. Its h
 (`PubsubBase.ping`), through `healthChecks` of `@leyyo/core`, and `pubsubMetrics` measures the
 messages through `metricFactory` of the core. `@leyyo/app-infra` plugs into these contracts when
 the application imports it, so the checks show on `/infra/ready` and the metrics on
-`/infra/metrics`; the package never imports it (pubsub-t209). A connection not opened yet is `UP` with
-`connection: 'idle'` in its details, without asking the server, so a connection nobody used yet
-never takes a pod out of traffic; subscribers held back on a connection show as
+`/infra/metrics`; the package never imports it (pubsub-t209). An optional connection not opened yet is `UP`
+with `connection: 'idle'` in its details, without asking the server, so it never takes a pod out
+of traffic; a required one (the default) is opened by its check, so a server that is down reads
+`DOWN` before the first call; subscribers held back on a connection show as
 `held: ['AuditSubscriber']` in its details, opened or not (pubsub-t164, pubsub-t167). The check asks the server within `callTimeoutMs`: Redis a
 `PING`, NATS a PING answered with a PONG (`flush`), PostgreSQL `SELECT 1`; the memory connection
 only its state. A host probes a connection known to be down with `ping` while its client is

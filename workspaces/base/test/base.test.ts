@@ -118,7 +118,7 @@ describe('delivery', () => {
 describe('propagation', () => {
   test('[pubsub-t38] the propagated context fields reach a trusting subscriber, in the baggage header', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant', {
-      tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+      tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
     });
     const pubsub = await open(undefined, true);
     const seen: (string | undefined)[] = [];
@@ -140,7 +140,7 @@ describe('propagation', () => {
   });
   test('[pubsub-t39] without isBaggageTrusted the baggage header is written but never read', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.Tenant2', {
-      tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+      tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
     });
     const pubsub = await open();
     const seen: (string | undefined)[] = [];
@@ -162,7 +162,7 @@ describe('propagation', () => {
   });
   test('[pubsub-t40] without a setting of the connection, PROPAGATION_TRUSTED_KINDS decides by the subscriber kind', async () => {
     const tenant = defineAslRules<{ tenantId: string }>('test.pubsub.KindTenant', {
-      tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+      tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
     });
     const pubsub = await open();
     const seen: (string | undefined)[] = [];

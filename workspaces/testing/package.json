@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-testing",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "description": "The shared tests of the pubsub packages of the Leyyo platform, on Vitest (pubsubSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
@@ -56,12 +56,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.185",
     "@leyyo/pubsub": "^2.0.50",
     "vitest": "^5.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.185",
     "@leyyo/pubsub": "*",
     "@leyyo/test": "^2.0.27"
   }
