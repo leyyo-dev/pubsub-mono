@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-14)
+
+Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)
+
 ## 2.0.34 (2026-12-10)
 
 pubsub: no 120 s disconnect fallback, leyyo errors as abort reasons, redis destroys its own root client
