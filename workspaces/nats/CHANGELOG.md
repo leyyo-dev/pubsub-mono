@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-16)
+
+Errors about a connection carry connection, driver and op (dsr.10.4)
+
 ## 2.0.33 (2026-12-16)
 
 NATS reconnect loop subscribes again on a connection another path opened (pubsub-2)

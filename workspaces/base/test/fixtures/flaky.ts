@@ -51,7 +51,9 @@ export class FlakyPubsub extends PubsubMemory {
   }
 
   private _dropped(op: string): Promise<never> {
-    return Promise.reject(new PubsubUnavailableError({ pubsub: this.name, op }));
+    return Promise.reject(
+      new PubsubUnavailableError({ connection: this.name, driver: this.tech, op }),
+    );
   }
 }
 

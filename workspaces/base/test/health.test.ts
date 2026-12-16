@@ -64,7 +64,7 @@ describe('health checks', () => {
     }
     const infra = testTool.infra();
     const events = FlakyPubsub.flaky('events').configure({}).optional().attach();
-    events.failOpen = new PubsubUnavailableError({ pubsub: 'events', op: 'connect' });
+    events.failOpen = new PubsubUnavailableError({ connection: 'events', op: 'connect' });
     const host = new PubsubHost();
     await host.connect();
     assert.equal(subscribers.list().length, 0);
@@ -173,7 +173,12 @@ describe('the time limit of a call', () => {
         .catch((e: unknown) => e);
       assert.ok(late instanceof PubsubTimeoutError);
       assert.equal(late.params['$status'], 504);
-      testMatch.like(late.params, { pubsub: 'events', op: 'publish', timeoutMs: 20 });
+      testMatch.like(late.params, {
+        connection: 'events',
+        driver: 'memory',
+        op: 'publish',
+        timeoutMs: 20,
+      });
       assert.equal(connections.find('pubsub', 'events')?.isUp, true);
     } finally {
       events.sendGate = undefined;

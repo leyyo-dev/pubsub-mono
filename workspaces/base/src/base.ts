@@ -574,8 +574,8 @@ export abstract class PubsubBase<
       'leyyo.pubsub.unsupported-scope',
       `${driver} (${this.name}) does not run with the connection scope ${scope}`,
       {
-        pubsub: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         scope,
         scopes: [...this.connectionScopes],
         hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
@@ -594,8 +594,8 @@ export abstract class PubsubBase<
       'leyyo.pubsub.eager-request',
       `${driver} (${this.name}) opens a client per request, so it cannot open at start`,
       {
-        pubsub: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         source,
         hint: 'A connection of the request scope opens a client for each request and closes it with the request; at start there is no request, so eager has nothing to open.',
         fix:
@@ -661,7 +661,8 @@ export abstract class PubsubBase<
         'leyyo.pubsub.ambiguous-share',
         'Several connections have the parameters of this pub/sub connection',
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           connections: matches.map((r) => r.name),
           hint: `A pub/sub connection shares the ${area} connection with the same parameters; with several such connections it cannot tell which one to use.`,
           fix: `Keep one ${area} connection with these parameters (remove the duplicate setup), or give the pub/sub connection parameters of its own.\nOr give the pub/sub setup .native(...): a connection with library options opens a connection of its own.`,
@@ -796,7 +797,7 @@ export abstract class PubsubBase<
     const error: unknown =
       external?.aborted === true
         ? external.reason
-        : new PubsubTimeoutError({ pubsub: this.name, op, timeoutMs });
+        : new PubsubTimeoutError({ connection: this.name, driver: this.tech, op, timeoutMs });
     controller.abort(error);
     void running
       .then(
@@ -833,7 +834,12 @@ export abstract class PubsubBase<
     const limit = Math.min(...limits);
     if (await timeLimits.outlasts(disconnecting, limit)) {
       controller.abort(
-        new PubsubTimeoutError({ pubsub: this.name, op: 'close', timeoutMs: limit }),
+        new PubsubTimeoutError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'close',
+          timeoutMs: limit,
+        }),
       );
       void disconnecting.catch(() => undefined);
       log.warn('a pub/sub connection did not close within callTimeoutMs; the close is given up', {
@@ -854,7 +860,7 @@ export abstract class PubsubBase<
     await this.open(signal);
     if (epoch !== this._pubsubEpoch) {
       await this.disconnect();
-      throw new PubsubUnavailableError({ pubsub: this.name, op: 'connect' });
+      throw new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' });
     }
     if (this._pubsubOpenedAt !== undefined) {
       return;
@@ -882,7 +888,9 @@ export abstract class PubsubBase<
    */
   async close(timeoutMs?: number): Promise<void> {
     this._pubsubEpoch++;
-    this._pubsubOpenAbort?.abort(new PubsubUnavailableError({ pubsub: this.name, op: 'connect' }));
+    this._pubsubOpenAbort?.abort(
+      new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' }),
+    );
     const running = [...this._running];
     this._running.clear();
     running.forEach((r) => r.resuming?.abort());
@@ -1063,7 +1071,8 @@ export abstract class PubsubBase<
         'leyyo.pubsub.invalid-options',
         `maxHeld is an integer from ${String(least)} to ${String(most)}`,
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           option: 'maxHeld',
           value: maxHeld,
           hint: 'maxHeld bounds the messages an iterator holds while its loop works on an earlier one.',
@@ -1096,7 +1105,8 @@ export abstract class PubsubBase<
       'leyyo.pubsub.subscribe-in-worker',
       `An isolated worker cannot ${call} on the pub/sub connection ${this.name}`,
       {
-        pubsub: this.name,
+        connection: this.name,
+        driver: this.tech,
         call,
         hint: 'An isolated worker answers one call and ends; it opens no pub/sub connection, and a subscription would end with the worker. Only publishes and pings go to the main thread.',
         fix: "Subscribe on the main thread with a @Subscriber class; for a rare heavy message mark it @Lazy() @Isolated(), so each message runs in a worker of its own: @Lazy() @Isolated() @Subscriber() export class ReportSubscriber { @OnChannel('reports.report-requested') async build(data: ReportDto) { ... } }",
@@ -1119,8 +1129,8 @@ export abstract class PubsubBase<
       'leyyo.pubsub.request-inbound',
       `${driver} (${this.name}) opens a client per request, so ${call} cannot listen on it`,
       {
-        pubsub: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         call,
         hint: 'A subscription holds its consumer open until it stops; a connection of the request scope closes its client with each request, so the consumer would close with it.',
         fix:
@@ -1146,7 +1156,8 @@ export abstract class PubsubBase<
         'leyyo.pubsub.no-channels',
         'A subscriber takes at least a channel',
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'A subscriber listens on the channels it is given; with none it would never receive a message.',
           fix: "Give at least one channel or pattern: pubsub.subscribe({ channels: 'caches.entry-changed', handler }).",
         },
@@ -1163,7 +1174,8 @@ export abstract class PubsubBase<
         'leyyo.pubsub.no-patterns',
         `The ${this.tech} driver takes exact channels only`,
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           channels: given,
           hint: `The ${this.tech} driver cannot listen on patterns; a channel with * would never match.`,
           fix: "Subscribe to the exact channels instead: channels: ['orders.order-created', 'orders.order-paid'].\nOr use a driver that takes patterns (Redis, NATS) for this connection.",
@@ -1450,7 +1462,9 @@ export abstract class PubsubBase<
       listener = await running.start();
     } catch (e) {
       running.isPaused = true;
-      return e ?? new PubsubUnavailableError({ pubsub: this.name, op: 'resume' });
+      return (
+        e ?? new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'resume' })
+      );
     }
     // Stopped or paused again meanwhile: the subscription, the connection or a pause came first.
     if (!this._isWanted(running) || running.listener !== undefined) {
@@ -1550,13 +1564,13 @@ export abstract class PubsubBase<
       // A ping past `callTimeoutMs` is a server that does not answer.
       return e instanceof PubsubUnavailableError
         ? e
-        : PubsubUnavailableError.from(e, { pubsub: this.name, op });
+        : PubsubUnavailableError.from(e, { connection: this.name, driver: this.tech, op });
     }
     if (e instanceof BaseError) {
       return e;
     }
     const cls = this.errorClassOf?.(e) ?? PubsubUnavailableError;
-    return cls.from(e, { pubsub: this.name, op });
+    return cls.from(e, { connection: this.name, driver: this.tech, op });
   }
 
   /**
@@ -1615,7 +1629,9 @@ export abstract class PubsubBase<
     // `stopTimeoutMs` and drop the messages held. The messages held are still handled after it.
     const isOwn = this._isOwnTurn(running);
     if (!isOwn) {
-      running.stopping.abort(new PubsubUnavailableError({ pubsub: this.name, op: 'stop' }));
+      running.stopping.abort(
+        new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'stop' }),
+      );
     }
     running.onEnd?.();
     try {
@@ -1672,7 +1688,8 @@ export abstract class PubsubBase<
         'leyyo.pubsub.invalid-data-version',
         'A data version is a positive integer',
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           dataVersion,
           hint: 'The data version tells subscribers which shape the payload has; it starts at 1 and grows with each breaking change. Subscribers drop a message with another one.',
           fix: 'Give a whole number of 1 or more: publish(channel, { data, dataVersion: 2 }), or leave it out for 1.',
@@ -1916,7 +1933,8 @@ export abstract class PubsubBase<
           'leyyo.pubsub.invalid-options',
           `${option} is an integer from ${String(least)} to ${String(most)}`,
           {
-            pubsub: this.name,
+            connection: this.name,
+            driver: this.tech,
             option,
             value,
             hint: 'maxPending bounds the messages a subscriber holds, stopTimeoutMs how long a stop waits for them, handlerTimeoutMs and handlerGraceMs how long a handler may take, callTimeoutMs how long a call may take, maxChannels the channels kept; all are whole numbers within their limits.',
@@ -1928,7 +1946,8 @@ export abstract class PubsubBase<
     const prefix = options.channelPrefix;
     if (prefix !== undefined && !NAME.test(prefix)) {
       throw new DeveloperError('leyyo.pubsub.invalid-prefix', 'A channel prefix is kebab-case', {
-        pubsub: this.name,
+        connection: this.name,
+        driver: this.tech,
         prefix,
         hint: 'The channel prefix is the first segment of every channel on the wire; channel segments are kebab-case.',
         fix: `Give a kebab-case channel prefix: .configure({ ..., channelPrefix: 'orders-test' }), or the config key PUBSUB_${this.tech.toUpperCase()}_CHANNEL_PREFIX (PUBSUB_${this.tech.toUpperCase()}_<NAME>_CHANNEL_PREFIX for a named connection).`,
@@ -1980,7 +1999,7 @@ export abstract class PubsubBase<
         await connection.ensureOpen();
       }
       if (!this.isConnected) {
-        throw new PubsubUnavailableError({ pubsub: this.name, op });
+        throw new PubsubUnavailableError({ connection: this.name, driver: this.tech, op });
       }
     };
     try {

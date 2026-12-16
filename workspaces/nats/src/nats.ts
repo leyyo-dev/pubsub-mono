@@ -176,7 +176,8 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     const { servers, user, password, token } = this.resolved();
     if (servers.length === 0) {
       throw new DeveloperError('leyyo.pubsub.nats.missing-servers', 'Give at least one server', {
-        pubsub: this.name,
+        connection: this.name,
+        driver: this.tech,
         hint: 'A NATS connection connects to one of its servers; with none it has nowhere to go.',
         fix: "Give at least one server: .configure({ servers: ['localhost:4222'] }), or set PUBSUB_NATS_SERVERS (PUBSUB_NATS_<NAME>_SERVERS for a named connection).",
       });
@@ -294,8 +295,12 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     this._connection = undefined;
     const error =
       cause === undefined
-        ? new PubsubUnavailableError({ pubsub: this.name, op: 'connection' })
-        : PubsubUnavailableError.from(cause, { pubsub: this.name, op: 'connection' });
+        ? new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'connection' })
+        : PubsubUnavailableError.from(cause, {
+            connection: this.name,
+            driver: this.tech,
+            op: 'connection',
+          });
     log.error('the connection closed; opening a new one', error, { pubsub: this.name });
     connections.find('pubsub', this.name)?.report(error);
     const signal = this._closing.signal;
@@ -363,11 +368,11 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   protected async sendPing(): Promise<void> {
     const current = this._ready();
     if (this._restoring === current) {
-      throw new PubsubUnavailableError({ pubsub: this.name, op: 'restore' });
+      throw new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'restore' });
     }
     await current.flush();
     if (this._connection !== current) {
-      throw new PubsubUnavailableError({ pubsub: this.name, op: 'ping' });
+      throw new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'ping' });
     }
   }
 
@@ -394,7 +399,12 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     const limitBytes = connection.info?.max_payload;
     const bytes = Buffer.byteLength(message.value);
     if (limitBytes !== undefined && bytes > limitBytes) {
-      throw new PubsubMessageTooLargeError({ pubsub: this.name, bytes, limitBytes });
+      throw new PubsubMessageTooLargeError({
+        connection: this.name,
+        driver: this.tech,
+        bytes,
+        limitBytes,
+      });
     }
     const headers = transport.headers();
     for (const [key, value] of Object.entries(message.headers)) {
@@ -503,7 +513,8 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
       'leyyo.pubsub.not-open',
       'The NATS connection exists once it is opened',
       {
-        pubsub: this.name,
+        connection: this.name,
+        driver: this.tech,
         hint: 'The connection opens at bootstrap when it has subscribers or is eager, else on its first publish; before that it has no NATS client.',
         fix: 'Await pubsub.connect() before reading .native, read it after a publish, or open the connection at start with .configure({ eager: true }) (PUBSUB_NATS_EAGER=true).',
       },

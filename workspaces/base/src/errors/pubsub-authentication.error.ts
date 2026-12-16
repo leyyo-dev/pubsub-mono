@@ -7,6 +7,6 @@ import { FQN } from '../namespace.ts';
  * connection down.
  */
 @ErrorDef(FQN, {
-  message: 'Pub/sub {{pubsub}} refused the credentials or a grant ({{op}})',
+  message: 'Pub/sub {{connection}} refused the credentials or a grant ({{op}})',
 })
 export class PubsubAuthenticationError extends BaseError {}

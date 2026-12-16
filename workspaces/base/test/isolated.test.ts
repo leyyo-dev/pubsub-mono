@@ -178,7 +178,7 @@ describe('isolated workers', { timeout: 30_000 }, () => {
       const refused = await rejectionOf(chat.run('subscribe', [], OPTIONS));
       assert.ok(refused instanceof DeveloperError);
       assert.equal(refused.code, 'leyyo.pubsub.subscribe-in-worker');
-      testMatch.like(refused.params, { pubsub: 'chat', call: 'subscribe' });
+      testMatch.like(refused.params, { connection: 'chat', driver: 'relay', call: 'subscribe' });
     } finally {
       await host.close();
     }

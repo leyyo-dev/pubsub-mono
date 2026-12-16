@@ -64,7 +64,8 @@ export class PubsubMemory extends PubsubBase<MemoryChannels> {
         'leyyo.pubsub.not-open',
         'The memory channels exist once the connection is opened',
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'A memory connection opens at bootstrap unless it says eager: false (or PUBSUB_EAGER=false), else on its first publish; it closes at shutdown.',
           fix: 'Await pubsub.connect() before reading .native, read it after a publish, or leave the memory connection eager.',
         },

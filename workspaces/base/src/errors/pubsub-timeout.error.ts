@@ -6,6 +6,6 @@ import { FQN } from '../namespace.ts';
  * later may help (504, `dsr.10.2`); the connection stays up.
  */
 @ErrorDef(FQN, {
-  message: 'Pub/sub {{pubsub}} did not finish the call in time ({{op}})',
+  message: 'Pub/sub {{connection}} did not finish the call in time ({{op}})',
 })
 export class PubsubTimeoutError extends GatewayTimeoutError {}

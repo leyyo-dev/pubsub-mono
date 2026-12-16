@@ -504,7 +504,8 @@ class SubscriberPoolImpl implements SubscriberPool {
    * @throws {DeveloperError} `leyyo.pubsub.request-inbound`.
    */
   private _checkScope(name: string, connection: string): void {
-    if (pubsubs.get(connection).connectionScope !== 'request') {
+    const found = pubsubs.get(connection);
+    if (found.connectionScope !== 'request') {
       return;
     }
     throw new DeveloperError(
@@ -512,6 +513,7 @@ class SubscriberPoolImpl implements SubscriberPool {
       `The subscriber ${name} takes its messages on ${connection}, which opens a client per request`,
       {
         connection,
+        driver: found.tech,
         subscriber: name,
         hint: 'A subscriber holds its consumer open for the life of the process; a connection of the request scope closes its client with each request, so the consumer would close with it.',
         fix: `Mount the subscriber on a connection of the process scope (leave connectionScope out of ${connection}), or deliver its messages with mode: 'push'.`,

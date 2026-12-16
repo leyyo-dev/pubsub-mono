@@ -41,7 +41,7 @@ describe('subscribers of an optional connection that comes back', () => {
     }
     const infra = testTool.infra();
     const events = FlakyPubsub.flaky('events').configure({}).optional().attach();
-    events.failOpen = new PubsubUnavailableError({ pubsub: 'events', op: 'connect' });
+    events.failOpen = new PubsubUnavailableError({ connection: 'events', op: 'connect' });
     const host = new PubsubHost();
     try {
       await host.connect();
@@ -50,7 +50,7 @@ describe('subscribers of an optional connection that comes back', () => {
       assert.ok(check !== undefined);
       // Back, but the first subscribe is refused with an error that is not a 503.
       events.failOpen = undefined;
-      events.failListen = new PubsubAuthenticationError({ pubsub: 'events', op: 'subscribe' });
+      events.failListen = new PubsubAuthenticationError({ connection: 'events', op: 'subscribe' });
       await vi.advanceTimersByTimeAsync(1000);
       const connection = connections.find('pubsub', 'events');
       assert.equal(connection?.isUp, true);

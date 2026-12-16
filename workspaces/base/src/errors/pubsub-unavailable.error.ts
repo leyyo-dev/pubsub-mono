@@ -7,6 +7,6 @@ import { FQN } from '../namespace.ts';
  * `dsr.10.1`).
  */
 @ErrorDef(FQN, {
-  message: 'Pub/sub {{pubsub}} is unavailable ({{op}})',
+  message: 'Pub/sub {{connection}} is unavailable ({{op}})',
 })
 export class PubsubUnavailableError extends ServiceUnavailableError {}

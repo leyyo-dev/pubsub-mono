@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-16)
+
+Errors about a connection carry connection, driver and op (dsr.10.4)
+
 ## 2.0.37 (2026-12-10)
 
 pubsub: no 120 s disconnect fallback, leyyo errors as abort reasons, redis destroys its own root client

@@ -135,7 +135,8 @@ export class PubsubHost {
       open: () => pubsub.connect(),
       probe: () => connections.probe(pubsub),
       restore: () => this._restore(pubsub.name),
-      unavailable: () => new PubsubUnavailableError({ pubsub: pubsub.name, op: 'down' }),
+      unavailable: () =>
+        new PubsubUnavailableError({ connection: pubsub.name, driver: pubsub.tech, op: 'down' }),
       direction: pubsub.direction,
       isEager: pubsub.$leyyo.isEager(),
     };

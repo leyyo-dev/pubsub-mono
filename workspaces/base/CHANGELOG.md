@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.66 (2026-12-16)
+
+Errors about a connection carry connection, driver and op (dsr.10.4)
+
 ## 2.0.65 (2026-12-16)
 
 Name the at-most-once gap of the start in the pubsub README (pubsub-220)

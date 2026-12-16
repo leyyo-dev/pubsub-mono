@@ -326,7 +326,8 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
         'leyyo.pubsub.not-open',
         'The Redis clients exist once the connection is opened',
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'The connection opens at bootstrap when it has subscribers or is eager, else on its first publish; before that it has no Redis clients.',
           fix: 'Await pubsub.connect() before reading .native, read it after a publish, or open the connection at start with .configure({ eager: true }) (PUBSUB_REDIS_EAGER=true).',
         },

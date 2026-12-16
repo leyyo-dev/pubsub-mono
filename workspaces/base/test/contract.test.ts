@@ -28,7 +28,7 @@ dataSourceContractSuite(11, {
   failOpen: (connection, isFailing) => {
     const pubsub = connection as FlakyPubsub;
     pubsub.failOpen = isFailing
-      ? new PubsubUnavailableError({ pubsub: pubsub.name, op: 'connect' })
+      ? new PubsubUnavailableError({ connection: pubsub.name, driver: pubsub.tech, op: 'connect' })
       : undefined;
   },
   drop: (connection, isDropped) => {

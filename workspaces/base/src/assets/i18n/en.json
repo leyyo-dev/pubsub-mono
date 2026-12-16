@@ -4,10 +4,10 @@
     "request": "One client per request"
   },
   "leyyo.pubsub.error": {
-    "PubsubAuthenticationError": "Pub/sub {{pubsub}} refused the credentials or a grant ({{op}})",
-    "PubsubMessageTooLargeError": "A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{pubsub}}",
-    "PubsubQuotaError": "Pub/sub {{pubsub}} refused the call: a limit was reached ({{op}})",
-    "PubsubTimeoutError": "Pub/sub {{pubsub}} did not finish the call in time ({{op}})",
-    "PubsubUnavailableError": "Pub/sub {{pubsub}} is unavailable ({{op}})"
+    "PubsubAuthenticationError": "Pub/sub {{connection}} refused the credentials or a grant ({{op}})",
+    "PubsubMessageTooLargeError": "A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{connection}}",
+    "PubsubQuotaError": "Pub/sub {{connection}} refused the call: a limit was reached ({{op}})",
+    "PubsubTimeoutError": "Pub/sub {{connection}} did not finish the call in time ({{op}})",
+    "PubsubUnavailableError": "Pub/sub {{connection}} is unavailable ({{op}})"
   }
 }

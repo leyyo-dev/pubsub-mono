@@ -6,6 +6,6 @@ import { FQN } from '../namespace.ts';
  * connections. Retrying later or slower may help (429, `dsr.10.2`); the connection stays up.
  */
 @ErrorDef(FQN, {
-  message: 'Pub/sub {{pubsub}} refused the call: a limit was reached ({{op}})',
+  message: 'Pub/sub {{connection}} refused the call: a limit was reached ({{op}})',
 })
 export class PubsubQuotaError extends TooManyRequestsError {}

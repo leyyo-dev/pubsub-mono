@@ -76,7 +76,8 @@ export class PubsubRelayed extends PubsubBase<never> {
       'leyyo.pubsub.worker-connection',
       `An isolated worker has no client of the pub/sub connection ${this.name}`,
       {
-        pubsub: this.name,
+        connection: this.name,
+        driver: this.tech,
         call,
         hint: 'An isolated worker opens no pub/sub connection; pubsubs.get(name) answers a connection whose publish and ping go to the main thread, and nothing else reaches a server.',
         fix: `Publish or ping through pubsubs.get('${this.name}'), and make the other calls on the main thread (a class that is not @Isolated()).`,

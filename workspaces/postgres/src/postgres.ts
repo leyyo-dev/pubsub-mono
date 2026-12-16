@@ -213,7 +213,9 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
 
   protected async disconnect(): Promise<void> {
     this._isClosing = true;
-    this._listenerAbort.abort(new PubsubUnavailableError({ pubsub: this.name, op: 'close' }));
+    this._listenerAbort.abort(
+      new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'close' }),
+    );
     this._cancelRetake?.();
     this._cancelRetake = undefined;
     // A pending checkout is released when it arrives. It need not block an owned pool close.
@@ -266,7 +268,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     const bytes = Buffer.byteLength(payload);
     if (bytes > MAX_PAYLOAD_BYTES) {
       throw new PubsubMessageTooLargeError({
-        pubsub: this.name,
+        connection: this.name,
+        driver: this.tech,
         bytes,
         limitBytes: MAX_PAYLOAD_BYTES,
       });
@@ -483,7 +486,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
         'leyyo.pubsub.postgres.channel-too-long',
         `A PostgreSQL channel is at most ${String(MAX_CHANNEL_BYTES)} bytes, the prefix included`,
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           channel,
           hint: `PostgreSQL cuts a channel name at ${String(MAX_CHANNEL_BYTES)} bytes, so longer channels would mix up.`,
           fix: 'Shorten the channel or the channel prefix (channelPrefix, PUBSUB_POSTGRES_CHANNEL_PREFIX) so that both together stay within the limit.',
@@ -500,7 +504,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
         'leyyo.pubsub.not-open',
         'The PostgreSQL pub/sub works once it is connected',
         {
-          pubsub: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'The connection opens at bootstrap when it has subscribers or is eager, else on its first publish; before that it has no PostgreSQL client.',
           fix: 'Await pubsub.connect() before reading .native, read it after a publish, or open the connection at start with .configure({ eager: true }) (PUBSUB_POSTGRES_EAGER=true).',
         },

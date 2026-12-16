@@ -733,13 +733,13 @@ of a driver's config (`PUBSUB_{DRIVER}_EAGER`, `PUBSUB_{DRIVER}_LISTENERS`) and 
 
 The error classes the package defines.
 
-| Error                        | Extends                   | Message                                                                              |
-| ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
-| `PubsubMessageTooLargeError` | `ContentTooLargeError`    | A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{pubsub}} |
-| `PubsubUnavailableError`     | `ServiceUnavailableError` | Pub/sub {{pubsub}} is unavailable ({{op}})                                           |
-| `PubsubQuotaError`           | `TooManyRequestsError`    | Pub/sub {{pubsub}} refused the call: a limit was reached ({{op}})                    |
-| `PubsubTimeoutError`         | `GatewayTimeoutError`     | Pub/sub {{pubsub}} did not finish the call in time ({{op}})                          |
-| `PubsubAuthenticationError`  | `BaseError`               | Pub/sub {{pubsub}} refused the credentials or a grant ({{op}})                       |
+| Error                        | Extends                   | Message                                                                                  |
+| ---------------------------- | ------------------------- | ---------------------------------------------------------------------------------------- |
+| `PubsubMessageTooLargeError` | `ContentTooLargeError`    | A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{connection}} |
+| `PubsubUnavailableError`     | `ServiceUnavailableError` | Pub/sub {{connection}} is unavailable ({{op}})                                           |
+| `PubsubQuotaError`           | `TooManyRequestsError`    | Pub/sub {{connection}} refused the call: a limit was reached ({{op}})                    |
+| `PubsubTimeoutError`         | `GatewayTimeoutError`     | Pub/sub {{connection}} did not finish the call in time ({{op}})                          |
+| `PubsubAuthenticationError`  | `BaseError`               | Pub/sub {{connection}} refused the credentials or a grant ({{op}})                       |
 
 ## Developer error codes
 
