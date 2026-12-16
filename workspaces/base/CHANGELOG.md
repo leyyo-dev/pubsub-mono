@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.65 (2026-12-16)
+
+Name the at-most-once gap of the start in the pubsub README (pubsub-220)
+
 ## 2.0.64 (2026-12-16)
 
 Host starts its connections with connections.startAll (llm-12)

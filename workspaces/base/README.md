@@ -51,6 +51,13 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   that must not be lost. The line (`a pub/sub message could not be handled`) is written in the
   message's `event` context, with its correlation id, and an error that is not of the org is
   logged as a `BaseError` with it as the cause.
+- The start is an at-most-once gap too. A subscriber made by the application's start
+  (`activationOutcome`) may be registered before the activation, but what reaches it until the
+  start succeeded is dropped, never handled: counted as `dropped` (a pushed delivery is answered
+  `dropped`), with one warning, `messages were discarded before activation`, and its count
+  (pubsub-t216). A subscriber that must not lose those messages uses a durable transport (a
+  broker, which answers a push before the activation as unavailable, so the platform delivers it
+  again).
 - Channels are `<domain>.<event-name>` in kebab-case. A subscriber may give patterns where `*`
   stands for one segment (`orders.*`).
 - Messages of one subscription are handled one after the other, in the order they came, each in an
