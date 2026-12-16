@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.33 (2026-12-16)
+
+NATS reconnect loop subscribes again on a connection another path opened (pubsub-2)
+
 ## 2.0.32 (2026-12-10)
 
 Pub/Sub: cancel subscriber sockets and late opens on shutdown

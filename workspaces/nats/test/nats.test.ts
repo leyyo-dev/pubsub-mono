@@ -195,5 +195,45 @@ describe.skipIf(servers === undefined)('nats', () => {
         await pubsub.close();
       }
     }, 30_000);
+
+    test('[pubsub-t233] a connection opened by another path while the loop retries still gets its subscribers (pubsub-2)', async () => {
+      const prefix = `o${String(process.pid)}x${String(Date.now())}`;
+      const pubsub = PubsubNats.create(prefix)
+        .configure({ servers: (servers ?? '').split(';'), channelPrefix: prefix })
+        .attach();
+      await pubsub.connect();
+      const first = pubsub.native;
+      const driver = pubsub as unknown as { open(): Promise<void> };
+      const open = driver.open.bind(driver);
+      // The loop's open fails, but the connection is open by then: as when the probe of the core
+      // opened it in the meantime.
+      const opening = vi.spyOn(driver, 'open').mockImplementationOnce(async () => {
+        await open();
+        throw new Error('opened by another path');
+      });
+      const got: unknown[] = [];
+      const sub = await pubsub.subscribe({
+        channels: 'orders.order-placed',
+        handler: (m) => {
+          got.push(m.data);
+          return Promise.resolve();
+        },
+      });
+      try {
+        await first.close();
+        await vi.waitFor(
+          async () => {
+            await pubsub.publish('orders.order-placed', { data: 1 });
+            assert.ok(got.length > 0);
+          },
+          { timeout: 10_000, interval: 200 },
+        );
+        assert.equal(opening.mock.calls.length > 1, true);
+      } finally {
+        opening.mockRestore();
+        await sub.stop();
+        await pubsub.close();
+      }
+    }, 30_000);
   });
 });

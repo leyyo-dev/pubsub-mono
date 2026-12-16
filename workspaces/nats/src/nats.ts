@@ -282,7 +282,10 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
 
   /**
    * The connection closed for good without `disconnect`: reports it down, opens a new one with a
-   * growing wait, and subscribes every running listener on it again.
+   * growing wait, and subscribes every running listener on it again. The loop ends only once the
+   * listeners are subscribed (or at `disconnect`), not when the connection is open: another path
+   * (the probe of the core) may open it meanwhile, without the listeners; the loop then subscribes
+   * them on that connection without waiting.
    */
   private _lost(connection: NatsConnection, cause: unknown): void {
     if (this._connection !== connection) {
@@ -298,10 +301,12 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     const signal = this._closing.signal;
     const isClosing = (): boolean => signal.aborted;
     void (async () => {
-      for (let failures = 1; !isClosing() && !this.isConnected; failures++) {
-        await retryTool.wait(retryTool.delayOf(RECONNECT_RETRY, failures), signal);
-        if (isClosing()) {
-          return;
+      for (let failures = 1; !isClosing(); failures++) {
+        if (!this.isConnected) {
+          await retryTool.wait(retryTool.delayOf(RECONNECT_RETRY, failures), signal);
+          if (isClosing()) {
+            return;
+          }
         }
         let current: NatsConnection | undefined;
         try {
@@ -321,6 +326,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
           this._restoring = undefined;
           connections.find('pubsub', this.name)?.report();
           log.info('the connection is open again', { pubsub: this.name });
+          return;
         } catch (e) {
           if (current !== undefined && this._connection === current) {
             // A socket with incomplete subscriptions is not a successful reconnect.
