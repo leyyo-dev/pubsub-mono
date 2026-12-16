@@ -3,6 +3,12 @@
     "process": "One client for the process",
     "request": "One client per request"
   },
+  "leyyo.pubsub.SubscriberStatus": {
+    "running": "Running",
+    "starting": "Starting",
+    "paused": "Paused",
+    "down": "Down"
+  },
   "leyyo.pubsub.error": {
     "PubsubAuthenticationError": "Pub/sub {{connection}} refused the credentials or a grant ({{op}})",
     "PubsubMessageTooLargeError": "A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{connection}}",

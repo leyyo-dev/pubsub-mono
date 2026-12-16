@@ -14,6 +14,7 @@ export {
   type PubsubConnectionScope,
 } from './pubsub-connection-scope.ts';
 export { PubsubHost } from './host.ts';
+export { SubscriberStatusItems, type SubscriberStatus } from './subscriber-status.ts';
 export { pubsubMetrics, type PubsubMetrics, type ReceiveResult } from './metrics.ts';
 export { pubsubs, type PubsubPool } from './pool.ts';
 export {
@@ -29,6 +30,7 @@ export {
   type PublishInput,
   type PubsubMessage,
   type PubsubOptions,
+  type PubsubSubscriberState,
   type SubscribeOptions,
   type Subscription,
   type WireListener,

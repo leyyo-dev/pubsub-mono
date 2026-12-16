@@ -309,7 +309,8 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
       await stop().catch(() => undefined);
       throw e;
     }
-    return { stop };
+    // A broken listening client is taken again in the background, which LISTENs on every channel.
+    return { stop, isRunning: () => this._hasClient() };
   }
 
   /**

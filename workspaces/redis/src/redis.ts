@@ -308,7 +308,12 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
       });
       throw error;
     }
-    return { stop };
+    return {
+      stop,
+      // The client subscribes again by itself once it reconnects; a new subscriber client (the
+      // connection opened again) never had these subscriptions.
+      isRunning: () => subscriber.isReady && this._connected?.subscriber === subscriber,
+    };
   }
 
   /** Logs the errors of a client instead of letting them crash the process. */

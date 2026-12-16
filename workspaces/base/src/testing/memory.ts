@@ -35,6 +35,8 @@ export class PubsubMemory extends PubsubBase<MemoryChannels> {
 
   private readonly _channels: MemoryChannels = new Map();
   private readonly _listeners = new Set<WireListenOptions>();
+  /** The listeners `$testEnd` ended: they take nothing and tell they no longer run. */
+  private readonly _ended = new WeakSet<WireListenOptions>();
   private _isConnected = false;
 
   /** The setup of a memory pub/sub. */
@@ -79,6 +81,20 @@ export class PubsubMemory extends PubsubBase<MemoryChannels> {
     return this._isConnected;
   }
 
+  /**
+   * Only for tests: ends the listeners of a channel or pattern as if their subscriptions were lost
+   * and never restored, so they take no more messages and tell they are no longer running
+   * (`WireListener.isRunning`).
+   */
+  $testEnd(channel: string): void {
+    for (const listener of [...this._listeners]) {
+      if (listener.channels.includes(channel) || listener.patterns.includes(channel)) {
+        this._listeners.delete(listener);
+        this._ended.add(listener);
+      }
+    }
+  }
+
   /** Opens the connection. */
   protected open(): Promise<void> {
     this._isConnected = true;
@@ -114,6 +130,7 @@ export class PubsubMemory extends PubsubBase<MemoryChannels> {
   protected listen(options: WireListenOptions): Promise<WireListener> {
     this._listeners.add(options);
     return Promise.resolve({
+      isRunning: () => !this._ended.has(options),
       stop: () => {
         this._listeners.delete(options);
         return Promise.resolve();

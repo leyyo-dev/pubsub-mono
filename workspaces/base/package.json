@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub",
-  "version": "2.0.66",
+  "version": "2.0.67",
   "description": "The pub/sub base of the Leyyo platform for Node.js: named connections, channels and patterns, at-most-once delivery to every subscriber, and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -54,6 +54,7 @@
     "test:fix": "vitest run --update",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "bench": "vitest bench --run",
     "check": "npm run x:type && npm run lint && npm run format && npm run test",
     "fix": "npm run format:fix && npm run lint:fix",
     "clean": "rimraf dist",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-16)
+
+Report subscribers at the health check and add the relay bench
+
 ## 2.0.34 (2026-12-16)
 
 Errors about a connection carry connection, driver and op (dsr.10.4)

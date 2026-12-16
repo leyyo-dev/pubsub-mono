@@ -358,6 +358,8 @@ messages, the work belongs on a broker.
 
 **pubsub-e149** pubsub-t78, pubsub-t79, pubsub-t80
 
+**pubsub-e237** pubsub-t234, pubsub-t235, pubsub-t236 — the check also tells whether the subscribers of the pod still take messages; one whose subscriptions were lost and not restored, or whose resume failed, turns the service DEGRADED, a paused one does not
+
 ## Channel policies and endpoint reports
 
 **Situation.** Over time nobody knows which services publish to `caches.entry-changed` and which
@@ -553,7 +555,7 @@ worker.
 
 - A class moves into a worker without changing how it publishes.
 - One connection per pod, whatever runs in its workers.
-- About 30 µs a call, against the tens of milliseconds a worker costs anyway.
+- About 27 to 30 µs a call (`bench/relay.bench.ts` of the base), against the tens of milliseconds a worker costs anyway.
 
 **pubsub-u185** pubsub-t184
 

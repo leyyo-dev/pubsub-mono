@@ -187,6 +187,36 @@ export function pubsubSuite(_file: number, create: PubsubSuiteFactory, waitMs = 
     });
   });
 
+  describe(`subscribers of the pod`, () => {
+    test(`[pubsub-t236] a subscriber is listed running, with the message in hand, and is gone after its stop`, async () => {
+      const name = channel('report-held');
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let begun = 0;
+      const sub = await pubsub.subscribe<number>({
+        channels: name,
+        handler: async () => {
+          begun++;
+          await held;
+        },
+      });
+      const mine = (): readonly { channels: readonly string[] }[] =>
+        pubsub.subscribers().filter((s) => s.channels.includes(name));
+      try {
+        testMatch.same(mine(), [{ channels: [name], status: 'running', handling: 0 }]);
+        await pubsub.publish(name, { data: 1 });
+        await testTool.until(() => begun === 1, { timeoutMs: waitMs, intervalMs: 20 });
+        testMatch.same(mine(), [{ channels: [name], status: 'running', handling: 1 }]);
+      } finally {
+        release();
+        await sub.stop();
+      }
+      assert.equal(mine().length, 0);
+    });
+  });
+
   describe(`at most once`, () => {
     test(`[pubsub-t24] a failing handler drops its message and gets the next one`, async () => {
       const name = channel('order-failed');

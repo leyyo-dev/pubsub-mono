@@ -71,7 +71,13 @@ describe('subscribers of an optional connection that comes back', () => {
       await events.publish('prices.price-changed', { data: 7 });
       await events.drain();
       testMatch.same(got, [7]);
-      assert.equal(await check.check(new AbortController().signal), undefined);
+      // Mounted: nothing waits, the subscriber runs.
+      testMatch.same(await check.check(new AbortController().signal), {
+        status: 'UP',
+        details: {
+          subscribers: [{ channels: ['prices.price-changed'], status: 'running', handling: 0 }],
+        },
+      });
     } finally {
       await host.close();
     }

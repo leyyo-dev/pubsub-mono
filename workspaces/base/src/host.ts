@@ -28,7 +28,9 @@ const DEFAULT_SHUTDOWN_MS = 10_000;
  * Puts the pub/sub connections into the lifecycle: a connection with a subscriber (or an eager one)
  * opens at bootstrap, any other on its first publish; all close at shutdown.
  * Every connection gets a non-critical health check, `pubsub-<name>`, through `healthChecks` of
- * `@leyyo/core`, and `pubsubMetrics` measures the messages; both reach the endpoints once the
+ * `@leyyo/core`: the server answers its ping and every subscriber of the pod takes messages (a
+ * down one makes the check `DOWN`, so the service `DEGRADED`), with the subscribers in its
+ * details, and `pubsubMetrics` measures the messages; both reach the endpoints once the
  * application plugs a health and metrics package into the core. Joins the application when the
  * package is imported; never call it yourself.
  */
@@ -155,7 +157,7 @@ export class PubsubHost {
           idleDetails: () => this._heldOf(connection.name),
           check: async () => {
             await connection.ping();
-            return this._subscribersOf(connection.name);
+            return this._subscribersOf(connection);
           },
         });
       }
@@ -180,21 +182,28 @@ export class PubsubHost {
   }
 
   /**
-   * The subscribers of a connection for its check: `DOWN` while one still waits for it
-   * (`waiting`: it takes nothing though the connection answers), with the held and waiting ones in
-   * the details; nothing (`UP`) without either.
+   * The subscribers of a connection for its check: `DOWN` when one is down (it should take
+   * messages and does not) or one still waits for the connection (`waiting`: it takes nothing
+   * though the connection answers), with every subscriber, the held ones (waiting for
+   * `subscribers.start`, never down) and the waiting ones in the details; nothing (`UP`) when the
+   * pod has none of them.
    */
   private _subscribersOf(
-    connection: string,
+    pubsub: PubsubBase,
   ): { status: 'UP' | 'DOWN'; details: Record<string, unknown> } | undefined {
-    const held = this._heldOf(connection);
-    const waiting = subscribers.waiting(connection);
-    if (held === undefined && waiting.length === 0) {
+    const running = pubsub.subscribers();
+    const held = this._heldOf(pubsub.name);
+    const waiting = subscribers.waiting(pubsub.name);
+    if (running.length === 0 && held === undefined && waiting.length === 0) {
       return undefined;
     }
     return {
-      status: waiting.length > 0 ? 'DOWN' : 'UP',
-      details: { ...held, ...(waiting.length === 0 ? {} : { waiting }) },
+      status: running.some((r) => r.status === 'down') || waiting.length > 0 ? 'DOWN' : 'UP',
+      details: {
+        ...(running.length === 0 ? {} : { subscribers: running }),
+        ...held,
+        ...(waiting.length === 0 ? {} : { waiting }),
+      },
     };
   }
 

@@ -2,6 +2,7 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
   logger,
+  messagingCommandTool,
   messagingHookTool,
   messagingPolicyTool,
   sourceHooks,
@@ -346,6 +347,48 @@ describe('pause and resume while subscribers start', () => {
     }
     await pubsub.close();
     assert.equal(pubsub.running, 0);
+  });
+});
+
+describe('the subscribers of the pod while paused', () => {
+  test('[pubsub-t235] a subscriber is starting, then running; paused by the hub it is not down; a failed resume is down until it listens', async () => {
+    const pubsub = RefusingPubsub.refusing('states').configure({}).attach();
+    await pubsub.connect();
+    const status = (): string[] => pubsub.subscribers().map((s) => s.status);
+    let open: () => void = () => undefined;
+    pubsub.listenGate = new Promise((resolve) => {
+      open = resolve;
+    });
+    const subscribing = pubsub.subscribe({
+      channels: 'orders.order-created',
+      handler: () => Promise.resolve(),
+    });
+    await testTool.settle(5);
+    testMatch.same(pubsub.subscribers(), [
+      { channels: ['orders.order-created'], status: 'starting', handling: 0 },
+    ]);
+    open();
+    await subscribing;
+    pubsub.listenGate = undefined;
+    testMatch.same(status(), ['running']);
+    // Through the hub's tool, which keeps the pause: a pause holds it.
+    await messagingCommandTool.$leyyo.pause('pubsub', { source: 'states' });
+    testMatch.same(status(), ['paused']);
+    // The resume and the first try in the background fail.
+    pubsub.failListens = 2;
+    vi.useFakeTimers();
+    try {
+      await messagingCommandTool.$leyyo.resume('pubsub', { source: 'states' });
+      // Paused with no pause holding it: it should take messages and does not.
+      testMatch.same(status(), ['down']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      testMatch.same(status(), ['running']);
+    } finally {
+      vi.useRealTimers();
+    }
+    await pubsub.close();
+    testMatch.same(status(), []);
+    messagingCommandTool.$testReset();
   });
 });
 

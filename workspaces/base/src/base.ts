@@ -40,6 +40,7 @@ import { pubsubHooks, type PubsubHook } from './hooks.ts';
 import { type IterateOptions, type PubsubIterator, PubsubIteratorImpl } from './iterator.ts';
 import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
 import { pubsubRelay } from './relay.ts';
+import type { SubscriberStatus } from './subscriber-status.ts';
 
 /** The options every pub/sub driver's options extend. */
 export interface PubsubOptions {
@@ -194,7 +195,11 @@ export interface PubsubBaseLeyyo<O> {
 export interface PublishInput<D = unknown> {
   /** The payload; sent as JSON. */
   readonly data: D;
-  /** The version of the payload's shape; 1 by default. Channels never carry a version. */
+  /**
+   * The version of the payload's shape; 1 by default. A breaking change raises it on the same
+   * channel; only one that subscribers cannot read side by side moves to a channel ending in `v2`,
+   * `v3`, ... (`nam.9.2`).
+   */
   readonly dataVersion?: number;
   /** Own headers; the names of `RESERVED_HEADERS` are written by the connection. */
   readonly headers?: Readonly<Record<string, string>>;
@@ -287,6 +292,22 @@ export interface WireListenOptions {
 /** A listener of the driver. */
 export interface WireListener {
   stop(): Promise<void>;
+  /**
+   * Whether the listener still takes messages: `false` while its subscriptions on the server are
+   * lost and the driver has not restored them (the connection or the listening client broke), or
+   * once it ended by itself. Read at every health check, so it reads state only. Left out by a
+   * driver whose listeners never stop taking messages on their own.
+   */
+  isRunning?(): boolean;
+}
+
+/** How a subscriber of the pod is doing: an entry of `PubsubBase.subscribers()`. */
+export interface PubsubSubscriberState {
+  /** Its channels and patterns, as given. */
+  readonly channels: readonly string[];
+  readonly status: SubscriberStatus;
+  /** The messages its handler runs now: 0 or 1, as it handles them one after the other. */
+  readonly handling: number;
 }
 
 /**
@@ -381,6 +402,10 @@ interface Running {
   readonly start: () => Promise<WireListener>;
   /** Whether a command of the hub paused it. */
   isPaused: boolean;
+  /** Whether a start of its listener is under way (at subscribe or on a resume). */
+  isStarting: boolean;
+  /** Its channels and patterns, as given. */
+  readonly channels: readonly string[];
   /** The message its chain waits for now, while its handler runs within the time limit. */
   turn: Turn | undefined;
   /** Ends the tries in the background after a resume that failed (`_retryResume`). */
@@ -934,6 +959,34 @@ export abstract class PubsubBase<
   }
 
   /**
+   * The subscribers of this pod on the connection and how they are doing, for its health check
+   * (iterators included). A subscriber is alive while it takes messages,
+   * whether or not its handler runs; one paused by the hub is not down. Pub/sub keeps no backlog,
+   * so there is nothing waiting to read.
+   */
+  subscribers(): readonly PubsubSubscriberState[] {
+    return [...this._running].map((running) => ({
+      channels: running.channels,
+      status: this._statusOf(running),
+      handling: running.turn === undefined ? 0 : 1,
+    }));
+  }
+
+  /** How a subscriber is doing (`subscribers`). */
+  private _statusOf(running: Running): SubscriberStatus {
+    if (running.isStarting) {
+      return 'starting';
+    }
+    if (running.isPaused) {
+      // Paused with no pause holding it: its resume failed and is tried again in the background.
+      return this._pauseOf(running) === undefined ? 'down' : 'paused';
+    }
+    return running.listener === undefined || running.listener.isRunning?.() === false
+      ? 'down'
+      : 'running';
+  }
+
+  /**
    * Waits until every subscriber handled the messages it received so far. Called from a handler,
    * it does not wait for that handler's own subscriber (that would wait for itself).
    */
@@ -1325,6 +1378,8 @@ export abstract class PubsubBase<
       mode,
       accept,
       isPaused: false,
+      isStarting: false,
+      channels: given,
       turn: undefined,
       onEnd,
       stopping: new AbortController(),
@@ -1365,11 +1420,14 @@ export abstract class PubsubBase<
     const held = this._pauseOf(running);
     if (held === undefined) {
       let listener: WireListener;
+      running.isStarting = true;
       try {
         listener = await running.start();
       } catch (e) {
         this._running.delete(running);
         throw e;
+      } finally {
+        running.isStarting = false;
       }
       if (this._isWanted(running) && running.listener === undefined) {
         running.listener = listener;
@@ -1458,6 +1516,7 @@ export abstract class PubsubBase<
     }
     running.isPaused = false;
     let listener: WireListener;
+    running.isStarting = true;
     try {
       listener = await running.start();
     } catch (e) {
@@ -1465,6 +1524,8 @@ export abstract class PubsubBase<
       return (
         e ?? new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'resume' })
       );
+    } finally {
+      running.isStarting = false;
     }
     // Stopped or paused again meanwhile: the subscription, the connection or a pause came first.
     if (!this._isWanted(running) || running.listener !== undefined) {

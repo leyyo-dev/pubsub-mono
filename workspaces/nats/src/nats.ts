@@ -51,6 +51,8 @@ const log = logger.named('leyyo.pubsub.PubsubNats');
 interface Listening {
   readonly options: WireListenOptions;
   subscriptions: NatsSubscription[];
+  /** The connection its subscriptions are on. */
+  connection: NatsConnection;
 }
 
 /**
@@ -323,6 +325,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
           this._restoring = current;
           for (const listening of this._listening) {
             listening.subscriptions = this._subscribe(current, listening.options);
+            listening.connection = current;
           }
           await current.flush();
           if (isClosing() || this._connection !== current) {
@@ -420,7 +423,11 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
       options.signal === undefined ? lifetime : AbortSignal.any([options.signal, lifetime]);
     signal.throwIfAborted();
     const connection = this._ready();
-    const listening: Listening = { options, subscriptions: this._subscribe(connection, options) };
+    const listening: Listening = {
+      options,
+      subscriptions: this._subscribe(connection, options),
+      connection,
+    };
     this._listening.add(listening);
     // The server knows the subscriptions once the client's buffer is flushed.
     const cancelled = Promise.withResolvers<never>();
@@ -446,6 +453,17 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
         this._listening.delete(listening);
         this._unsubscribe(listening);
         return Promise.resolve();
+      },
+      // The client keeps the subscriptions across its own reconnects; a connection closed for
+      // good loses them until `_lost` subscribes them on the next one and flushes it.
+      isRunning: () => {
+        const current = this._connection;
+        return (
+          current !== undefined &&
+          listening.connection === current &&
+          this._restoring !== current &&
+          !current.isClosed()
+        );
       },
     };
   }

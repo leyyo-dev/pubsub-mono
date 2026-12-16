@@ -394,6 +394,18 @@ of traffic; a required one (the default) is opened by its check, so a server tha
 only its state. A host probes a connection known to be down with `ping` while its client is
 connected, else with `connect`.
 
+Past the ping the check looks at the subscribers of the pod (`pubsub.subscribers()`, iterators
+included) and lists them in its details: `channels`, `status` and `handling` (1 while its handler
+runs a message). A subscriber is alive while it takes messages, whether or not its handler runs.
+`status` is `running`, `starting`, `paused` (held by a pause of the hub, not a failure) or
+`down`: its subscriptions were lost and the driver has not restored them yet (Redis: the
+subscriber client is not ready; NATS: the connection closed for good and the subscriptions are
+not on the next one yet; PostgreSQL: the listening client broke and no other listens yet), or a
+resume failed and is tried again in the background. A `down` subscriber makes the check `DOWN`;
+the check is not critical, so the service turns `DEGRADED` and keeps its traffic. Pub/sub keeps
+no backlog, so nothing waiting is read. A pod without subscribers reports the ping alone
+(pubsub-t234, pubsub-t235, pubsub-t236).
+
 | Metric                            | Labels                            |
 | --------------------------------- | --------------------------------- |
 | `pubsub_messages_published_total` | `connection`, `channel`           |
@@ -486,6 +498,9 @@ export class StockReport {
   runs in a span `relay leyyo.pubsub.publish` of the worker's trace, so its `traceparent`
   continues it (`@leyyo/core` 2.0.248 or later). The headers, the metrics and the channel policy are the main
   thread's, as for its own publishes.
+- A relayed publish takes about 27 µs awaited one by one and about 30 µs each when many go at
+  once, against about 1.5 µs on the main thread (memory pub/sub, 5000 a round; `bench/relay.bench.ts`, `npm run bench`; Apple M3 Max, Node.js 26.12.1, 2026-12-16;
+  the worker's start taken off).
 - The data crosses as the JSON the connection would send. The publishes of one worker leave in
   the order it made them, also when it starts them at once without awaiting each (pubsub-t231).
 - The worker's publish waits for the main thread and fails with its error, revived as its class

@@ -329,3 +329,48 @@ describe('the time limit of a call', () => {
     }
   });
 });
+
+describe('the subscribers in the health check', () => {
+  test('[pubsub-t234] the check lists the subscribers; one whose subscriptions were lost makes it DOWN', async () => {
+    config.load({ sources: [testTool.source()] });
+    const infra = testTool.infra();
+    // `events`: the subscriber of an earlier test stays bound to it.
+    const pubsub = PubsubMemory.create('events').configure({}).attach();
+    const host = new PubsubHost();
+    await host.connect();
+    try {
+      const sub = await pubsub.subscribe({
+        channels: 'stocks.stock-counted',
+        handler: () => Promise.resolve(),
+      });
+      const check = infra.checks.get('pubsub-events');
+      assert.equal(check?.critical, false);
+      // The subscribers of the tests before run on this connection too; this one is looked at.
+      const read = async (): Promise<{ status: string; mine: unknown[] }> => {
+        const result = (await check.check(new AbortController().signal)) as {
+          status: string;
+          details: { subscribers: { channels: string[] }[] };
+        };
+        return {
+          status: result.status,
+          mine: result.details.subscribers.filter((s) =>
+            s.channels.includes('stocks.stock-counted'),
+          ),
+        };
+      };
+      testMatch.same(await read(), {
+        status: 'UP',
+        mine: [{ channels: ['stocks.stock-counted'], status: 'running', handling: 0 }],
+      });
+      pubsub.$testEnd('stocks.stock-counted');
+      testMatch.same(await read(), {
+        status: 'DOWN',
+        mine: [{ channels: ['stocks.stock-counted'], status: 'down', handling: 0 }],
+      });
+      await sub.stop();
+      testMatch.like(await read(), { status: 'UP', mine: [] });
+    } finally {
+      await host.close();
+    }
+  });
+});

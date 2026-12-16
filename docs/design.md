@@ -84,8 +84,9 @@ errors. The READMEs keep the reference of each package; this file gathers the re
 
 ## 4. Channels and delivery
 
-- Channels follow the topic names of `nam.9`: `<domain>.<event-name>`, kebab-case, no version
-  (`dataVersion` travels in a header). A pattern's `*` stands for one segment; a driver whose system
+- Channels follow the topic names of `nam.9`: `<domain>.<event-name>`, kebab-case;
+  `dataVersion` travels in a header, and only a breaking change that subscribers cannot read side
+  by side moves to a channel ending in `v2`, `v3`, ... (`nam.9.2`). A pattern's `*` stands for one segment; a driver whose system
   matches wider (Redis's `*` matches dots too) leaves the rest to the base.
 - `channelPrefix` writes a first segment on the wire only, so several environments can share one
   server; handlers never see it.
@@ -232,7 +233,7 @@ errors. The READMEs keep the reference of each package; this file gathers the re
     connection of the same name through `isolated.relay` (`leyyo.pubsub.publish`), and `PubsubHost`
     opens nothing there, so the worker publishes as it would on the main thread. A connection of its
     own in the worker would cost its start on every run, add a client to the server per worker
-    alive, and make a second copy of the headers, metrics and policies; the relay costs about 30 µs
+    alive, and make a second copy of the headers, metrics and policies; the relay costs about 27 to 30 µs (`bench/relay.bench.ts` of the base, 2026-12-16)
     a publish against the tens of milliseconds a worker costs anyway. The data crosses as the JSON
     the connection would send, not as a structured clone, which would drop the methods of a class (a
     `toJSON`). The calls are made on the main thread in the order of the worker, in the context of
