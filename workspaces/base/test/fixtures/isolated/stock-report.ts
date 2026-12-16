@@ -1,4 +1,5 @@
-import { asl, Fqn, Isolated } from '@leyyo/core';
+import { asl, Fqn, Isolated, tracing } from '@leyyo/core';
+import { FakeTracer } from '../fake-tracer.ts';
 import { Emit, emitted, Publisher, type EmitOptions } from '@leyyo/pubsub';
 
 /** A publisher the isolated class publishes with. */
@@ -19,6 +20,22 @@ export class StockReport {
   async publish(sku: string): Promise<string> {
     await new StockPublisher().changed({ sku });
     return asl.correlationId ?? '';
+  }
+
+  /** Starts `count` publishes at once, without awaiting one before the next. */
+  async publishAtOnce(count: number): Promise<void> {
+    const publisher = new StockPublisher();
+    await Promise.all(
+      Array.from({ length: count }, (_, index) => publisher.changed({ sku: `s-${String(index)}` })),
+    );
+  }
+
+  /** Publishes in a span of a trace of its own, as `@leyyo/app-otel` would in the worker. */
+  async publishTraced(traceId: string): Promise<void> {
+    const tracer = new FakeTracer(traceId);
+    tracing.use(tracer);
+    const span = tracer.start('report', 'internal', undefined);
+    await span.within(() => new StockPublisher().changed({ sku: 's-t' }));
   }
 
   /** Publishes with a header only the connection writes; the main thread refuses it. */

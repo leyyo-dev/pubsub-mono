@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.63 (2026-12-16)
+
+Test the relay's order and trace in a worker (broker-356)
+
 ## 2.0.62 (2026-12-11)
 
 pubsub: unique suite prefixes, bounded fields

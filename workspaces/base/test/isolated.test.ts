@@ -6,6 +6,7 @@ import {
   DeveloperError,
   isolated,
   testResets,
+  tracing,
   type IsolatedRunOptions,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -13,6 +14,7 @@ import { PubsubHost, pubsubs, subscribers, type PubsubMessage } from '@leyyo/pub
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 import type { ChatReport } from './fixtures/isolated/chat-report.ts';
 import type { StockReport } from './fixtures/isolated/stock-report.ts';
+import { FakeTracer } from './fixtures/fake-tracer.ts';
 
 afterEach(async () => {
   await subscribers.stop();
@@ -43,6 +45,50 @@ const rejectionOf = (promise: Promise<unknown>): Promise<unknown> =>
   );
 
 describe('isolated workers', { timeout: 30_000 }, () => {
+  /** A memory connection the workers publish through, and the messages it delivered. */
+  async function served(): Promise<{ received: PubsubMessage[]; close: () => Promise<void> }> {
+    const pubsub = PubsubMemory.create().configure({}).attach();
+    await pubsub.connect();
+    const host = new PubsubHost();
+    await host.connect();
+    const received: PubsubMessage[] = [];
+    const subscription = await pubsub.subscribe({
+      channels: 'stock.level-changed',
+      handler: (message) => {
+        received.push(message);
+        return Promise.resolve();
+      },
+    });
+    return {
+      received,
+      close: async () => {
+        await subscription.stop();
+        await host.close();
+      },
+    };
+  }
+
+  test('[pubsub-t231] the publishes a worker starts at once leave the main thread in the order it made them', async () => {
+    const { received, close } = await served();
+    await report.run('publishAtOnce', [20], OPTIONS);
+    await testTool.until(() => received.length === 20);
+    assert.deepEqual(
+      received.map((m) => (m.data as { sku: string }).sku),
+      Array.from({ length: 20 }, (_, index) => `s-${String(index)}`),
+    );
+    await close();
+  });
+
+  test('[pubsub-t232] the trace of the worker reaches the publish of the main thread (traceparent)', async () => {
+    tracing.use(new FakeTracer());
+    const { received, close } = await served();
+    const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+    await report.run('publishTraced', [traceId], OPTIONS);
+    await testTool.until(() => received.length === 1);
+    assert.match(String(received[0]?.headers['traceparent']), new RegExp(`^00-${traceId}-`));
+    await close();
+  });
+
   test('[pubsub-t184] a publish in an isolated worker goes out on the main thread connection with the call context; its error comes back', async () => {
     const pubsub = PubsubMemory.create().configure({}).attach();
     await pubsub.connect();

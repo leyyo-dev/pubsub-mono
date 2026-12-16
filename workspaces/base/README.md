@@ -475,10 +475,12 @@ export class StockReport {
   connection. The main thread publishes on the connection the publisher names (`main` without
   one); `PubsubHost` registers that side at bootstrap and removes it at shutdown.
 - It publishes in the context of the worker's call: the message carries the worker's correlation
-  id, trace and propagated fields. The headers, the metrics and the channel policy are the main
+  id, trace and propagated fields (pubsub-t184, pubsub-t232): with a tracer the relayed publish
+  runs in a span `relay leyyo.pubsub.publish` of the worker's trace, so its `traceparent`
+  continues it (`@leyyo/core` 2.0.248 or later). The headers, the metrics and the channel policy are the main
   thread's, as for its own publishes.
 - The data crosses as the JSON the connection would send. The publishes of one worker leave in
-  the order it made them.
+  the order it made them, also when it starts them at once without awaiting each (pubsub-t231).
 - The worker's publish waits for the main thread and fails with its error, revived as its class
   (a reserved header is `leyyo.pubsub.reserved-header`, as on the main thread). Its stack ends
   with `at <isolated main thread> (relay leyyo.pubsub.publish)`.
