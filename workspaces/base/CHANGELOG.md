@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.64 (2026-12-16)
+
+Host starts its connections with connections.startAll (llm-12)
+
 ## 2.0.63 (2026-12-16)
 
 Test the relay's order and trace in a worker (broker-356)

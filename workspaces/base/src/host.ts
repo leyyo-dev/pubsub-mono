@@ -83,7 +83,7 @@ export class PubsubHost {
     if (!tasks.isTask) {
       subscribers.prepare({ container });
     }
-    await Promise.all(specs.map((s) => connections.start(s)));
+    await connections.startAll(specs);
     this._registerChecks();
     publishers.declare(container);
   }
