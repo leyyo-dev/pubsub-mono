@@ -119,7 +119,8 @@ export class PubsubHost {
       log.warn('pubsub subscribers did not stop in time', { timeoutMs: phaseMs });
     }
     await Promise.all(
-      pubsubs.list().map(async (connection) => {
+      // A close builds nothing: a setup left without .attach() was never started.
+      pubsubs.$leyyo.attached().map(async (connection) => {
         const fields = { area: 'pubsub', connection: connection.name };
         const disconnecting = closing.quietly(() => connection.close(phaseMs), fields);
         if (await timeLimits.outlasts(disconnecting, phaseMs)) {

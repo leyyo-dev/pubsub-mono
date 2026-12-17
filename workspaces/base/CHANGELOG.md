@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.71 (2026-12-18)
+
+Move the pool onto core's dataSourcePools (common-1980)
+
 ## 2.0.70 (2026-12-17)
 
 Push delivery through subscribers.useMode and deliver (pubsub-186)
