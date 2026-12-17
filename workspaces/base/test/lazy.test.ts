@@ -5,17 +5,12 @@ import {
   ConfigLoadError,
   config,
   connections,
-  type ConnectionDirection,
   Field,
   type HookSet,
-  Input,
-  logger,
-  Output,
   testResets,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
-  OnChannel,
   type PubsubHook,
   PubsubHost,
   type PubsubOptions,
@@ -23,7 +18,6 @@ import {
   type PubsubSettings,
   PubsubSetup,
   PubsubUnavailableError,
-  Subscriber,
   subscribers,
 } from '@leyyo/pubsub';
 import { PubsubMemory, type PubsubMemoryOptions } from '@leyyo/pubsub/testing';
@@ -43,9 +37,6 @@ async function reset(): Promise<void> {
   config.$testReset();
   await testResets.$testRun();
 }
-
-/** What the subscribers of this file got. */
-const got: string[] = [];
 
 @Config('pubsub.test.LazyMemoryConfig', { prefix: 'PUBSUB_LAZY_MEMORY', onDemand: true })
 class LazyMemoryConfig implements PubsubOptions {
@@ -72,83 +63,31 @@ class LazyMemory extends PubsubMemory {
   }
 }
 
-/** A memory pub/sub of a driver that only publishes. */
-class SendOnlyMemory extends PubsubMemory {
-  static override direction: ConnectionDirection = 'outbound';
-
-  static createSendOnly(name?: string): PubsubSetup<SendOnlyMemory, PubsubMemoryOptions> {
-    return new PubsubSetup<SendOnlyMemory, PubsubMemoryOptions>(
-      name,
-      (settings, n, _library, hooks) => new SendOnlyMemory(n, settings, hooks),
-      undefined,
-    );
-  }
-
-  protected constructor(
-    name: string,
-    settings: PubsubSettings<PubsubMemoryOptions, PubsubMemoryOptions>,
-    hooks?: HookSet<PubsubHook>,
-  ) {
-    super(name, settings, hooks);
-  }
-}
-
 describe('connections opened on their first use', () => {
-  test('[pubsub-t165] a wrong config still stops the start of a connection that would open later; a subscriber on a driver that only publishes is a developer error at start', async () => {
+  test('[pubsub-t165] a wrong config still stops the start of a connection that would open later', async () => {
     config.load({ sources: [testTool.source({ PUBSUB_LAZY_MEMORY_MAX_PENDING: 'many' })] });
     const lazy = LazyMemory.createLazy().configure(LazyMemoryConfig).attach();
     await assert.rejects(new PubsubHost().connect(), ConfigLoadError);
     assert.equal(lazy.isConnected, false);
-    await reset();
-    config.load({ sources: [testTool.source()] });
-    @Subscriber({ pubsub: 'events' })
-    class AuditSubscriber {
-      @OnChannel('audits.entry-written')
-      @Input('string')
-      @Output('undefined')
-      written(data: string): Promise<void> {
-        got.push(data);
-        return Promise.resolve();
-      }
-    }
-    assert.equal(AuditSubscriber.name, 'AuditSubscriber');
-    const events = SendOnlyMemory.createSendOnly('events').configure({}).attach();
-    assert.equal(events.direction, 'outbound');
-    assert.equal(PubsubMemory.create('other').configure({}).attach().direction, 'mixed');
-    assert.equal(
-      await testTool.rejectionCodeOf(new PubsubHost().connect()),
-      'leyyo.core.connections.inbound-on-outbound',
-    );
-    assert.equal(events.isConnected, false);
   });
 
-  // After pubsub-t165: its subscriber stays in the registry, bound to the connection `events`.
-  test('[pubsub-t166] a connection with a subscriber opens at start, so does an eager one; PUBSUB_EAGER wins over the connection', async () => {
+  test('[pubsub-t166] an eager connection opens at start; PUBSUB_EAGER wins over the connection either way', async () => {
     config.load({ sources: [testTool.source()] });
-    const events = PubsubMemory.create('events').configure({}).attach();
     const eager = PubsubMemory.create('eager').configure({ eager: true }).attach();
     const lazy = PubsubMemory.create('lazy').configure({ eager: false }).attach();
     const host = new PubsubHost();
     await host.connect();
-    testMatch.same([events.isConnected, eager.isConnected, lazy.isConnected], [true, true, false]);
-    assert.equal(subscribers.list().length, 1);
-    assert.equal(connections.find('pubsub', 'events')?.hasInbound, true);
-    await events.publish('audits.entry-written', { data: 'first' });
-    await events.drain();
-    testMatch.same(got, ['first']);
+    testMatch.same([eager.isConnected, lazy.isConnected], [true, false]);
     await host.close();
     await reset();
     config.load({ sources: [testTool.source({ PUBSUB_EAGER: 'false' })] });
     const forced = PubsubMemory.create('eager').configure({ eager: true }).attach();
-    const area = PubsubMemory.create('events').configure({}).attach();
     const off = new PubsubHost();
     await off.connect();
-    // `events` has a subscriber, so it opens; `eager` gave way to PUBSUB_EAGER=false.
-    testMatch.same([area.isConnected, forced.isConnected], [true, false]);
+    assert.equal(forced.isConnected, false);
     await off.close();
     await reset();
     config.load({ sources: [testTool.source({ PUBSUB_EAGER: 'on' })] });
-    PubsubMemory.create('events').configure({}).attach();
     const every = PubsubMemory.create('lazy').configure({ eager: false }).attach();
     const on = new PubsubHost();
     await on.connect();
@@ -156,78 +95,10 @@ describe('connections opened on their first use', () => {
     await on.close();
   });
 
-  // After pubsub-t166: the subscriber of pubsub-t165 is still bound to the connection `events`.
-  test('[pubsub-t167] held-back subscribers do not start at start, are logged once and shown in the health check until subscribers.start; PUBSUB_LISTENERS=off wins', async () => {
-    config.load({ sources: [testTool.source()] });
-    const infra = testTool.infra();
-    const lines = logger.$testCapture();
-    const events = PubsubMemory.create('events')
-      .configure({ listeners: false, eager: false })
-      .optional()
-      .attach();
-    const host = new PubsubHost();
-    await host.connect();
-    try {
-      assert.equal(events.isConnected, false);
-      assert.equal(subscribers.list().length, 0);
-      testMatch.same(subscribers.held(), ['AuditSubscriber']);
-      testMatch.same(subscribers.held('other'), []);
-      const held = lines.filter((l) => l.message.startsWith('subscribers held back'));
-      assert.equal(held.length, 1);
-      const [line] = held;
-      assert.ok(line !== undefined);
-      assert.equal(line.level, 'info');
-      testMatch.like(line.fields, { pubsub: 'events', subscribers: ['AuditSubscriber'] });
-      const check = infra.checks.get('pubsub-events');
-      assert.ok(check !== undefined);
-      testMatch.same(await check.check(new AbortController().signal), {
-        status: 'UP',
-        details: { connection: 'idle', held: ['AuditSubscriber'] },
-      });
-      await subscribers.start('events');
-      assert.equal(events.isConnected, true);
-      assert.equal(subscribers.list().length, 1);
-      testMatch.same(subscribers.held(), []);
-      assert.equal(connections.find('pubsub', 'events')?.hasInbound, true);
-      await events.publish('audits.entry-written', { data: 'held' });
-      await events.drain();
-      testMatch.same(got.at(-1), 'held');
-    } finally {
-      await host.close();
-    }
-    await reset();
-    // PUBSUB_LISTENERS=off holds the subscribers of every connection back, over its own setting.
-    config.load({ sources: [testTool.source({ PUBSUB_LISTENERS: 'off' })] });
-    const area = testTool.infra();
-    const listening = PubsubMemory.create('events')
-      .configure({ listeners: true, eager: false })
-      .attach();
-    const offHost = new PubsubHost();
-    await offHost.connect();
-    try {
-      assert.equal(listening.isConnected, false);
-      testMatch.same(subscribers.held('events'), ['AuditSubscriber']);
-      // Opened by a publish, the connection is checked as usual; the held subscriber is in the details.
-      await listening.publish('audits.entry-written', { data: 'sent' });
-      const check = area.checks.get('pubsub-events');
-      assert.ok(check !== undefined);
-      testMatch.same(await check.check(new AbortController().signal), {
-        status: 'UP',
-        details: { held: ['AuditSubscriber'] },
-      });
-      await subscribers.start();
-      assert.equal(subscribers.list().length, 1);
-    } finally {
-      await offHost.close();
-    }
-  });
-
-  // After pubsub-t167: the subscriber of pubsub-t165 is still bound to the connection `events`.
   test('[pubsub-t171] an optional connection whose first open fails is marked down, fails at once and is opened again in the background', async () => {
     config.load({ sources: [testTool.source()] });
     vi.useFakeTimers();
     const audit = FlakyPubsub.flaky('audit').configure({ eager: false }).optional().attach();
-    PubsubMemory.create('events').configure({}).attach();
     const opens = vi.spyOn(audit, 'connect');
     const optionalHost = new PubsubHost();
     await optionalHost.connect();
@@ -261,7 +132,6 @@ describe('connections opened on their first use', () => {
   test('[pubsub-t172] a first ping opens a connection left for its first use, once for concurrent pings', async () => {
     config.load({ sources: [testTool.source()] });
     const main = RefusingPubsub.refusing().configure({ eager: false }).attach();
-    PubsubMemory.create('events').configure({}).attach();
     const host = new PubsubHost();
     await host.connect();
     try {
@@ -288,8 +158,6 @@ describe('connections opened on their first use', () => {
     config.load({ sources: [testTool.source()] });
     const memory = PubsubMemory.create('memory').configure({}).attach();
     const lazy = PubsubMemory.create('lazy').configure({ eager: false }).attach();
-    // The subscriber of pubsub-t165 is still bound to the connection `events`.
-    PubsubMemory.create('events').configure({}).attach();
     assert.equal(memory.$leyyo.isEager(), true);
     assert.equal(lazy.$leyyo.isEager(), false);
     const host = new PubsubHost();
@@ -313,7 +181,6 @@ describe('connections opened on their first use', () => {
   test('[pubsub-t174] the native store of a memory connection opened on its first use is a developer error again after the close', async () => {
     config.load({ sources: [testTool.source()] });
     const lazy = PubsubMemory.create('lazy').configure({ eager: false }).attach();
-    PubsubMemory.create('events').configure({}).attach();
     const host = new PubsubHost();
     await host.connect();
     try {
