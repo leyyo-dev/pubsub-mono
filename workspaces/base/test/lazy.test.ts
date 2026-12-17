@@ -94,50 +94,6 @@ class SendOnlyMemory extends PubsubMemory {
 }
 
 describe('connections opened on their first use', () => {
-  test('[pubsub-t164] a connection without subscribers stays closed at start, healthy while optional, and opens on its first publish, once for concurrent ones; a required one is opened by its check', async () => {
-    config.load({ sources: [testTool.source()] });
-    const infra = testTool.infra();
-    const main = RefusingPubsub.refusing().configure({ eager: false }).optional().attach();
-    const needed = PubsubMemory.create('needed').configure({ eager: false }).attach();
-    const host = new PubsubHost();
-    await host.connect();
-    try {
-      assert.equal(main.isConnected, false);
-      assert.equal(connections.find('pubsub', 'main')?.isIdle, true);
-      const check = infra.checks.get('pubsub-main');
-      assert.ok(check !== undefined);
-      testMatch.same(await check.check(new AbortController().signal), {
-        status: 'UP',
-        details: { connection: 'idle' },
-      });
-      let release = (): void => undefined;
-      main.openGate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const open = vi.spyOn(main, 'connect');
-      const sends = [1, 2, 3].map((i) => main.publish('orders.order-created', { data: i }));
-      release();
-      await Promise.all(sends);
-      assert.equal(main.isConnected, true);
-      // One open of the connection: `connect` is called by its first use only.
-      assert.equal(open.mock.calls.length, 1);
-      assert.equal(main.native.get('orders.order-created')?.length, 3);
-      assert.equal(connections.find('pubsub', 'main')?.isIdle, false);
-      await check.check(new AbortController().signal);
-      // A required connection left idle is opened by its check, so a server that is down reads
-      // DOWN before the first call.
-      assert.equal(needed.isConnected, false);
-      // A ping resolves with nothing: the check holds.
-      assert.equal(
-        await infra.checks.get('pubsub-needed')?.check(new AbortController().signal),
-        undefined,
-      );
-      assert.equal(needed.isConnected, true);
-    } finally {
-      await host.close();
-    }
-  });
-
   test('[pubsub-t165] a wrong config still stops the start of a connection that would open later; a subscriber on a driver that only publishes is a developer error at start', async () => {
     config.load({ sources: [testTool.source({ PUBSUB_LAZY_MEMORY_MAX_PENDING: 'many' })] });
     const lazy = LazyMemory.createLazy().configure(LazyMemoryConfig).attach();
@@ -267,38 +223,7 @@ describe('connections opened on their first use', () => {
   });
 
   // After pubsub-t167: the subscriber of pubsub-t165 is still bound to the connection `events`.
-  test('[pubsub-t171] a first open that fails: a required connection fails the call as unavailable and opens again on its next use; an optional one is marked down, fails at once and is opened again in the background', async () => {
-    config.load({ sources: [testTool.source()] });
-    const main = FlakyPubsub.flaky().configure({ eager: false }).attach();
-    PubsubMemory.create('events').configure({}).attach();
-    const open = vi.spyOn(main, 'connect');
-    const host = new PubsubHost();
-    await host.connect();
-    try {
-      assert.equal(main.isConnected, false);
-      main.failOpen = new Error('connection refused');
-      await assert.rejects(
-        main.publish('orders.order-created', { data: 1 }),
-        PubsubUnavailableError,
-      );
-      assert.equal(main.isConnected, false);
-      // A required connection is not failed at once: its next use reaches the server again.
-      await assert.rejects(
-        main.publish('orders.order-created', { data: 2 }),
-        PubsubUnavailableError,
-      );
-      assert.equal(open.mock.calls.length, 2);
-      main.failOpen = undefined;
-      await main.publish('orders.order-created', { data: 3 });
-      assert.equal(main.isConnected, true);
-      assert.equal(open.mock.calls.length, 3);
-      assert.equal(connections.find('pubsub', 'main')?.isUp, true);
-      // Only the last publish reached the server.
-      assert.equal(main.native.get('orders.order-created')?.length, 1);
-    } finally {
-      await host.close();
-    }
-    await reset();
+  test('[pubsub-t171] an optional connection whose first open fails is marked down, fails at once and is opened again in the background', async () => {
     config.load({ sources: [testTool.source()] });
     vi.useFakeTimers();
     const audit = FlakyPubsub.flaky('audit').configure({ eager: false }).optional().attach();
@@ -385,18 +310,13 @@ describe('connections opened on their first use', () => {
     assert.equal(held.$leyyo.isEager(), false);
   });
 
-  test('[pubsub-t174] the native store of a memory connection is a developer error while it is not open, before the first open and after the close', async () => {
+  test('[pubsub-t174] the native store of a memory connection opened on its first use is a developer error again after the close', async () => {
     config.load({ sources: [testTool.source()] });
     const lazy = PubsubMemory.create('lazy').configure({ eager: false }).attach();
     PubsubMemory.create('events').configure({}).attach();
     const host = new PubsubHost();
     await host.connect();
     try {
-      assert.equal(lazy.isConnected, false);
-      assert.equal(
-        testTool.codeOf(() => lazy.native),
-        'leyyo.pubsub.not-open',
-      );
       await lazy.publish('orders.order-created', { data: 1 });
       assert.equal(lazy.native.size, 1);
     } finally {

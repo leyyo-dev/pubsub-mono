@@ -21,6 +21,8 @@ export class FlakyPubsub extends PubsubMemory {
   isDropped = false;
   /** The error its listeners fail to start with while set (another than `isDropped`'s). */
   failListen: Error | undefined;
+  /** Holds the next open until it settles, so first operations surely meet while it opens. */
+  openGate: Promise<void> | undefined;
 
   /** The setup of a flaky pub/sub. */
   static flaky(name?: string): PubsubSetup<FlakyPubsub, PubsubMemoryOptions> {
@@ -31,8 +33,14 @@ export class FlakyPubsub extends PubsubMemory {
     );
   }
 
-  protected override open(): Promise<void> {
-    return this.failOpen === undefined ? super.open() : Promise.reject(this.failOpen);
+  protected override async open(): Promise<void> {
+    if (this.failOpen !== undefined) {
+      throw this.failOpen;
+    }
+    const gate = this.openGate;
+    this.openGate = undefined;
+    await gate;
+    return super.open();
   }
 
   protected override sendPing(): Promise<void> {

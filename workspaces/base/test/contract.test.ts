@@ -11,6 +11,9 @@ dataSourceContractSuite(11, {
   area: 'pubsub',
   tech: 'memory',
   pool: pubsubs,
+  // The contract opens every connection at bootstrap: the memory connection is eager by default;
+  // `lazy` tests the open on the first use (dsr.3.8), the tests of lazy.test.ts what is the area's
+  // own.
   setup: (name) => FlakyPubsub.flaky(name).configure({}),
   bare: (name) => PubsubMemory.create(name),
   host: () => new PubsubHost(),
@@ -35,6 +38,19 @@ dataSourceContractSuite(11, {
     (connection as FlakyPubsub).isDropped = isDropped;
   },
   infra: true,
+  lazy: {
+    setup: (name) => FlakyPubsub.flaky(name).configure({ eager: false }),
+    native: (connection) => (connection as FlakyPubsub).native,
+    hold: (connection) => {
+      let release = (): void => undefined;
+      (connection as FlakyPubsub).openGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        release();
+      };
+    },
+  },
   reset: () => {
     connections.$testReset();
     pubsubMetrics.$testReset(); // forgets its metrics; they are created again at their first use
