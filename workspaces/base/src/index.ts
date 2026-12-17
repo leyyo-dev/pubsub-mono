@@ -14,6 +14,7 @@ export {
   type PubsubConnectionScope,
 } from './pubsub-connection-scope.ts';
 export { PubsubHost } from './host.ts';
+export { DeliveryModeItems, type DeliveryMode } from './delivery-mode.ts';
 export { SubscriberStatusItems, type SubscriberStatus } from './subscriber-status.ts';
 export { pubsubMetrics, type PubsubMetrics, type ReceiveResult } from './metrics.ts';
 export { pubsubs, type PubsubPool } from './pool.ts';
@@ -22,7 +23,6 @@ export {
   PubsubBase,
   RESERVED_HEADERS,
   type DeliverResult,
-  type DeliveryMode,
   type PubsubBaseLeyyo,
   type PubsubErrorClass,
   type PubsubRoot,
@@ -54,6 +54,7 @@ export {
   Subscriber,
   subscribers,
   type LazySubscriberOptions,
+  type SubscriberDeliverOptions,
   type SubscriberMountOptions,
   type SubscriberOptions,
   type SubscriberPool,

@@ -1,4 +1,7 @@
 {
+  "leyyo.pubsub.DeliveryMode": "2.0.0",
+  "leyyo.pubsub.DeliveryMode#pull": "2.0.0",
+  "leyyo.pubsub.DeliveryMode#push": "2.0.0",
   "leyyo.pubsub.PubsubAuthenticationError": "2.0.0",
   "leyyo.pubsub.PubsubConfig": "2.0.0",
   "leyyo.pubsub.PubsubConfig.eager": "2.0.0",

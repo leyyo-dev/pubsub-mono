@@ -291,15 +291,32 @@ Where nothing can listen between requests (an edge runtime), the platform receiv
 mode never listens through the driver; `deliver` gives it the messages (pubsub-t159):
 
 ```ts
-await pubsub.subscribe({ channels: 'caches.*', mode: 'push', handler });
-// or every @OnChannel method: await subscribers.mount({ mode: 'push' });
+// Every @OnChannel method, before the start (PubsubHost mounts them this way at bootstrap):
+subscribers.useMode('push');
 
-const results = await pubsub.deliver('caches.entry-changed', messages); // WireMessage[]
-// ['ok', 'failed', ...]: one DeliverResult per message, in order
+const results = await subscribers.deliver({
+  channel: 'caches.entry-changed', // without the channelPrefix, as the handlers see it
+  messages, // WireMessage[]
+}); // ['ok', 'failed', ...]: one DeliverResult per message, in order
+
+// Or one subscription on a connection, with the channel as it travelled:
+await pubsub.subscribe({ channels: 'caches.*', mode: 'push', handler });
+const answers = await pubsub.deliver('dev.caches.entry-changed', messages);
 ```
 
-- `channel` is the channel as it travelled, with the connection's `channelPrefix`; a channel of
-  another prefix, or one no push subscriber listens on, answers `unmatched`.
+- `subscribers.useMode('push')` sets the mode of the next `prepare` / `mount` whose options name
+  none (`pull` by default; the `mode` of `subscribers.mount` wins over it); `subscribers.mode`
+  reads it. Another mode is `leyyo.pubsub.invalid-options` (pubsub-t238, pubsub-t239,
+  pubsub-t242). `DeliveryModeItems` lists the modes.
+- `subscribers.deliver({ pubsub, channel, messages })` takes the channel by name or policy,
+  without the prefix, on the connection `pubsub` (`main` by default), and adds the prefix. A
+  channel no subscriber of the connection reads is `leyyo.pubsub.no-push-subscriber`; one read only
+  by subscribers mounted in `pull` mode is `leyyo.pubsub.not-push`, so a message never comes
+  twice. After `subscribers.stop()` (a shutdown) every message answers `dropped` (pubsub-t240,
+  pubsub-t241).
+- `pubsub.deliver(channel, messages)` takes the channel as it travelled, with the connection's
+  `channelPrefix`; a channel of another prefix, or one no push subscriber listens on, answers
+  `unmatched`.
 - Each message goes to every push subscriber whose channels or patterns match, as a received
   message does: its own `event` context with the correlation id of its headers, one after the
   other per subscriber, `maxPending`, `handlerTimeoutMs`, the metrics and the hub's pauses (a
@@ -307,7 +324,8 @@ const results = await pubsub.deliver('caches.entry-changed', messages); // WireM
 - The answer of a message is the worst of its subscribers: `failed`, then `invalid` (not JSON, or
   a bad `data-version`), then `dropped`, then `ok` (also for a message an iterator holds).
 - Nothing is tried again in the process (at most once); the platform decides what a `failed`
-  message is worth (pubsub-t159). A subscriber in `pull` mode (the default) never gets what `deliver` hands in,
+  message is worth (pubsub-t159). So pub/sub has no retry mode: the broker's `RetryMode`
+  (`in-process` or `single-try`) chooses who tries a message again, and here nobody does. A subscriber in `pull` mode (the default) never gets what `deliver` hands in,
   and a push subscriber never gets what the driver receives (pubsub-t159).
 
 ## Hooks

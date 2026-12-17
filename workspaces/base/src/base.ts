@@ -31,6 +31,7 @@ import {
 import { retryTool } from '@leyyo/util-retry';
 import { ChannelCache } from './channel-cache.ts';
 import { PubsubConfig } from './config/pubsub.config.ts';
+import type { DeliveryMode } from './delivery-mode.ts';
 import type { PubsubConnectionScope } from './pubsub-connection-scope.ts';
 import type { PubsubAuthenticationError } from './errors/pubsub-authentication.error.ts';
 import type { PubsubQuotaError } from './errors/pubsub-quota.error.ts';
@@ -309,13 +310,6 @@ export interface PubsubSubscriberState {
   /** The messages its handler runs now: 0 or 1, as it handles them one after the other. */
   readonly handling: number;
 }
-
-/**
- * How a subscriber takes its messages: `pull` listens on the server through the driver (the
- * default); `push` never listens: a platform that receives them (a push subscription, the queue
- * of an edge runtime, a webhook) hands them in with `PubsubBase.deliver`.
- */
-export type DeliveryMode = 'pull' | 'push';
 
 /**
  * How a message handed in by `PubsubBase.deliver` ended: as the subscribers' `ReceiveResult`

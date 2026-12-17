@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { asl, logger, messaging, NoInput } from '@leyyo/core';
+import { asl, DeveloperError, logger, messaging, NoInput } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { OnChannel, pubsubs, Subscriber, subscribers, type WireMessage } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
@@ -27,6 +27,20 @@ const pushed: {
   destination: string | undefined;
   correlationId: string | undefined;
 }[] = [];
+
+@Subscriber()
+class PulledSubscriber {
+  @OnChannel('orders.order-created')
+  @NoInput()
+  created(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+/** Whether `e` is a developer error of `code`. */
+function isCode(code: string): (e: unknown) => boolean {
+  return (e) => e instanceof DeveloperError && e.code === code;
+}
 
 @Subscriber()
 class PushedSubscriber {
@@ -170,5 +184,90 @@ describe('push delivery', () => {
     testMatch.same(await pubsub.deliver('orders.order-created', [wire(1)]), ['ok']);
     testMatch.same(got, [1]);
     assert.equal(pubsub.isConnected, false);
+  });
+
+  test('[pubsub-t238] subscribers.useMode push mounts the @OnChannel methods for subscribers.deliver, which adds the prefix', async () => {
+    const pubsub = await open('dev');
+    assert.equal(subscribers.mode, 'pull');
+    subscribers.useMode('push');
+    assert.equal(subscribers.mode, 'push');
+    await subscribers.mount({ subscribers: [PushedSubscriber] });
+    // A publish reaches no pushed subscriber: it listens on nothing.
+    await pubsub.publish('caches.entry-changed', { data: 1 });
+    await pubsub.drain();
+    assert.equal(pushed.length, 0);
+    testMatch.same(
+      await subscribers.deliver({ channel: 'caches.entry-changed', messages: [wire(2), wire(3)] }),
+      ['ok', 'ok'],
+    );
+    testMatch.same(
+      pushed.map((p) => [p.destination, p.correlationId]),
+      [
+        ['caches.entry-changed', 'push-1'],
+        ['caches.entry-changed', 'push-1'],
+      ],
+    );
+    testMatch.same(
+      await subscribers.deliver({
+        pubsub: 'main',
+        channel: 'caches.entry-removed',
+        messages: [{ value: '{', headers: {} }],
+      }),
+      ['invalid'],
+    );
+  });
+
+  test('[pubsub-t239] subscribers.useMode refuses another mode; $testReset brings pull back', () => {
+    assert.throws(() => {
+      subscribers.useMode('poll' as 'pull');
+    }, isCode('leyyo.pubsub.invalid-options'));
+    assert.throws(() => {
+      subscribers.prepare({ subscribers: [], mode: 'poll' as 'pull' });
+    }, isCode('leyyo.pubsub.invalid-options'));
+    subscribers.useMode('push');
+    subscribers.$testReset();
+    assert.equal(subscribers.mode, 'pull');
+  });
+
+  test('[pubsub-t240] subscribers.deliver refuses a channel without a subscriber, one mounted in pull mode and an unknown connection', async () => {
+    await open();
+    await subscribers.mount({ subscribers: [PulledSubscriber] });
+    await assert.rejects(
+      subscribers.deliver({ channel: 'orders.order-created', messages: [wire(1)] }),
+      isCode('leyyo.pubsub.not-push'),
+    );
+    await assert.rejects(
+      subscribers.deliver({ channel: 'orders.order-paid', messages: [wire(1)] }),
+      isCode('leyyo.pubsub.no-push-subscriber'),
+    );
+    await assert.rejects(
+      subscribers.deliver({ pubsub: 'other', channel: 'orders.order-created', messages: [] }),
+      isCode('leyyo.pubsub.not-found'),
+    );
+  });
+
+  test('[pubsub-t241] after subscribers.stop every delivered message answers dropped', async () => {
+    await open();
+    subscribers.useMode('push');
+    await subscribers.mount({ subscribers: [PushedSubscriber] });
+    await subscribers.stop();
+    testMatch.same(
+      await subscribers.deliver({ channel: 'caches.entry-changed', messages: [wire(1), wire(2)] }),
+      ['dropped', 'dropped'],
+    );
+    assert.equal(pushed.length, 0);
+  });
+
+  test('[pubsub-t242] the mode of mount wins over useMode', async () => {
+    const pubsub = await open();
+    subscribers.useMode('push');
+    await subscribers.mount({ subscribers: [PushedSubscriber], mode: 'pull' });
+    await pubsub.publish('caches.entry-changed', { data: 1 });
+    await pubsub.drain();
+    assert.equal(pushed.length, 1);
+    await assert.rejects(
+      subscribers.deliver({ channel: 'caches.entry-changed', messages: [wire(2)] }),
+      isCode('leyyo.pubsub.not-push'),
+    );
   });
 });

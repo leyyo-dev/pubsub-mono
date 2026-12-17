@@ -28,7 +28,14 @@ import {
   type MessagingTarget,
   testResets,
 } from '@leyyo/core';
-import type { DeliveryMode, PubsubMessage, SubscribeOptions, Subscription } from './base.ts';
+import type {
+  DeliverResult,
+  PubsubMessage,
+  SubscribeOptions,
+  Subscription,
+  WireMessage,
+} from './base.ts';
+import { DeliveryModeItems, type DeliveryMode } from './delivery-mode.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubs } from './pool.ts';
 
@@ -40,6 +47,13 @@ interface WaitingSubscriber {
   readonly name: string;
   readonly connection: string;
   readonly options: SubscribeOptions;
+}
+
+/** A subscription of a subscriber, findable by its connection and channels for `deliver`. */
+interface MountedSubscriber {
+  readonly connection: string;
+  readonly subscription: Subscription;
+  readonly mode: DeliveryMode;
 }
 
 /** A subscriber class compiled by `prepare`: its methods, subscribed together by `mount` or `start`. */
@@ -184,11 +198,25 @@ export interface SubscriberMountOptions extends CompileOptions {
    */
   readonly subscribers?: readonly AnyClass[];
   /**
-   * How the subscribers take their messages: `pull` (the default) listens through the drivers;
-   * `push` never listens, and the platform hands the messages in with `PubsubBase.deliver`
-   * (`docs/edge.md` E10 of leyyo/common-mono).
+   * How the subscribers take their messages: `pull` listens through the drivers; `push` never
+   * listens, and the platform hands the messages in with `subscribers.deliver(...)`
+   * (`docs/edge.md` E10 of leyyo/common-mono). The mode of `useMode` when left out (`pull` by
+   * default).
    */
   readonly mode?: DeliveryMode;
+}
+
+/** Options of `subscribers.deliver`: the messages a platform pushed, and where they travelled. */
+export interface SubscriberDeliverOptions {
+  /** The connection of the subscribers; `main` when left out. */
+  readonly pubsub?: string;
+  /**
+   * The channel the messages were published to, by name or by its policy, without the
+   * connection's `channelPrefix` (as the handlers see it); the prefix is added here.
+   */
+  readonly channel: MessagingTarget;
+  /** The messages, built by the host from the platform's (`WireMessage`). */
+  readonly messages: readonly WireMessage[];
 }
 
 /** The subscribers of the process: subscribed once, after the connections are open. */
@@ -264,6 +292,40 @@ export interface SubscriberPool {
   mountWaiting(connection: string): Promise<void>;
   /** The subscriber classes waiting for their connection to take them, of one connection or of all. */
   waiting(connection?: string): readonly string[];
+  /**
+   * Sets how the next `prepare` / `mount` subscribes the subscribers when its options say nothing:
+   * `push` where a platform hands the messages over (an edge runtime's queue, a push subscription,
+   * a webhook), so `PubsubHost` mounts them that way at bootstrap. A pushed subscriber listens on
+   * nothing: it opens no connection at start (the connection opens on its first publish). Call it
+   * before the start; subscribers mounted already keep their mode.
+   * @throws {DeveloperError} `leyyo.pubsub.invalid-options` for another mode.
+   */
+  useMode(mode: DeliveryMode): void;
+  /** The mode `prepare` and `mount` use when their options say nothing; `pull` by default. */
+  readonly mode: DeliveryMode;
+  /**
+   * Hands messages a platform pushed on a channel to the `@OnChannel` methods mounted with
+   * `mode: 'push'` whose channels or patterns match it (lazy ones load on their first message),
+   * and answers a `DeliverResult` per message in their order (`PubsubBase.deliver`): the worst of
+   * its subscribers, `failed`, `invalid`, `dropped`, then `ok`. Nothing is tried again (at most
+   * once), so pub/sub has no retry mode: the platform decides what a `failed` message is worth.
+   * After `stop` (a shutdown) every message answers `dropped`: the subscribers are gone.
+   * ```ts
+   * export default {
+   *   async queue(batch) {
+   *     const results = await subscribers.deliver({
+   *       channel: 'caches.entry-changed',
+   *       messages: batch.messages.map((m) => ({ value: JSON.stringify(m.body), headers: {}, messageId: m.id })),
+   *     });
+   *     batch.messages.forEach((m, i) => (results[i] === 'failed' ? m.retry() : m.ack()));
+   *   },
+   * };
+   * ```
+   * @throws {DeveloperError} `leyyo.pubsub.not-found` for an unknown connection,
+   * `leyyo.pubsub.no-push-subscriber` when no subscriber of the channel is mounted on it, and
+   * `leyyo.pubsub.not-push` when those of the channel are all mounted with `mode: 'pull'`.
+   */
+  deliver(options: SubscriberDeliverOptions): Promise<DeliverResult[]>;
   /** Stops every subscription; `PubsubHost` calls it at shutdown, before the connections close. */
   stop(): Promise<void>;
   /**
@@ -273,13 +335,16 @@ export interface SubscriberPool {
   list(): Subscription[];
   /**
    * Only for tests: forgets the subscriptions, the prepared, held and waiting subscribers without
-   * stopping them.
+   * stopping them, and the mode.
    */
   $testReset(): void;
 }
 
 class SubscriberPoolImpl implements SubscriberPool {
-  private readonly _subscriptions: Subscription[] = [];
+  private readonly _subscriptions: MountedSubscriber[] = [];
+  private _mode: DeliveryMode = 'pull';
+  /** Set by `stop` (a shutdown), cleared by the next `prepare`. */
+  private _isStopped = false;
   private readonly _waiting: WaitingSubscriber[] = [];
   /** The subscribers `prepare` compiled for `mount`. */
   private _prepared: PreparedSubscriber[] | undefined;
@@ -289,6 +354,14 @@ class SubscriberPoolImpl implements SubscriberPool {
   private readonly _lazy = new Map<string, LazySubscriber>();
   /** Whether `prepare` ran; a lazy subscriber declared later would never subscribe. */
   private _isPrepared = false;
+
+  get mode(): DeliveryMode {
+    return this._mode;
+  }
+
+  useMode(mode: DeliveryMode): void {
+    this._mode = this._checkMode(mode);
+  }
 
   lazy(entry: LazyEntryLike, options: LazySubscriberOptions): void {
     const host = this._lazyHost(entry);
@@ -333,11 +406,13 @@ class SubscriberPoolImpl implements SubscriberPool {
     const {
       container = globalContainer,
       subscribers = container.classesBy(subscriberDef),
-      mode,
+      mode = this._mode,
       ...given
     } = options;
+    this._checkMode(mode);
     const compile = { ...given, container };
     this._isPrepared = true;
+    this._isStopped = false;
     const entries: PreparedSubscriber[] = [];
     const records = new Map<string, LazyRecord>();
     for (const record of lazyRecords.of('subscriber')) {
@@ -445,7 +520,7 @@ class SubscriberPoolImpl implements SubscriberPool {
       try {
         const subscription = await pubsubs.get(connection).subscribe(entry.options);
         this._waiting.splice(this._waiting.indexOf(entry), 1);
-        this._subscriptions.push(subscription);
+        this._add(entry, subscription);
       } catch (e) {
         if (this._isDown(connection, e)) {
           // Down again: the core marks it down and runs this again once it is back.
@@ -477,25 +552,104 @@ class SubscriberPoolImpl implements SubscriberPool {
     ];
   }
 
+  async deliver(options: SubscriberDeliverOptions): Promise<DeliverResult[]> {
+    const { pubsub: given, channel: target, messages } = options;
+    const found = pubsubs.get(given);
+    const connection = found.name;
+    const channel = messagingPolicyTool.nameOf(target);
+    const reading = this._subscriptions.filter(
+      (m) =>
+        m.connection === connection &&
+        m.subscription.channels.some((c) => this._matches(c, channel)),
+    );
+    if (reading.some((m) => m.mode === 'push')) {
+      const prefix = found.$leyyo.options().channelPrefix;
+      return found.deliver(prefix === undefined ? channel : `${prefix}.${channel}`, messages);
+    }
+    if (this._isStopped) {
+      // A shutdown: the subscribers are gone, and pub/sub keeps nothing (at most once).
+      return messages.map(() => 'dropped');
+    }
+    if (reading.length > 0) {
+      throw new DeveloperError(
+        'leyyo.pubsub.not-push',
+        `The subscribers of ${channel} listen through the driver`,
+        {
+          connection,
+          driver: found.tech,
+          channel,
+          hint: 'A subscriber mounted with mode pull takes its messages from the driver; only one mounted with mode push takes what subscribers.deliver(...) hands in, so a message never comes twice.',
+          fix: "Mount the subscribers with mode push: subscribers.useMode('push') before the start.",
+        },
+      );
+    }
+    throw new DeveloperError(
+      'leyyo.pubsub.no-push-subscriber',
+      `No subscriber handles the messages of ${channel}`,
+      {
+        connection,
+        driver: found.tech,
+        channel,
+        hint: 'subscribers.deliver(...) hands a message to the @OnChannel methods of its channel on its connection, mounted at the start; none is mounted for this channel here.',
+        fix: `Add an @OnChannel('${channel}') method to a @Subscriber class of the application (on connection ${connection}), and mount the subscribers with mode push: subscribers.useMode('push') before the start.`,
+      },
+    );
+  }
+
   async stop(): Promise<void> {
+    this._isStopped = true;
     this._waiting.length = 0;
     this._held.length = 0;
     this._prepared = undefined;
     const running = this._subscriptions.splice(0);
-    await Promise.allSettled(running.map((s) => s.stop()));
+    await Promise.allSettled(running.map((m) => m.subscription.stop()));
   }
 
   list(): Subscription[] {
-    return [...this._subscriptions];
+    return this._subscriptions.map((m) => m.subscription);
   }
 
   $testReset(): void {
     this._subscriptions.length = 0;
+    this._mode = 'pull';
+    this._isStopped = false;
     this._waiting.length = 0;
     this._held.length = 0;
     this._prepared = undefined;
     this._lazy.clear();
     this._isPrepared = false;
+  }
+
+  /** Keeps a subscription, findable by its connection and channels for `deliver`. */
+  private _add(entry: WaitingSubscriber, subscription: Subscription): void {
+    this._subscriptions.push({
+      connection: entry.connection,
+      subscription,
+      mode: entry.options.mode ?? 'pull',
+    });
+  }
+
+  /** Whether a channel or pattern of a subscription (`*` for one segment) matches a channel. */
+  private _matches(given: string, channel: string): boolean {
+    const wanted = given.split('.');
+    const segments = channel.split('.');
+    return (
+      wanted.length === segments.length &&
+      wanted.every((w, index) => w === '*' || w === segments[index])
+    );
+  }
+
+  /** @throws {DeveloperError} `leyyo.pubsub.invalid-options` for a mode that is not pull or push. */
+  private _checkMode(mode: DeliveryMode): DeliveryMode {
+    if (!(DeliveryModeItems as readonly string[]).includes(mode)) {
+      throw new DeveloperError('leyyo.pubsub.invalid-options', "A mode is 'pull' or 'push'", {
+        option: 'mode',
+        value: mode,
+        hint: 'pull listens through the driver per @OnChannel method; push listens on nothing and takes the messages a platform hands over through subscribers.deliver(...).',
+        fix: "Give 'pull' (the default) or 'push': subscribers.useMode('push').",
+      });
+    }
+    return mode;
   }
 
   /**
@@ -528,11 +682,7 @@ class SubscriberPoolImpl implements SubscriberPool {
   }
 
   /** Compiles the `@OnChannel` methods of a class into what `_subscribe` subscribes. */
-  private _prepare(
-    cls: AnyClass,
-    compile: CompileOptions,
-    mode: DeliveryMode | undefined,
-  ): PreparedSubscriber {
+  private _prepare(cls: AnyClass, compile: CompileOptions, mode: DeliveryMode): PreparedSubscriber {
     const options = this._classOptions(cls) ?? {};
     const pubsub = pubsubs.get(options.pubsub);
     const methods = this._compile(cls, compile);
@@ -544,7 +694,7 @@ class SubscriberPoolImpl implements SubscriberPool {
         connection: pubsub.name,
         options: {
           channels,
-          ...(mode === undefined ? {} : { mode }),
+          mode,
           handler: (message) => this._handle(plan, message),
         },
       })),
@@ -559,7 +709,7 @@ class SubscriberPoolImpl implements SubscriberPool {
   private _prepareLazy(
     fqn: string,
     declared: LazySubscriber,
-    mode: DeliveryMode | undefined,
+    mode: DeliveryMode,
   ): PreparedSubscriber {
     const { options, host } = declared;
     const container = declared.compile.container;
@@ -574,7 +724,7 @@ class SubscriberPoolImpl implements SubscriberPool {
           connection,
           options: {
             channels: [target],
-            ...(mode === undefined ? {} : { mode }),
+            mode,
             handler: async (message: PubsubMessage) => {
               if (declared.isolated !== undefined) {
                 await this._runIsolated(declared.isolated, channel, message);
@@ -824,10 +974,10 @@ class SubscriberPoolImpl implements SubscriberPool {
   private async _subscribe(
     prepared: PreparedSubscriber,
     activationOutcome?: Promise<boolean>,
-  ): Promise<Subscription[]> {
+  ): Promise<MountedSubscriber[]> {
     const pubsub = pubsubs.get(prepared.connection);
     const connection = connections.find('pubsub', pubsub.name);
-    const subscriptions: Subscription[] = [];
+    const subscriptions: MountedSubscriber[] = [];
     try {
       for (const method of prepared.methods) {
         const entry =
@@ -843,7 +993,11 @@ class SubscriberPoolImpl implements SubscriberPool {
           continue;
         }
         try {
-          subscriptions.push(await pubsub.subscribe(entry.options));
+          subscriptions.push({
+            connection: pubsub.name,
+            subscription: await pubsub.subscribe(entry.options),
+            mode: entry.options.mode ?? 'pull',
+          });
         } catch (e) {
           if (!this._isDown(pubsub.name, e)) {
             throw e;
@@ -852,7 +1006,7 @@ class SubscriberPoolImpl implements SubscriberPool {
         }
       }
     } catch (e) {
-      await Promise.allSettled(subscriptions.map((s) => s.stop()));
+      await Promise.allSettled(subscriptions.map((m) => m.subscription.stop()));
       throw e;
     }
     return subscriptions;

@@ -110,8 +110,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   puts each message into the chain of every push subscription that matches (the `accept` of
   `Running`, which the pulling listener's `onMessage` uses too) and answers a `DeliverResult` per
   message, the worst of its subscribers. The broker's `single-try` retry mode has no pub/sub side:
-  a message always has one attempt. `PubsubHost` still mounts in `pull` mode; an edge host of
-  later mounts with `push`.
+  a message always has one attempt. The registry has the broker's `listeners` shape too
+  (pubsub-186, 2026-12-17): `subscribers.useMode('push')` sets the mode `PubsubHost` mounts with,
+  and `subscribers.deliver({ pubsub, channel, messages })` adds the prefix and hands the messages
+  to the connection's `deliver`, refusing a channel no push subscriber reads
+  (`no-push-subscriber`, `not-push`) and answering `dropped` after a shutdown.
 - `subscribers.lazy(entry, { channels, pubsub })` (broker-309, the twin of the broker's
   `listeners.lazy`) declares a subscriber by the FQN of a unit entry through `lazyHost` of
   `@leyyo/core`: `prepare` subscribes one subscription per declared channel at start (an inbound

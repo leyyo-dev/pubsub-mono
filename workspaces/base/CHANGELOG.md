@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.70 (2026-12-17)
+
+Push delivery through subscribers.useMode and deliver (pubsub-186)
+
 ## 2.0.69 (2026-12-17)
 
 Listen part of the contract suite (test-153)
