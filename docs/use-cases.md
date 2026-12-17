@@ -690,7 +690,7 @@ await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } 
   connection, which opens at start by default), a subscriber in `pull` mode on one stops the start,
   and a direct `subscribe` in `pull` mode or `iterate` on one throws; one in `push` mode is allowed.
 
-**pubsub-u169** pubsub-t164, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172, pubsub-t173, pubsub-t174
+**pubsub-u169** test-t150, test-t158, test-t151, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172, pubsub-t173, pubsub-t174
 
 **pubsub-d189** pubsub-t187 — `connectionScope: 'request'` on a driver that runs `process` only:
 refused at attach, or at start when the options come from a config, never ignored.
@@ -744,4 +744,4 @@ PUBSUB_LISTENERS=off
 - Pub/sub keeps nothing: a held subscriber gets only what is published after
   `subscribers.start(...)`.
 
-**pubsub-u170** pubsub-t167
+**pubsub-u170** test-t163, test-t164
