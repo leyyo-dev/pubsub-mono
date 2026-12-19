@@ -210,6 +210,49 @@ await pubsub.publish('caches.entry-changed', { data, dataVersion: 2 });
 
 **pubsub-d143** pubsub-t49
 
+## A signal that is worth nothing after a time
+
+**Situation.** A service publishes a price that holds for five seconds, or a "typing" signal of a
+chat. A subscriber is busy with a slow handler; when it comes to the message at last, the price is
+stale, and handling it would overwrite a newer one or do work nobody waits for.
+
+**In NestJS.** A message of a transport has no deadline: the handler compares a time it put into
+the payload itself, in every handler. A request's timeout does not reach the message either.
+
+**What Leyyo offers.** `deadline` of `publish` (a `Date` or epoch milliseconds), given per message;
+the caller of an `@Emit` method gives it in its options. The base writes it into the message's
+`Deadline` header (`callDeadline.toMessage` of `@leyyo/core`) and reads it when the message's turn
+comes, on every driver, for a pushed message and an iterator too: a message past it is not
+handled; it is dropped with a warning and counted in `pubsub_messages_expired_total`. A message
+in time runs with the time left as the deadline of its call, so its outgoing calls send it on
+(`Request-Timeout`).
+
+```ts
+await pubsub.publish('prices.price-changed', { data: price, deadline: Date.now() + 5000 });
+```
+
+**What it brings.**
+
+- No handler compares times by hand, and a subscriber that fell behind catches up faster: it
+  skips what is stale instead of working through it.
+- The deadline is the message's own: a signal published by a request with a timeout of two
+  seconds is still handled a minute later, unless the message itself was given a deadline.
+- The count tells a late subscriber (`pubsub_messages_expired_total`) from a full one (`dropped`
+  alone).
+
+**pubsub-u255** pubsub-t243, pubsub-t244, pubsub-t245, pubsub-t250, pubsub-t253
+
+**pubsub-d256** pubsub-t245, pubsub-t249 — an expired message is dropped, the one end pub/sub has
+for a message it gives up on (at most once, nothing kept), with a count of its own beside
+`dropped`
+
+**pubsub-e257** pubsub-t246, pubsub-t247, pubsub-t248, pubsub-t251, pubsub-t252 — the deadline is a
+time, never the time left of the call that publishes (which would grow by the wait, and end the
+signal with its request); the context that delivers a message gets no deadline from it; a
+platform's delivery hands the header over in lower case; a header that is no time is no deadline;
+a worker's `Date` crosses to the main thread as epoch milliseconds, and the worker of an isolated
+subscriber reads the header again
+
 ## A time limit for every handler, with an abort signal
 
 **Situation.** A handler calls a slow downstream service and hangs. Its subscription handles

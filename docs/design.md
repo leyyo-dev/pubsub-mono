@@ -106,6 +106,9 @@ errors. The READMEs keep the reference of each package; this file gathers the re
   it from an `AsyncLocalStorage`).
 - `pubsubEnvelope` packs a message as `{ h, v }` for the systems that carry no headers (Redis,
   NOTIFY); `unpack` keeps only text header values.
+- A message may carry a deadline (`deadline` of `publish`, the `Deadline` header of
+  `callDeadline` of `@leyyo/core`): the base writes it in `_wire` and reads it in `_handle`, in the
+  message's `event` context, when its turn comes; past it the handler is not run (decision 20).
 - A message that is not JSON is logged with its channel, the error's FQN and its size, never with
   the parse error's text, which quotes the payload. A bad `data-version` is dropped as `invalid`.
 - The baggage fields are taken only when the connection trusts it (`isBaggageTrusted`, else
@@ -140,7 +143,7 @@ errors. The READMEs keep the reference of each package; this file gathers the re
   question: Redis `PING`, NATS a PING answered with a PONG, PostgreSQL `SELECT 1`.
 - Pub/sub has no backlog to read; its subscribers are not checked yet.
 - Metrics: `pubsub_messages_published_total`, `pubsub_messages_received_total{result}`,
-  `pubsub_message_duration_seconds`. A received message is labelled with the channel or pattern it
+  `pubsub_message_duration_seconds`, `pubsub_messages_expired_total`. A received message is labelled with the channel or pattern it
   was subscribed with, never the channel a pattern matched, so the label values stay bounded.
 - Tracing (2026-11-27, broker-329): with a tracer plugged into the core (`@leyyo/app-otel`), each
   message a subscriber handles runs in a span `process <channel>`, a child of its `traceparent`,
@@ -256,3 +259,23 @@ errors. The READMEs keep the reference of each package; this file gathers the re
     the event context of the message; its `signal` aborts the worker, and an error of the handler
     is revived as its class and fails the message as on the main thread. A message then costs a
     worker start (about 80-170 ms), so it is opt-in per class, for a rare heavy message.
+20. **A message past its deadline is dropped** (2026-12-19, server-441): pub/sub has one end for a
+    message it gives up on, the drop (at most once, nothing kept: no failed list as in
+    leyyo/queue-mono, no dead letters as in leyyo/broker-mono), so an expired message takes it,
+    with a warning and a count of its own (`pubsub_messages_expired_total`) beside `dropped`, since
+    "the handler was too slow" and "the message was worth nothing anymore" call for different
+    fixes. The deadline is a time, not a time left, and is given per publish only (`deadline` of
+    `PublishInput` and `EmitOptions`): taking over the publishing call's deadline would end every
+    signal with the request that sent it. It is read in the base, where the message's turn comes
+    (`_handle`), not where the driver receives it: the wait behind a slow handler is the wait
+    pub/sub has, and every driver, `deliver`, `iterate` and the memory connection get it without
+    code of their own; the drivers only carry the header (NATS in its headers, in lower case when
+    received; Redis and NOTIFY in the envelope). An iterator checks when it takes the message in,
+    not when the loop reads it. The header is read inside the message's `event` context, so the
+    context that delivers (a request that pushes, the publisher of a memory connection) gets no
+    deadline from it; an isolated subscriber's worker reads it again, since the deadline of a call
+    does not cross with its context. The message's `signal` is not aborted at the deadline:
+    `handlerTimeoutMs` ends a handler, and one that wants to stop at the deadline passes
+    `callDeadline.signal` on. The clocks of both sides are compared, so a deadline under their
+    drift is not reliable. To confirm by the user: the drop as the end of an expired message, and
+    counting it both as `dropped` and in its own counter.

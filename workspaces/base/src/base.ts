@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
   asl,
+  callDeadline,
   callHandler,
   BaseError,
   config,
@@ -11,6 +12,7 @@ import {
   DeveloperError,
   getFqn,
   HandlerTimeoutError,
+  headerAliases,
   type HookSet,
   logger,
   messaging,
@@ -149,6 +151,8 @@ const LATE = Symbol('late');
 
 /** What the event context of a message answers when its handler failed (`_handle`). */
 const FAILED = Symbol('failed');
+/** The outcome of a message its subscriber came to after its deadline: not run. */
+const EXPIRED = Symbol('expired');
 
 /** A connection of another repo's driver that a pub/sub driver builds on (`dsr.5`). */
 export interface PubsubRoot {
@@ -204,6 +208,18 @@ export interface PublishInput<D = unknown> {
   readonly dataVersion?: number;
   /** Own headers; the names of `RESERVED_HEADERS` are written by the connection. */
   readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * The time after which the message is not handled anymore, a `Date` or epoch milliseconds; none
+   * by default. It travels in the message's `Deadline` header (`callDeadline.toMessage` of
+   * `@leyyo/core`, ISO 8601 in UTC). A subscriber that comes to the message later (it waited
+   * behind a slow handler, or a platform pushed it late) does not run it: the message is dropped,
+   * as every message pub/sub gives up on, with a warning and a count of its own. A message in time
+   * runs with the time left as the deadline of its call (`callDeadline.remainingMs`,
+   * `callDeadline.signal`), so the calls it makes send it on. Given per publish, never taken from
+   * the deadline of the call that publishes: a signal sent by a request is meant to outlive it.
+   * @see ISO 8601
+   */
+  readonly deadline?: Date | number;
 }
 
 /** A received message. */
@@ -335,6 +351,7 @@ export const RESERVED_HEADERS: readonly string[] = Object.freeze([
   correlation.eventHeader,
   'data-version',
   'content-type',
+  callDeadline.messageHeader.toLowerCase(),
 ]);
 
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -1000,7 +1017,8 @@ export abstract class PubsubBase<
   /**
    * Publishes one message to whoever listens on the channel now. The channel may be given by its
    * policy; a service outside its writers is warned about once, the message still goes.
-   * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.reserved-header`.
+   * @throws {DeveloperError} `leyyo.pubsub.invalid-channel`, `leyyo.pubsub.reserved-header`, and
+   * `leyyo.core.call-deadline.invalid-time` for a `deadline` that is not a time.
    * @throws {PubsubMessageTooLargeError} When the message is over the limit of the system.
    * @throws {PubsubQuotaError} When the server throttled it or a limit of it was reached.
    * @throws {PubsubTimeoutError} When the call ran out of time.
@@ -1732,7 +1750,7 @@ export abstract class PubsubBase<
           {
             header: name,
             hint: `The connection writes ${RESERVED_HEADERS.join(', ')} itself; a header of the same name would be overwritten or clash with it.`,
-            fix: `Remove "${name}" from headers of publish(...), or give it another name; the data version goes into dataVersion: publish(channel, { data, dataVersion: 2 }).`,
+            fix: `Remove "${name}" from headers of publish(...), or give it another name; the data version goes into dataVersion and the deadline into deadline: publish(channel, { data, dataVersion: 2, deadline }).`,
           },
         );
       }
@@ -1758,12 +1776,21 @@ export abstract class PubsubBase<
     };
     correlation.toEvent(headers);
     propagation.toHeaders(headers);
+    if (input.deadline !== undefined) {
+      // The time given for this message, never the deadline of the call that publishes it
+      // (server-441).
+      callDeadline.toMessage(headers, input.deadline);
+    }
     return { value: JSON.stringify(input.data), headers };
   }
 
   /**
    * Runs the handler in an `event` context and answers how it ended; a failure is logged and the
-   * message dropped.
+   * message dropped. A message past its deadline (the `Deadline` header `publish` wrote from
+   * `deadline`) is not run: it is dropped with a warning and counted (`dropped`, and
+   * `pubsubMetrics.expired`); one in time runs with the time left as the deadline of its call. The
+   * header is read in the message's own context, so the context of whoever delivers the message
+   * (a request that pushes it, the publisher of a memory connection) gets no deadline from it.
    * `subscribed` is the channel or pattern of the subscription that took it, the metrics' label.
    * `stopping` aborts the handler's signal when its subscriber stops; a failure after that is the
    * stop, not the handler's: the message is counted `dropped` and not logged as an error.
@@ -1829,6 +1856,16 @@ export abstract class PubsubBase<
         callHandler.set('source', channel);
         propagation.fromInbound(wire.headers, { trusted });
         wire.writeCallFields?.();
+        if (callDeadline.fromMessage(wire.headers) === 0) {
+          // At most once and nothing kept: pub/sub has no place for a message it gives up on.
+          log.warn('a pub/sub message past its deadline is not handled and dropped', {
+            pubsub: this.name,
+            driver: this.tech,
+            channel,
+            deadline: headerAliases.find(wire.headers, callDeadline.messageHeader)?.slice(0, 32),
+          });
+          return EXPIRED;
+        }
         try {
           // The span of the message continues the trace it carries (`traceparent`): the handler's
           // span is its child, and the lines written after the handler (its failure, `complete()`
@@ -1863,6 +1900,11 @@ export abstract class PubsubBase<
     if (outcome === 'held') {
       // An iterator holds it; it is counted when the loop takes it or the iteration drops it.
       return 'held';
+    }
+    if (outcome === EXPIRED) {
+      pubsubMetrics.expired(this.name, subscribed);
+      pubsubMetrics.received(this.name, subscribed, 'dropped');
+      return 'dropped';
     }
     if (outcome === 'dropped') {
       pubsubMetrics.received(this.name, subscribed, 'dropped');

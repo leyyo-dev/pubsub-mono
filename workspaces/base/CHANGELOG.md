@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.72 (2026-12-19)
+
+pubsub: a deadline per message, a late message is dropped (server-441)
+
 ## 2.0.71 (2026-12-18)
 
 Move the pool onto core's dataSourcePools (common-1980)

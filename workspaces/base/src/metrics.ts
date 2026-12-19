@@ -2,7 +2,8 @@ import { metricFactory, testResets, type MetricCounter, type MetricHistogram } f
 
 /**
  * How a received message ended: handled, failed in its handler, not JSON, or dropped unhandled
- * (its subscriber held `maxPending` messages already, or stopped before it came to it).
+ * (its subscriber held `maxPending` messages already, stopped before it came to it, or came to it
+ * after its deadline).
  */
 export type ReceiveResult = 'ok' | 'failed' | 'invalid' | 'dropped';
 
@@ -20,6 +21,12 @@ export interface PubsubMetrics {
    * how long its handler took.
    */
   received(connection: string, channel: string, result: ReceiveResult, seconds?: number): void;
+  /**
+   * Counts a message a subscriber came to after its deadline (`deadline` of `publish`): it is not
+   * handled and dropped, so it is counted as `dropped` in the received messages too. Labelled as
+   * `received`, by the channel or pattern it was subscribed with.
+   */
+  expired(connection: string, channel: string): void;
   /** Only for tests: forgets the metrics, so they are created again at their next use. */
   $testReset(): void;
 }
@@ -28,6 +35,7 @@ class PubsubMetricsImpl implements PubsubMetrics {
   private _published: MetricCounter | undefined;
   private _received: MetricCounter | undefined;
   private _duration: MetricHistogram | undefined;
+  private _expired: MetricCounter | undefined;
 
   published(connection: string, channel: string): void {
     this._published ??= metricFactory.createCounter({
@@ -55,7 +63,17 @@ class PubsubMetricsImpl implements PubsubMetrics {
     }
   }
 
+  expired(connection: string, channel: string): void {
+    this._expired ??= metricFactory.createCounter({
+      name: 'pubsub_messages_expired_total',
+      help: 'Messages a subscriber came to after their deadline, which are not handled and dropped',
+      labelNames: ['connection', 'channel'],
+    });
+    this._expired.inc({ connection, channel });
+  }
+
   $testReset(): void {
+    this._expired = undefined;
     this._published = undefined;
     this._received = undefined;
     this._duration = undefined;

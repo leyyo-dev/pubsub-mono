@@ -38,6 +38,11 @@ export class StockReport {
     await span.within(() => new StockPublisher().changed({ sku: 's-t' }));
   }
 
+  /** Publishes with a deadline given as a `Date`, which crosses to the main thread as a time. */
+  async publishWithDeadline(at: number): Promise<void> {
+    await new StockPublisher().changed({ sku: 's-d' }, { deadline: new Date(at) });
+  }
+
   /** Publishes with a header only the connection writes; the main thread refuses it. */
   async publishReserved(): Promise<void> {
     await new StockPublisher().changed({ sku: 's-0' }, { headers: { 'data-version': '9' } });

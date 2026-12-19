@@ -37,6 +37,11 @@ export interface EmitSpec {
 export interface EmitOptions {
   /** Own headers; the names of `RESERVED_HEADERS` are written by the connection. */
   readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * The time after which the message is not handled anymore, a `Date` or epoch milliseconds
+   * (`deadline` of `PublishInput`); none by default, and never the deadline of the calling call.
+   */
+  readonly deadline?: Date | number;
 }
 
 declare module '@leyyo/core' {
@@ -206,6 +211,7 @@ function install(cls: AnyClass, options: PublisherOptions): void {
           data: checked(data),
           ...(spec.dataVersion === undefined ? {} : { dataVersion: spec.dataVersion }),
           ...(emit.headers === undefined ? {} : { headers: emit.headers }),
+          ...(emit.deadline === undefined ? {} : { deadline: emit.deadline }),
         };
         // An isolated worker has no connection of its own: the main thread publishes (common-1463).
         if (pubsubRelay.isActive) {

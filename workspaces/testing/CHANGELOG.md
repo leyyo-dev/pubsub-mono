@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.10 (2026-12-19)
+
+pubsub: a deadline per message, a late message is dropped (server-441)
+
 ## 2.0.9 (2026-12-16)
 
 Report subscribers at the health check and add the relay bench

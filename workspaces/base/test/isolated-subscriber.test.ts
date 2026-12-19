@@ -95,6 +95,30 @@ describe('a subscriber of @Lazy() @Isolated()', { timeout: 60_000 }, () => {
     }
   });
 
+  test('[pubsub-t252] the worker thread of a message with a deadline has the time left as the deadline of its call; one past it starts no worker', async () => {
+    const lines = logger.$testCapture();
+    const { host, main } = await start();
+    try {
+      await main.publish(CHANNEL, { data: 'late', deadline: Date.now() - 1000 });
+      await main.publish(CHANNEL, { data: 'r-2', deadline: Date.now() + 600_000 });
+      await main.publish(CHANNEL, { data: 'r-3' });
+      await testTool.until(
+        () => lines.filter((l) => l.message === 'message handled').length === 2,
+        { timeoutMs: 40_000 },
+      );
+      const handled = lines.filter((l) => l.message === 'message handled').map((l) => l.fields);
+      testMatch.same(
+        handled.map((f) => f?.['data']),
+        ['r-2', 'r-3'],
+      );
+      const leftMs = Number(handled[0]?.['leftMs']);
+      assert.ok(leftMs > 500_000 && leftMs <= 600_000, String(leftMs));
+      assert.equal(handled[1]?.['leftMs'], -1);
+    } finally {
+      await host.close();
+    }
+  });
+
   test('[pubsub-t200] an error of the handler is revived as its class and fails the message as on the main thread', async () => {
     const lines = logger.$testCapture();
     const { host, main } = await start();

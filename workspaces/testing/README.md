@@ -60,7 +60,7 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/pubsub/testing`.
 
 ## Exports
 
-- `pubsubSuite`: the behaviour every pub/sub driver must have; it closes the connection at the end, before `dispose`.
+- `pubsubSuite`: the behaviour every pub/sub driver must have; it closes the connection at the end, before `dispose`. It checks that a driver carries the `Deadline` header of a message to its subscribers: one with a deadline ahead is handled with the time left, one past it is not (pubsub-t243, pubsub-t244; `@leyyo/core` 2.0.266 or later).
 
 Types:
 

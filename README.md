@@ -34,7 +34,8 @@ is named, opens at bootstrap when a subscriber uses it (or it is eager, as the m
 of the tests is by default), else on its first publish, and closes at shutdown. Every subscriber receives every message
 published while it listens, at most once; nothing is kept for later (pubsub-t21, pubsub-t25). Publishing writes the
 correlation id and the data version as headers; every received message runs in a context of its
-own. Work that must not be lost goes through a broker (leyyo/broker-mono) instead. Each workspace
+own. A message may carry a deadline (`deadline` of `publish`); a subscriber that comes to it
+later does not handle it (pubsub-t243, pubsub-t244). Work that must not be lost goes through a broker (leyyo/broker-mono) instead. Each workspace
 versions on its own.
 
 | Workspace | Folder                | Package                  | What it is                                                         |

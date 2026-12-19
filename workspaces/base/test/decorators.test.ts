@@ -185,6 +185,15 @@ describe('publisher', () => {
     assert.equal(sent.headers['tenant'], 't-1');
   });
 
+  test('[pubsub-t250] a caller of an @Emit method gives the deadline of its message', async () => {
+    const pubsub = await open();
+    await container
+      .get(LocalCachePublisher)
+      .changed({ key: 'order:3', revision: 3 }, { deadline: new Date('2030-01-02T03:04:05Z') });
+    const [sent] = pubsub.native.get('caches.entry-changed') ?? [];
+    assert.equal(sent?.headers['Deadline'], '2030-01-02T03:04:05.000Z');
+  });
+
   test('[pubsub-t60] data that does not pass its input is not sent', async () => {
     const pubsub = await open();
     await assert.rejects(

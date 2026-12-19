@@ -137,6 +137,26 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
   (`leyyo.pubsub.invalid-data-version`). A received message without `data-version` is version 1;
   one whose `data-version` is not a positive integer is dropped with a warning and counted as
   `invalid`, never handed to the handler (pubsub-t50).
+- `deadline` of `publish` (and of the options an `@Emit` method's caller gives) is the time after
+  which a message is not handled anymore, a `Date` or epoch milliseconds, given per message. It
+  travels in the message's `Deadline` header (ISO 8601 in UTC, written by `callDeadline.toMessage`
+  of `@leyyo/core` 2.0.266 or later; `headers` may not set it, `leyyo.pubsub.reserved-header`; a
+  value that is no time is `leyyo.core.call-deadline.invalid-time`, and nothing is sent). It is
+  never taken from the deadline of the call that publishes: a signal sent by a request is meant to
+  outlive it. A subscriber reads the header when the message's turn comes (after the messages
+  held before it, so a message that waited behind a slow handler counts too), on every driver, for
+  a pushed message (`deliver` answers `dropped`), an iterator and an isolated subscriber alike: a
+  message past its deadline is not handled; it is dropped, as every message pub/sub gives up on
+  (at most once, nothing kept), logged as a warning in its own context (`a pub/sub message past
+its deadline is not handled and dropped`) and counted in `pubsub_messages_expired_total` and as
+  `dropped`. A message in time runs with the time left as the deadline of its call
+  (`callDeadline.remainingMs`, `callDeadline.signal`), so the calls it makes send it on
+  (`Request-Timeout`); the message's own `signal` still ends at `handlerTimeoutMs` only. A header
+  that cannot be read is no deadline. The clocks of the publisher and the subscriber are compared,
+  so a deadline shorter than their drift is not reliable (pubsub-t243 to pubsub-t253).
+  ```ts
+  await pubsub.publish('prices.price-changed', { data: price, deadline: Date.now() + 5000 });
+  ```
 - A message over the limit of the system fails with `PubsubMessageTooLargeError` (413).
 - Every call of a connection (connecting, a publish, starting or resuming a subscriber, a ping)
   takes at most `callTimeoutMs` (120000 by default, 0 to 3600000, `0` turns it off,
@@ -429,11 +449,14 @@ no backlog, so nothing waiting is read. A pod without subscribers reports the pi
 | `pubsub_messages_published_total` | `connection`, `channel`           |
 | `pubsub_messages_received_total`  | `connection`, `channel`, `result` |
 | `pubsub_message_duration_seconds` | `connection`, `channel`           |
+| `pubsub_messages_expired_total`   | `connection`, `channel`           |
 
 `channel` is the channel the message was published to, also for a subscriber with a pattern.
 `result` is `ok`, `failed` (the handler threw, `@Input` included), `invalid` (not JSON) or
-`dropped` (over `maxPending`, still held when a stop gave up, or its handler failed once a stop
-aborted it); the last two have no duration. Without a metrics package plugged into the core (the application
+`dropped` (over `maxPending`, still held when a stop gave up, its handler failed once a stop
+aborted it, or its subscriber came to it after its deadline); the last two have no duration.
+`pubsub_messages_expired_total` counts the messages dropped for their deadline alone, by the
+channel or pattern of the subscription (pubsub-t245). Without a metrics package plugged into the core (the application
 imports no `@leyyo/app-infra`) nothing is measured.
 
 ## Tracing
@@ -519,7 +542,8 @@ export class StockReport {
 - A relayed publish takes about 27 µs awaited one by one and about 30 µs each when many go at
   once, against about 1.5 µs on the main thread (memory pub/sub, 5000 a round; `bench/relay.bench.ts`, `npm run bench`; Apple M3 Max, Node.js 26.12.1, 2026-12-16;
   the worker's start taken off).
-- The data crosses as the JSON the connection would send. The publishes of one worker leave in
+- The data crosses as the JSON the connection would send, a `deadline` as epoch milliseconds
+  (pubsub-t251). The publishes of one worker leave in
   the order it made them, also when it starts them at once without awaiting each (pubsub-t231).
 - The worker's publish waits for the main thread and fails with its error, revived as its class
   (a reserved header is `leyyo.pubsub.reserved-header`, as on the main thread). Its stack ends
@@ -731,6 +755,8 @@ export class ReportSubscriber {
 }
 ```
 
+- A message with a deadline gives the worker's call the time left (`callDeadline.remainingMs`),
+  read again from its header in the worker; one past its deadline starts no worker (pubsub-t252).
 - The message's `signal` (its `handlerTimeoutMs`, the stop of its subscriber, the close of its
   connection) aborts the worker's `isolated.signal`; the worker is terminated after the abort
   grace of `isolated.run`.

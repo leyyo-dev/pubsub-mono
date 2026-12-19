@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { asl, callHandler, DeveloperError, messaging } from '@leyyo/core';
+import { asl, callDeadline, callHandler, DeveloperError, messaging } from '@leyyo/core';
 import { PubsubUnavailableError, type PubsubBase, type PubsubMessage } from '@leyyo/pubsub';
 
 /** A connected pub/sub for the suite, with how to clean up afterwards. */
@@ -293,6 +293,45 @@ export function pubsubSuite(_file: number, create: PubsubSuiteFactory, waitMs = 
   });
 
   // Before [n.4], which closes the connection of the suite.
+  describe(`deadlines`, () => {
+    test(`[pubsub-t243] a message with a deadline ahead arrives with its Deadline header, and its handler has the time left as the deadline of its call`, async () => {
+      const name = channel('code-sent');
+      const seen: (number | undefined)[] = [];
+      const sub = await pubsub.subscribe({
+        channels: name,
+        handler: (m) => {
+          seen.push(callDeadline.fromMessage(m.headers), callDeadline.remainingMs);
+          return Promise.resolve();
+        },
+      });
+      await pubsub.publish(name, { data: {}, deadline: new Date(Date.now() + 600_000) });
+      await testTool.until(() => seen.length === 2, { timeoutMs: waitMs, intervalMs: 20 });
+      for (const leftMs of seen) {
+        assert.ok(leftMs !== undefined && leftMs > 0 && leftMs <= 600_000, String(leftMs));
+      }
+      await sub.stop();
+    });
+
+    test(`[pubsub-t244] a message that arrives after its deadline is not handled; the next one in time is`, async () => {
+      const name = channel('code-expired');
+      const got: number[] = [];
+      const sub = await pubsub.subscribe<number>({
+        channels: name,
+        handler: (m) => {
+          got.push(m.data);
+          return Promise.resolve();
+        },
+      });
+      await pubsub.publish(name, { data: 1, deadline: Date.now() - 1000 });
+      // A message in time, published after it, shows that the subscriber went past the late one.
+      await pubsub.publish(name, { data: 2, deadline: Date.now() + 600_000 });
+      await testTool.until(() => got.length > 0, { timeoutMs: waitMs, intervalMs: 20 });
+      await testTool.settle(50);
+      testMatch.same(got, [2]);
+      await sub.stop();
+    });
+  });
+
   describe(`iterate`, () => {
     test(`[pubsub-t28] yields the messages of its channels in order, until the signal aborts`, async () => {
       const created = channel('item-created');

@@ -137,6 +137,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   exported) for a name the worker did not attach (common-1683); `PubsubBase.publish` and `ping`
   relay (`leyyo.pubsub.publish`, `leyyo.pubsub.ping`), `subscribe` and `iterate` refuse
   (`leyyo.pubsub.subscribe-in-worker`).
+- The deadline of a message (server-441, `docs/design.md` decision 20) is the base's: `_wire`
+  writes `deadline` of `PublishInput` with `callDeadline.toMessage` (`deadline` is in
+  `RESERVED_HEADERS`), `_handle` reads it with `callDeadline.fromMessage` in the message's `event`
+  context and drops a message past it (`pubsubMetrics.expired`). A driver only carries the
+  headers as they are; `pubsubSuite` checks it (`deadlines`).
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 

@@ -1,5 +1,6 @@
 import {
   asl,
+  callDeadline,
   Fqn,
   type HandlerContext,
   Input,
@@ -50,6 +51,7 @@ export class IsolatedReportSubscriber {
       channel: message.channel,
       header: message.headers['correlation-id'] ?? '',
       correlationId: asl.correlationId ?? '',
+      leftMs: callDeadline.remainingMs ?? -1,
     });
   }
 }

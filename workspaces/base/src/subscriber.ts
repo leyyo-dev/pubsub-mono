@@ -1,5 +1,6 @@
 import {
   builtin,
+  callDeadline,
   compileHandler,
   connections,
   container as globalContainer,
@@ -1076,6 +1077,9 @@ class SubscriberPoolImpl implements SubscriberPool {
       );
     }
     const plan = compileHandler(cls, entry.member ?? '', { joinScope: true });
+    // The deadline of a call does not cross to the worker with its context; the message's own
+    // header gives it again, so the calls the handler makes send the time left on.
+    callDeadline.fromMessage(carried.headers);
     await this._handle(plan, {
       ...carried,
       signal: isolated.signal ?? new AbortController().signal,

@@ -89,6 +89,15 @@ describe('isolated workers', { timeout: 30_000 }, () => {
     await close();
   });
 
+  test('[pubsub-t251] the deadline a worker gives its message, a Date, is written by the main thread as it was given', async () => {
+    const { received, close } = await served();
+    const at = Date.now() + 600_000;
+    await report.run('publishWithDeadline', [at], OPTIONS);
+    await testTool.until(() => received.length === 1);
+    assert.equal(received[0]?.headers['Deadline'], new Date(at).toISOString());
+    await close();
+  });
+
   test('[pubsub-t184] a publish in an isolated worker goes out on the main thread connection with the call context; its error comes back', async () => {
     const pubsub = PubsubMemory.create().configure({}).attach();
     await pubsub.connect();

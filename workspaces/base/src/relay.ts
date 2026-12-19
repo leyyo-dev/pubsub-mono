@@ -66,7 +66,12 @@ class PubsubRelayImpl implements PubsubRelay {
     const call: RelayedPublish = {
       pubsub,
       channel,
-      input: { ...input, data: this._json(input.data) },
+      input: {
+        ...input,
+        data: this._json(input.data),
+        // Epoch milliseconds cross as they are, whatever the thread boundary does with a `Date`.
+        ...(input.deadline instanceof Date ? { deadline: input.deadline.getTime() } : {}),
+      },
     };
     await isolated.relay.call(RELAY_NAME, call);
   }
