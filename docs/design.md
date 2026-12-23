@@ -341,3 +341,17 @@ errors. The READMEs keep the reference of each package; this file gathers the re
     - **Unlike the broker:** pub/sub has no payload check, so nothing is told of the events of a
       late connection.
     - **Not done here:** the shared helper in `@leyyo/core` that record-39 names.
+22. **A publisher's payload asks for the ids of the project, not for the brands of formats**
+    (decided by the user, 2026-12-23, todo cli-884 of leyyo/common-mono): the rule of a remote's
+    input holds for a message too.
+    - **Nothing here takes a brand off.** `publish<D>` reads `D` from the value it is given, and
+      an `@Emit` method has the parameter type its author writes, so no type of this package
+      stripped a brand before, and none strips a project's brand now.
+    - **How it is written.** The method names `Unbranded<Dto>` of `@leyyo/rule-types` where its
+      callers hold plain values: `Email` and `Uuid` are then plain, `UserId` and `OrderId` are
+      still asked for. `@Input` checks the data before it is sent, so the brand of a format
+      proves nothing on the way in.
+    - **No dependency for it.** The type is imported by the publisher's own package, which has
+      `@leyyo/rule-types` already when its DTO names a format; `@leyyo/pubsub` does not re-export
+      it (the agent's choice: one definition, one place to import it from) and has no test of
+      it, the type's tests being in leyyo/http-mono (http-t353, http-t354).

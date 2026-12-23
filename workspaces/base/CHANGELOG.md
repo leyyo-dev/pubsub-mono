@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.75 (2026-12-23)
+
+Unbranded strips only the Format brands; a project's own brands stay (cli-884)
+
 ## 2.0.74 (2026-12-23)
 
 the host uses the core's attach watch; a leftover source attached at the end of the start is awaited and fails the start (record-39)

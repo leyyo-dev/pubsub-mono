@@ -532,6 +532,13 @@ export class LocalCachePublisher {
   connection.
 - `@Publisher` replaces the body of every `@Emit` method: the data goes through `@Input`, then to
   the channel. Both classes are injectable, stereotypes `subscriber` and `publisher`.
+- The data of an `@Emit` method has the type its author writes. Where callers hold plain values
+  for the formats of the DTO (`Email`, `Uuid` of `@leyyo/rule-types`), type it as
+  `changed(data: Unbranded<EntryChangedDto>, options?: EmitOptions)`, with `Unbranded` of
+  `@leyyo/rule-types`: `@Input` checks the data before it is sent, so the brand of a format is
+  not asked for. A brand of the project (`UserId`, `OrderId`) is still asked for, since it keeps
+  two ids apart (decided by the user, 2026-12-23). `publish` of a connection takes the data as
+  it is given.
 
 ### Publishers in an isolated worker
 
