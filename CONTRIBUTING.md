@@ -262,6 +262,11 @@ to one of them is made in all four:
   the refusal of a cluster and a proxy, `PUBSUB_NATS_SERVERS` (`ly-nats`),
   `PUBSUB_POSTGRES_HOST` (or `SQL_POSTGRES_HOST`) with `PUBSUB_POSTGRES_PASSWORD` (`ly-postgres`);
   it is skipped otherwise. The channels of a run start with a prefix of its own, so a shared server is fine.
+- A suite gated on a real server says what it runs against, first in its `describe`:
+  `vitestKit.useRealRun({ package, target, kind })` of `@leyyo/test/vitest`. A full run with the
+  server keys set and `LEYYO_REAL_RUNS=1` (`LEYYO_REAL_RUNS=1 npm test`) records it in
+  `docs/real-runs.json`; never with a filter (`-t`, one file), which would be recorded as the run
+  of the package.
 - The contract of every data source area (pool, setup, host, attach guard, optional connections,
   closed and dropped connections, health checks, hooks, metrics) runs from `dataSourceContractSuite` of `@leyyo/test/vitest` in
   `workspaces/base/test/contract.test.ts`, through the memory connection; the guard tests of

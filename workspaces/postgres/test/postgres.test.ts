@@ -6,12 +6,18 @@ import { PubsubPostgres } from '@leyyo/pubsub-postgres';
 import { sqls } from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { server } from './server.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when PUBSUB_POSTGRES_HOST (or SQL_POSTGRES_HOST) is set, with
 // PUBSUB_POSTGRES_PASSWORD; skipped otherwise. Channels of a run carry a prefix of their own.
 const options = server ?? { host: '', database: '', user: '' };
 
 describe.skipIf(server === undefined)('postgres', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/pubsub-postgres',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   pubsubSuite(2, async (prefix) => {
     const database = SqlPostgres.create(`${prefix}-db`).configure(options).attach();
     await database.connect();
@@ -29,6 +35,11 @@ describe.skipIf(server === undefined)('postgres', () => {
 });
 
 describe.skipIf(server === undefined)('postgres listener', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/pubsub-postgres',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   test('[pubsub-t110] a broken listener is taken again and listens on the same channels', async () => {
     const prefix = `r${String(process.pid)}x${String(Date.now())}`;
     const channel = `${prefix}.order-created`;

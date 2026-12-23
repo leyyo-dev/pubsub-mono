@@ -4,12 +4,18 @@ import { testTool } from '@leyyo/core/testing';
 import { PubsubUnavailableError } from '@leyyo/pubsub';
 import { pubsubSuite } from '@leyyo/pubsub-testing';
 import { PubsubNats } from '@leyyo/pubsub-nats';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when PUBSUB_NATS_SERVERS is set (e.g. `127.0.0.1:44222`, ly-nats);
 // skipped otherwise. Subjects of a run carry a prefix of their own.
 const servers = testTool.envOf('PUBSUB_NATS')['servers'];
 
 describe.skipIf(servers === undefined)('nats', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/pubsub-nats',
+    target: 'NATS 2 (nats:2)',
+    kind: 'container',
+  });
   pubsubSuite(2, async (prefix) => {
     const pubsub = PubsubNats.create(prefix)
       .configure({ servers: (servers ?? '').split(';') })
