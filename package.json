@@ -53,6 +53,7 @@
     "@eslint/js": "^10.0.1",
     "@leyyo/build": "^2.0.52",
     "@leyyo/cli-eslint": "^2.0.53",
+    "@leyyo/cli-ts": "^2.0.47",
     "@leyyo/core": "^2.0.249",
     "@types/node": "^26.6.5",
     "@vitest/coverage-v8": "^5.0.5",
