@@ -732,8 +732,22 @@ await pubsubs.get().publish('caches.entry-changed', { data: { key: 'order:42' } 
   publish stays as it is. A connection of the `request` scope never opens at start (also the memory
   connection, which opens at start by default), a subscriber in `pull` mode on one stops the start,
   and a direct `subscribe` in `pull` mode or `iterate` on one throws; one in `push` mode is allowed.
+- A connection attached inside a bootstrap hook (2026-12-23, record-39): a service that reads the
+  address of a tenant's server from its own store attaches it in a bootstrap hook, after
+  `PubsubHost` ran. In NestJS a client registered after the module's `onApplicationBootstrap` is
+  connected by hand. Here the host takes it in as it is attached: it is known to `connections`
+  and has its health check at once, its config is read, the `@Subscriber` and `@Publisher` classes
+  that name it are prepared and declared as for a connection attached in time (its subscribers
+  open it at start and subscribe at serve), and an eager one opens once. A wrong config, a failing
+  open or a refused declaration stops the start with its own error (`PubsubHost.connectLate`, at
+  `ready` and `verify`); the shutdown stops its subscribers and closes it.
+  `@OnBootstrap({ before: [PubsubHost] })` is not needed (it works too). A connection attached
+  while the application runs joins the same way, with a failure logged as an error
+  (`A pub/sub connection attached after the start failed`); it has no `@Subscriber` class, since a
+  subscriber or a publisher whose connection is still not attached at `verify` stops the start
+  (`leyyo.pubsub.not-found`), as before.
 
-**pubsub-u169** test-t150, test-t158, test-t151, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172, pubsub-t173, pubsub-t174
+**pubsub-u169** test-t150, test-t158, test-t151, pubsub-t165, pubsub-t166, pubsub-t168, pubsub-t64, pubsub-t171, pubsub-t172, pubsub-t173, pubsub-t174, pubsub-t258, pubsub-t259, pubsub-t260, pubsub-t261, pubsub-t262, pubsub-t263, pubsub-t264, pubsub-t265, pubsub-t266, pubsub-t267
 
 **pubsub-d189** pubsub-t187 — `connectionScope: 'request'` on a driver that runs `process` only:
 refused at attach, or at start when the options come from a config, never ignored.

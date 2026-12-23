@@ -15,7 +15,7 @@ import {
   type UniversalDecorator,
   typeRecords,
 } from '@leyyo/core';
-import type { PublishInput } from './base.ts';
+import { PUBSUB_DEFAULT_NAME, type PublishInput } from './base.ts';
 import { pubsubs } from './pool.ts';
 import { pubsubRelay } from './relay.ts';
 
@@ -130,14 +130,25 @@ export interface PublisherPool {
    * that open at start are open; declaring opens no connection.
    * Only the `@Publisher` classes of `container` (the global one by default) are declared, so an
    * application with its own `classes` declares only its own.
+   * With `pubsub`, only the publishers of the connection of that name are declared: the host
+   * declares connection by connection, those of a connection attached after its bootstrap hook as
+   * it is attached (record-39).
    * @throws {DeveloperError} `leyyo.pubsub.not-found`, `leyyo.core.messaging.not-allowed`.
    */
-  declare(container?: Container): void;
+  declare(container?: Container, pubsub?: string): void;
+  /**
+   * The names of the connections the `@Publisher` classes of `container` (the global one by
+   * default) publish to (`main` without one), attached or not, each once.
+   */
+  pubsubs(container?: Container): readonly string[];
 }
 
 class PublisherPoolImpl implements PublisherPool {
-  declare(container: Container = globalContainer): void {
+  declare(container: Container = globalContainer, only?: string): void {
     for (const cls of container.classesBy(publisherDef)) {
+      if (only !== undefined && this._pubsubOf(cls) !== only) {
+        continue;
+      }
       const [host] = registry.decoratorsOf(cls, { def: publisherDef });
       const pubsub = pubsubs.get((host?.options as PublisherOptions | undefined)?.pubsub);
       // The class publishes to the connection (`usedBy` of /infra/ready).
@@ -146,6 +157,16 @@ class PublisherPoolImpl implements PublisherPool {
         pubsub.declare((entry.options as EmitSpec).channel);
       }
     }
+  }
+
+  pubsubs(container: Container = globalContainer): readonly string[] {
+    return [...new Set(container.classesBy(publisherDef).map((cls) => this._pubsubOf(cls)))];
+  }
+
+  /** The name of the connection a `@Publisher` class publishes to; `main` without one. */
+  private _pubsubOf(cls: AnyClass): string {
+    const [host] = registry.decoratorsOf(cls, { def: publisherDef });
+    return (host?.options as PublisherOptions | undefined)?.pubsub ?? PUBSUB_DEFAULT_NAME;
   }
 }
 

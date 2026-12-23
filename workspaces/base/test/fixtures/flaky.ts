@@ -111,7 +111,11 @@ export class RefusingPubsub extends PubsubMemory {
     await super.sendPing();
   }
 
+  /** Opens begun, counted before they wait for `openGate`. */
+  opensBegun = 0;
+
   protected override async open(): Promise<void> {
+    this.opensBegun++;
     await this.openGate;
     await super.open();
   }

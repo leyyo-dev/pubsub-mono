@@ -29,12 +29,13 @@ import {
   type MessagingTarget,
   testResets,
 } from '@leyyo/core';
-import type {
-  DeliverResult,
-  PubsubMessage,
-  SubscribeOptions,
-  Subscription,
-  WireMessage,
+import {
+  type DeliverResult,
+  PUBSUB_DEFAULT_NAME,
+  type PubsubMessage,
+  type SubscribeOptions,
+  type Subscription,
+  type WireMessage,
 } from './base.ts';
 import { DeliveryModeItems, type DeliveryMode } from './delivery-mode.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
@@ -62,6 +63,8 @@ interface PreparedSubscriber {
   /** The class name of a decorated subscriber, the FQN of a lazy one. */
   readonly name: string;
   readonly connection: string;
+  /** How its methods take their messages; one mode for the class. */
+  readonly mode: DeliveryMode;
   readonly methods: readonly WaitingSubscriber[];
 }
 
@@ -228,8 +231,10 @@ export interface SubscriberPool {
    * connection opens at start, and `mount` subscribes it. The subscribers of a connection whose
    * listeners are off (`listeners: false`, `PUBSUB_<DRIVER>_LISTENERS=off`, `PUBSUB_LISTENERS=off`)
    * are held back instead, logged once at `info`, until `start`. `PubsubHost` calls it at
-   * bootstrap.
-   * @throws {DeveloperError} `leyyo.pubsub.duplicate-channel`, `leyyo.pubsub.not-found`,
+   * bootstrap. A subscriber whose connection is not attached yet is compiled and kept
+   * (`unattached`) until `prepareLate` of its connection; `mount` refuses the ones still left
+   * (`leyyo.pubsub.not-found`).
+   * @throws {DeveloperError} `leyyo.pubsub.duplicate-channel`,
    * `leyyo.core.connections.inbound-on-outbound` for a subscriber of an outbound driver, and the
    * checks of `compileHandler`; for a lazy subscriber `leyyo.pubsub.lazy-without-unit` when no
    * unit lists its FQN, and `leyyo.pubsub.lazy-declared-twice` for its class imported before the
@@ -268,9 +273,27 @@ export interface SubscriberPool {
    * Subscribes each prepared class with its channels (`prepare` runs first, with these options,
    * when nothing was prepared). A subscriber of an optional connection that is down waits for it
    * (`mountWaiting`). `PubsubHost` calls it during serve.
-   * @throws {DeveloperError} the checks of `prepare` and of `subscribe`.
+   * @throws {DeveloperError} the checks of `prepare` and of `subscribe`, and
+   * `leyyo.pubsub.not-found` for a subscriber whose connection is still not attached (nothing is
+   * subscribed then).
    */
   mount(options?: SubscriberMountOptions): Promise<void>;
+  /**
+   * Takes in the subscribers that `prepare` kept for a connection attached after it (record-39),
+   * as `prepare` does for one attached in time: each becomes an inbound user of the connection, so
+   * it opens at its start, or is held back when its subscribers are off. The next `mount`
+   * subscribes them. `PubsubHost` calls it as the connection is attached, after it made the
+   * connection known to `connections`. After `mount` there is nothing to take in: `mount` refused
+   * what was left, so a connection attached while the application runs has no prepared subscriber.
+   * @throws {DeveloperError} `leyyo.core.connections.inbound-on-outbound` and
+   * `leyyo.pubsub.request-inbound`, as `prepare`.
+   */
+  prepareLate(pubsub: string): void;
+  /**
+   * The names of the connections that prepared subscribers name and that are not attached, each
+   * once.
+   */
+  unattached(): readonly string[];
   /**
    * Starts the subscribers held back at start (`prepare`), of one connection or of all; their
    * connection opens when it is not open yet. A subscriber of an optional connection that is down
@@ -355,6 +378,8 @@ class SubscriberPoolImpl implements SubscriberPool {
   private readonly _lazy = new Map<string, LazySubscriber>();
   /** Whether `prepare` ran; a lazy subscriber declared later would never subscribe. */
   private _isPrepared = false;
+  /** The subscribers compiled by `prepare` whose connection was not attached, until `prepareLate`. */
+  private readonly _unattached: PreparedSubscriber[] = [];
 
   get mode(): DeliveryMode {
     return this._mode;
@@ -414,6 +439,7 @@ class SubscriberPoolImpl implements SubscriberPool {
     const compile = { ...given, container };
     this._isPrepared = true;
     this._isStopped = false;
+    this._unattached.length = 0;
     const entries: PreparedSubscriber[] = [];
     const records = new Map<string, LazyRecord>();
     for (const record of lazyRecords.of('subscriber')) {
@@ -457,9 +483,35 @@ class SubscriberPoolImpl implements SubscriberPool {
       declared.compile = compile;
       entries.push(this._prepareLazy(fqn, declared, mode));
     }
+    // One whose connection is not attached yet waits for it (`prepareLate`, record-39).
+    const attached = entries.filter((e) => pubsubs.find(e.connection) !== undefined);
+    this._unattached.push(...entries.filter((e) => !attached.includes(e)));
+    this._prepared = this._assign(attached);
+  }
+
+  prepareLate(pubsub: string): void {
+    const late = this._unattached.filter((u) => u.connection === pubsub);
+    for (const entry of late) {
+      this._unattached.splice(this._unattached.indexOf(entry), 1);
+    }
+    // `_prepared` is there while one is unattached: `mount` refuses to run with any left.
+    this._prepared?.push(...this._assign(late));
+  }
+
+  unattached(): readonly string[] {
+    return [...new Set(this._unattached.map((u) => u.connection))];
+  }
+
+  /**
+   * Makes each compiled subscriber a user of its attached connection and gives back the ones to
+   * subscribe; those of a connection whose subscribers are off are held back, logged once per
+   * connection.
+   */
+  private _assign(entries: readonly PreparedSubscriber[]): PreparedSubscriber[] {
     const prepared: PreparedSubscriber[] = [];
     const held = new Map<string, string[]>();
     for (const entry of entries) {
+      const { mode } = entry;
       const connection = connections.find('pubsub', entry.connection);
       if (mode !== 'push') {
         this._checkScope(entry.name, entry.connection);
@@ -484,12 +536,17 @@ class SubscriberPoolImpl implements SubscriberPool {
         subscribers: names,
       });
     }
-    this._prepared = prepared;
+    return prepared;
   }
 
   async mount(options: SubscriberMountOptions = {}): Promise<void> {
     if (this._prepared === undefined) {
       this.prepare(options);
+    }
+    const [missing] = this._unattached;
+    if (missing !== undefined) {
+      // As before record-39: a subscriber whose connection is never attached stops the start.
+      pubsubs.get(missing.connection);
     }
     const prepared = this._prepared ?? [];
     this._prepared = undefined;
@@ -601,6 +658,7 @@ class SubscriberPoolImpl implements SubscriberPool {
     this._isStopped = true;
     this._waiting.length = 0;
     this._held.length = 0;
+    this._unattached.length = 0;
     this._prepared = undefined;
     const running = this._subscriptions.splice(0);
     await Promise.allSettled(running.map((m) => m.subscription.stop()));
@@ -619,6 +677,7 @@ class SubscriberPoolImpl implements SubscriberPool {
     this._prepared = undefined;
     this._lazy.clear();
     this._isPrepared = false;
+    this._unattached.length = 0;
   }
 
   /** Keeps a subscription, findable by its connection and channels for `deliver`. */
@@ -685,14 +744,15 @@ class SubscriberPoolImpl implements SubscriberPool {
   /** Compiles the `@OnChannel` methods of a class into what `_subscribe` subscribes. */
   private _prepare(cls: AnyClass, compile: CompileOptions, mode: DeliveryMode): PreparedSubscriber {
     const options = this._classOptions(cls) ?? {};
-    const pubsub = pubsubs.get(options.pubsub);
+    const connection = options.pubsub ?? PUBSUB_DEFAULT_NAME;
     const methods = this._compile(cls, compile);
     return {
       name: cls.name,
-      connection: pubsub.name,
+      connection,
+      mode,
       methods: methods.map(({ plan, channels }) => ({
         name: cls.name,
-        connection: pubsub.name,
+        connection,
         options: {
           channels,
           mode,
@@ -714,10 +774,11 @@ class SubscriberPoolImpl implements SubscriberPool {
   ): PreparedSubscriber {
     const { options, host } = declared;
     const container = declared.compile.container;
-    const connection = pubsubs.get(options.pubsub).name;
+    const connection = options.pubsub ?? PUBSUB_DEFAULT_NAME;
     return {
       name: fqn,
       connection,
+      mode,
       methods: options.channels.map((target) => {
         const channel = messagingPolicyTool.nameOf(target);
         return {

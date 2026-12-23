@@ -55,6 +55,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   opens at bootstrap when nothing else decides. `PubsubConfig`
   (`PUBSUB_EAGER`, `PUBSUB_LISTENERS`) wins over the `eager` and `listeners` of every
   connection.
+- A connection attached after the host's bootstrap hook (record-39): the pool's `onAdd` tells
+  `pubsubAttachWatch` (`src/attach-watch.ts`), the host registers it with `connections` and its
+  health check at once and runs the rest of bootstrap for it in the background (`_joinLate`:
+  config, `subscribers.prepareLate`, `connections.start`, `publishers.declare(container, name)`);
+  `connectLate` (`ready`, `verify`) waits for it and refuses the subscribers and publishers whose
+  connection is still missing (`docs/design.md`, decision 21). Drivers need no code for it.
 - Channels follow the topic names of `nam.9`: `<domain>.<event-name>`, kebab-case segments;
   `dataVersion` travels in a header, and only a breaking change that subscribers cannot read side
   by side moves to a channel ending in `v2`, `v3`, ... (`nam.9.2`, 2026-12-16; the first version

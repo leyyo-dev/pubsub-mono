@@ -9,11 +9,14 @@ import {
   Injectable,
   logger,
   OnBootstrap,
+  OnReady,
   OnServe,
   OnShutdown,
+  OnVerify,
   tasks,
   timeLimits,
 } from '@leyyo/core';
+import { pubsubAttachWatch } from './attach-watch.ts';
 import type { PubsubBase } from './base.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubs } from './pool.ts';
@@ -31,17 +34,25 @@ const DEFAULT_SHUTDOWN_MS = 10_000;
  * `@leyyo/core`: the server answers its ping and every subscriber of the pod takes messages (a
  * down one makes the check `DOWN`, so the service `DEGRADED`), with the subscribers in its
  * details, and `pubsubMetrics` measures the messages; both reach the endpoints once the
- * application plugs a health and metrics package into the core. Joins the application when the
- * package is imported; never call it yourself.
+ * application plugs a health and metrics package into the core.
+ * A connection attached after `bootstrap` ran (inside a bootstrap hook that runs after it, or
+ * while the application runs) joins the same way as it is attached, with the subscribers and
+ * publishers that name it.
+ * Joins the application when the package is imported; never call it yourself.
  */
 @Injectable()
 export class PubsubHost {
   /** Removes the main thread's side of the relay of isolated workers. */
   private _unserve: (() => void) | undefined;
+  /** The starts of the connections attached after `bootstrap`, not waited for yet. */
+  private _late: Promise<unknown>[] = [];
+  /** Whether the start still waits for the late ones (`connectLate` at `verify` has not run). */
+  private _isStarting = true;
 
   /** Starts the host explicitly outside the application lifecycle. */
   async connect(): Promise<void> {
     await this.bootstrap();
+    await this.connectLate();
     await this.activate();
   }
 
@@ -60,6 +71,8 @@ export class PubsubHost {
    * the relay that publishes for isolated workers (`isolated.relay` of `@leyyo/core`); in an
    * isolated worker it does nothing: the worker opens no connection, mounts no subscriber, and its
    * publishes go to the main thread.
+   * A subscriber or a publisher of a connection that is not attached yet waits for it until
+   * `connectLate` at `verify`, which refuses the ones still left (`leyyo.pubsub.not-found`).
    * @throws {DeveloperError} `leyyo.pubsub.eager-request` for `PUBSUB_EAGER=true` on a connection
    * of the request scope, and the checks of the setups, of `subscribers.prepare`
    * (`leyyo.pubsub.request-inbound`).
@@ -75,6 +88,12 @@ export class PubsubHost {
     this._unserve = pubsubRelay.serve((name) => pubsubs.get(name));
     pubsubs.$leyyo.verify();
     const list = pubsubs.list();
+    // From here on a connection joins as it is attached (record-39).
+    this._late = [];
+    this._isStarting = true;
+    pubsubAttachWatch.watch((p) => {
+      this._startLate(p);
+    });
     // Read and checked at start, also for a connection that opens later.
     list.forEach((p) => p.$leyyo.options());
     const specs = list.map((p) => this._specOf(p));
@@ -87,7 +106,102 @@ export class PubsubHost {
     }
     await connections.startAll(specs);
     this._registerChecks();
-    publishers.declare(container);
+    // Connection by connection: the publishers of one not attached yet are declared as it is
+    // attached.
+    list.forEach((p) => {
+      publishers.declare(container, p.name);
+    });
+  }
+
+  /**
+   * Waits for the connections attached after `bootstrap` (inside a bootstrap or a ready hook): the
+   * config of each was read as it was attached, its subscribers prepared and its publishers
+   * declared, and it opened then when it has a subscriber or is eager. A wrong config, a required
+   * connection that cannot open or a declaration that is refused stops the start here, as in
+   * `bootstrap`. Runs at `ready` and again at `verify`, after every ready hook; at `verify` a
+   * subscriber or a publisher whose connection is still not attached stops the start, as it did at
+   * bootstrap. A connection attached later still joins (its failure logged as an error).
+   * @throws {ConfigLoadError}, the errors of a connection's open, the checks of
+   * `subscribers.prepare` and `publishers.declare`, and {DeveloperError} `leyyo.pubsub.not-found`.
+   */
+  @OnReady()
+  @OnVerify()
+  async connectLate(call?: HookCall): Promise<void> {
+    if (pubsubRelay.isActive) {
+      return;
+    }
+    try {
+      while (this._late.length > 0) {
+        const batch = this._late;
+        this._late = [];
+        const failed = (await Promise.allSettled(batch)).find((r) => r.status === 'rejected');
+        if (failed !== undefined) {
+          throw failed.reason;
+        }
+      }
+      if (call?.stage !== 'ready') {
+        this._assertAttached();
+      }
+    } finally {
+      if (call?.stage !== 'ready') {
+        this._isStarting = false;
+      }
+    }
+  }
+
+  /**
+   * Brings a connection attached after `bootstrap` into the lifecycle: known to `connections` at
+   * once, so its first publish opens it; the rest (`_joinLate`) in the background, waited for by
+   * `connectLate` during the start and logged as an error after it.
+   */
+  private _startLate(pubsub: PubsubBase): void {
+    const spec = this._specOf(pubsub, false);
+    connections.register(spec);
+    this._registerChecks([pubsub]);
+    // After the code that attached it, as the rest of a setup written right after `.attach()`.
+    const starting = Promise.resolve().then(() => this._joinLate(pubsub));
+    if (this._isStarting) {
+      // `connectLate` reads the error; this copy keeps one nobody waits for from being unhandled.
+      starting.catch(() => undefined);
+      this._late.push(starting);
+      return;
+    }
+    starting.catch((e: unknown) => {
+      log.error('A pub/sub connection attached after the start failed', e, {
+        connection: pubsub.name,
+        driver: pubsub.tech,
+      });
+    });
+  }
+
+  /**
+   * What `bootstrap` does for a connection attached in time, for one attached late, in its order:
+   * the config read, its subscribers prepared (they decide whether it opens), the connection
+   * started and its publishers declared. The serve hook subscribes its subscribers with the
+   * others; one attached after the start has none (`connectLate` refused the subscribers and
+   * publishers of a connection still missing at `verify`).
+   */
+  private async _joinLate(pubsub: PubsubBase): Promise<void> {
+    pubsub.$leyyo.options();
+    if (!tasks.isTask) {
+      subscribers.prepareLate(pubsub.name);
+    }
+    await connections.start(this._specOf(pubsub));
+    publishers.declare(containerOf(this), pubsub.name);
+  }
+
+  /**
+   * Refuses a subscriber or a publisher whose connection was not attached by the end of the start.
+   * @throws {DeveloperError} `leyyo.pubsub.not-found`.
+   */
+  private _assertAttached(): void {
+    const named = [
+      ...(tasks.isTask ? [] : subscribers.unattached()),
+      ...publishers.pubsubs(containerOf(this)),
+    ];
+    for (const name of named) {
+      pubsubs.get(name);
+    }
   }
 
   /** Starts delivery after startup verification. Subscription failures still fail startup. */
@@ -109,6 +223,8 @@ export class PubsubHost {
   async close(call?: HookCall): Promise<void> {
     this._unserve?.();
     this._unserve = undefined;
+    pubsubAttachWatch.unwatch();
+    this._late = [];
     connections.stop('pubsub');
     const phaseMs = Math.floor((call?.timeoutMs ?? DEFAULT_SHUTDOWN_MS) / 3);
     const stopping = closing.quietly(() => subscribers.stop(), {
@@ -131,7 +247,7 @@ export class PubsubHost {
   }
 
   /** How `connections` opens a connection, and when (its direction, whether it is eager). */
-  private _specOf(pubsub: PubsubBase): ConnectionSpec {
+  private _specOf(pubsub: PubsubBase, isEager = pubsub.$leyyo.isEager()): ConnectionSpec {
     return {
       area: 'pubsub',
       name: pubsub.name,
@@ -141,13 +257,13 @@ export class PubsubHost {
       unavailable: () =>
         new PubsubUnavailableError({ connection: pubsub.name, driver: pubsub.tech, op: 'down' }),
       direction: pubsub.direction,
-      isEager: pubsub.$leyyo.isEager(),
+      isEager,
     };
   }
 
   /** A non-critical health check per connection, once per process. */
-  private _registerChecks(): void {
-    for (const connection of pubsubs.list()) {
+  private _registerChecks(list: readonly PubsubBase[] = pubsubs.list()): void {
+    for (const connection of list) {
       const name = `pubsub-${connection.name}`;
       if (!healthChecks.has(name)) {
         healthChecks.register({

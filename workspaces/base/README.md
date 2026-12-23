@@ -189,6 +189,27 @@ PubsubNats.configure({ servers, eager: true }); // opens at bootstrap without su
 PubsubNats.named('events').configure({ servers, listeners: false }); // its subscribers held back
 ```
 
+- A connection attached after `PubsubHost` ran its bootstrap hook (inside a bootstrap hook of the
+  application that runs after it, a ready hook, or while the application runs) joins the lifecycle
+  as it is attached (pubsub-t258 … pubsub-t267): it is known to `connections` and gets its health
+  check `pubsub-<name>` at once, so its first publish opens it; its config is read, the
+  `@Subscriber` and `@Publisher` classes that name it are prepared and declared as for one attached
+  in time (a subscriber opens it at start and subscribes at serve, held back when its listeners
+  are off), and an eager one opens, once. During the start `PubsubHost.connectLate` (a hook of
+  `ready` and of `verify`) waits for all of it: a wrong config, an open that fails or a
+  declaration that is refused stops the start with its own error. After the start a failure is
+  logged as an error (`A pub/sub connection attached after the start failed`) and the next call on
+  the connection fails with it. The shutdown stops its subscribers and closes it; one attached
+  after the shutdown is not opened. `@OnBootstrap({ before: [PubsubHost] })` is not needed (it
+  works too). The module of `@leyyo/pubsub` (or a driver) must be imported before the start, so
+  that `PubsubHost` is part of the application.
+  - A subscriber or a publisher whose connection is still not attached when the ready hooks are
+    over stops the start with `leyyo.pubsub.not-found`, as it always did; the error now comes from
+    `connectLate` at `verify` (or from `subscribers.mount`) instead of the bootstrap hook.
+  - So a connection attached while the application runs has no `@Subscriber` or `@Publisher` class
+    of its own: use `subscribe` and `publish` on it. A lazy subscriber is still declared before
+    the start (`leyyo.pubsub.lazy-after-start`).
+  - In an isolated worker nothing joins: the worker opens no connection.
 - A connection that opens on its first publish makes its connection then, so a publish-only
   service that never publishes never connects (pubsub-t164). That first publish pays the connect, and a wrong
   secret or an unreachable server shows on it, not at start. Concurrent first publishes share one
