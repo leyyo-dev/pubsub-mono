@@ -92,6 +92,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   repo (`SqlPostgres`, `CacheRedis`) does not pass its own hooks to that root.
   A driver built on another repo's driver passes the root's area to `shareOf(own, attached, area)`
   (`sql` for postgres, `cache` for redis); the shared connection goes out as `sharedWith`.
+- Endpoints for a hook attached late (2026-12-23): `src/pool.ts` registers the area's source
+  (`messagingHookTool.registerSource(pubsubHooks, ...)`), which reads `$leyyo.endpoints()` of the
+  attached connections: the endpoints of the living subscribers and of the writers `declare`
+  marked in the writers cache. A new place that calls `messagingHookTool.declared` must be
+  readable there too, with the same input. Drivers need no code for it.
   A driver implements `open()` (does nothing when open) and `disconnect()`; `connect()` is the
   base's.
 - A handler may stop its own subscription, drain or close its own connection (`[n.4]` of

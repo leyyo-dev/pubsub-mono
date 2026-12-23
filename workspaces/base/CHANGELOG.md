@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.76 (2026-12-23)
+
+a hook attached late reads the endpoints again from the pool; a reopened connection gives its declared writers again (prd.11)
+
 ## 2.0.75 (2026-12-23)
 
 Unbranded strips only the Format brands; a project's own brands stay (cli-884)

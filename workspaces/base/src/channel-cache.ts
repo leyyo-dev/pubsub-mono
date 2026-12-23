@@ -54,6 +54,11 @@ export class ChannelCache<V> {
     this._items.set(channel, value);
   }
 
+  /** Every channel with its entry, least recently used first; marks none as used. */
+  entries(): [channel: string, value: V][] {
+    return [...this._items];
+  }
+
   /** Logs an eviction: a warning the first time, a debug line after. */
   private _evicted(max: number): void {
     if (this._isFullTold) {

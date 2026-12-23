@@ -169,6 +169,13 @@ export const PUBSUB_DEFAULT_NAME = 'main';
  */
 export type PubsubSettings<O extends object, C extends object> = SourceSettings<O, C>;
 
+/** The publisher side of a channel: the marker of its messages, and whether `declare` named it. */
+interface PubsubWriter {
+  readonly marker: () => void;
+  readonly policy: MessagingPolicy | undefined;
+  isDeclared: boolean;
+}
+
 /**
  * What only the packages of leyyo use of a connection (`nam.1.6`).
  * @internal
@@ -191,6 +198,12 @@ export interface PubsubBaseLeyyo<O> {
    */
   isListening(): boolean;
   /** Pauses the subscribers the command of the hub names (`docs/hooks.md` 7.4 of leyyo/common-mono). */
+  /**
+   * The endpoints the connection has now, as they were given to the hooks: those of its living
+   * subscribers and the writers it declared (`declare`); none while it is closed. The pool gives
+   * them to `messagingHookTool.registerSource`, for a hook attached after they were declared.
+   */
+  endpoints(): MessagingEndpointInput[];
   pauseReaders(command: MessagingReaderCommand): Promise<void>;
   /** Resumes the subscribers the command names that no other pause holds. */
   resumeReaders(command: MessagingReaderCommand): Promise<void>;
@@ -502,9 +515,11 @@ export abstract class PubsubBase<
   /** The message whose handler makes a call: a subscriber that stops itself never waits for itself. */
   private readonly _turns = new AsyncLocalStorage<Turn>();
   private _pubsubOpenedAt: number | undefined;
+  /** Set by `close`, cleared by the next open: a closed connection gives no endpoint. */
+  private _pubsubIsClosed = false;
   private _pubsubShared: { readonly area: string; readonly name: string } | undefined;
-  /** The markers of the channels the connection published to (`_writerOf`), `maxChannels` of them. */
-  private readonly _pubsubWriters: ChannelCache<() => void>;
+  /** The publisher sides of the channels published to or declared (`_writerOf`), `maxChannels` of them. */
+  private readonly _pubsubWriters: ChannelCache<PubsubWriter>;
   /** The open under way, shared by the callers of `connect` meanwhile. */
   private _pubsubOpening: Promise<void> | undefined;
   private _pubsubOpenAbort: AbortController | undefined;
@@ -558,6 +573,7 @@ export abstract class PubsubBase<
       isEager: () => this._isEager(),
       isListening: () => this._areaSettings()?.listeners ?? this.resolved().listeners !== false,
       library: this._pubsubLibrary,
+      endpoints: () => this._pubsubEndpoints(),
       pauseReaders: (command) => this._pauseReaders(command),
       resumeReaders: (command) => this._resumeReaders(command),
     };
@@ -902,6 +918,7 @@ export abstract class PubsubBase<
       return;
     }
     this._pubsubOpenedAt = Date.now();
+    this._pubsubIsClosed = false;
     sourceHookTool.opened(pubsubHooks, {
       area: 'pubsub',
       tech: this.tech,
@@ -929,6 +946,8 @@ export abstract class PubsubBase<
     );
     const running = [...this._running];
     this._running.clear();
+    // A closed connection has no endpoint to read again, until it opens again.
+    this._pubsubIsClosed = true;
     running.forEach((r) => r.resuming?.abort());
     const stopping = Promise.allSettled(running.map((r) => this._stop(r)));
     if (timeoutMs === undefined) {
@@ -1038,7 +1057,7 @@ export abstract class PubsubBase<
     const message = this._wire(input);
     await this._run('publish', () => this.send(this._wirePrefix() + channel, message));
     pubsubMetrics.published(this.name, channel);
-    this._writerOf(channel, target)();
+    this._writerOf(channel, messagingPolicyTool.policyOf(target)).marker();
   }
 
   /**
@@ -1051,10 +1070,10 @@ export abstract class PubsubBase<
     const channel = messagingPolicyTool.nameOf(target);
     this._checkChannel(channel, false);
     messagingPolicyTool.checkDeclared('pubsub', target, 'writer');
-    messagingHookTool.declared(
-      pubsubHooks,
-      this._writerEndpoint(channel, messagingPolicyTool.policyOf(target)),
-    );
+    const policy = messagingPolicyTool.policyOf(target);
+    // Kept with the writer of the channel, so a hook attached later still learns of it.
+    this._writerOf(channel, policy).isDeclared = true;
+    messagingHookTool.declared(pubsubHooks, this._writerEndpoint(channel, policy));
   }
 
   /**
@@ -1661,17 +1680,34 @@ export abstract class PubsubBase<
   /** Closes the connection; listeners are stopped already. */
   protected abstract disconnect(signal?: AbortSignal): Promise<void>;
 
-  /** The marker of the publisher side of a channel, made on its first publish. */
-  private _writerOf(channel: string, target: MessagingTarget): () => void {
-    let marker = this._pubsubWriters.get(channel);
-    if (marker === undefined) {
-      marker = messagingHookTool.observer(
-        pubsubHooks,
-        this._writerEndpoint(channel, messagingPolicyTool.policyOf(target)),
-      );
-      this._pubsubWriters.set(channel, marker);
+  /**
+   * The publisher side of a channel, made on its first publish or by `declare`. A dropped one
+   * (`maxChannels`) is made again on the next publish, and is no longer among the declared ones a
+   * hook attached later reads.
+   */
+  private _writerOf(channel: string, policy: MessagingPolicy | undefined): PubsubWriter {
+    let writer = this._pubsubWriters.get(channel);
+    if (writer === undefined) {
+      writer = {
+        marker: messagingHookTool.observer(pubsubHooks, this._writerEndpoint(channel, policy)),
+        policy,
+        isDeclared: false,
+      };
+      this._pubsubWriters.set(channel, writer);
     }
-    return marker;
+    return writer;
+  }
+
+  /** The endpoints of the living subscribers and of the declared writers; none after a close. */
+  private _pubsubEndpoints(): MessagingEndpointInput[] {
+    if (this._pubsubIsClosed) {
+      return [];
+    }
+    const writers = this._pubsubWriters
+      .entries()
+      .filter(([, writer]) => writer.isDeclared)
+      .map(([channel, writer]) => this._writerEndpoint(channel, writer.policy));
+    return [...[...this._running].flatMap((r) => r.endpoints), ...writers];
   }
 
   /** The endpoint of the publisher side of a channel. */

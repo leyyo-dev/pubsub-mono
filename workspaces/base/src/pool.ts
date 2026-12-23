@@ -3,7 +3,9 @@ import {
   DeveloperError,
   stereotypes,
   messagingCommandTool,
+  messagingHookTool,
   type DataSourcePool,
+  type MessagingEndpointInput,
 } from '@leyyo/core';
 import { PUBSUB_DEFAULT_NAME, type PubsubBase } from './base.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
@@ -82,14 +84,29 @@ class PubsubPoolImpl extends DataSourcePoolImpl<PubsubBase, PubsubHook> {
     return relayed;
   }
 
+  /**
+   * The endpoints of the attached connections, for a hook attached after they were declared
+   * (`messagingHookTool.registerSource`); it attaches no setup left without `.attach()`.
+   */
+  endpoints(): MessagingEndpointInput[] {
+    return this.$leyyo.attached().flatMap((p) => p.$leyyo.endpoints());
+  }
+
   override $testReset(): void {
     this._relayed.clear();
     super.$testReset();
   }
 }
 
+const pubsubPool = new PubsubPoolImpl();
+
 /** The pub/sub connections of the process: `pubsubs.get('main')`. */
-export const pubsubs: PubsubPool = new PubsubPoolImpl();
+export const pubsubs: PubsubPool = pubsubPool;
+
+// A hook attached after the subscribers started and the publishers were declared reads them again
+// from the connections, which keep them anyway; without a hook nothing is read (leyyo/common-mono
+// `docs/hooks.md`, section 7.1).
+messagingHookTool.registerSource(pubsubHooks, () => pubsubPool.endpoints());
 
 // The subscribers of every connection take the pause and resume of the hub, when
 // HUB_MESSAGING_COMMANDS (of `@leyyo/app-hub`) names `pubsub` (leyyo/common-mono `docs/hooks.md`, section 7.4).

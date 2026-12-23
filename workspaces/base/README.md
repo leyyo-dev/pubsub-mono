@@ -410,6 +410,15 @@ A hook is attached at three levels (`docs/hooks.md` of leyyo/common-mono, sectio
   it, and at the first publish to a channel (`role: 'writer'`). Each is sent once per process and
   endpoint, again every 7 days (an observed one only when it was used since) (pubsub-t75).
 - A publisher is declared at bootstrap for every `@Emit` method, or by `pubsub.declare(channel)`.
+- Without a hook that would take them nothing is kept or sent (2026-12-23). A hook attached
+  after the subscribers started and the publishers were declared (`pubsubs.hook`,
+  `sourceHooks.hook`, `hub.use`) still learns them: the attached connections are read again
+  once, their living subscribers and their declared publishers (pubsub-t270, pubsub-t272);
+  without a hook they are never read (pubsub-t271). A subscriber that stopped, a publisher that
+  only published (it is told as observed with its next message), a closed connection and a
+  declared channel that left the `maxChannels` writers of its connection are not among them. A
+  closed connection gives nothing; opened again, it gives the publishers declared before the
+  close again (pubsub-t273, with the transport of the hub as the late hook).
 - Hooks run after the work, never awaited by it; a failing hook is logged and dropped (pubsub-t208). Nothing is
   built while no hook is attached. Only the application attaches (`attachGuard`). Memory
   connections report too.
