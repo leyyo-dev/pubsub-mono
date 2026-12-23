@@ -290,9 +290,17 @@ errors. The READMEs keep the reference of each package; this file gathers the re
     check, never opened when eager, and a `@Subscriber` or `@Publisher` class that named it stopped
     the start with `leyyo.pubsub.not-found` at the host's bootstrap hook, so attaching in an
     application's own hook needed `before: [PubsubHost]`.
-    - **The watch.** The pool tells the host of every attach through `onAdd` and
-      `pubsubAttachWatch` (`src/attach-watch.ts`, internal; watched from the moment the host took
-      its list until its shutdown hook, and forgotten by `pubsubs.$testReset()`). In the attach
+    - **The watch.** The pool tells the host of every attach through its own watch
+      (`pubsubs.$leyyo.watch`, the `createAttachWatch` of `@leyyo/core`; watched from the moment
+      the host took its list until its shutdown hook, and put back by `pubsubs.$testReset()`).
+      Since 2026-12-23 the host uses the core's watch (`@leyyo/core` 2.0.269) instead of a copy of
+      its own: the listeners, the late starts collected during the start and the loop that waits
+      for them are the core's (`begin`, `late`, `settle`); what the host does with a late
+      connection stayed here. In the same change the check of the named connections at `verify`
+      is followed by a second wait: a setup left without `.attach()` that this check attaches
+      was started and never waited for, so its failure was silent; it stops the start now
+      (pubsub-t268), and a start that fails at `verify` waits for the late starts still running
+      before it throws its first error. In the attach
       itself the host registers the connection with `connections` (not eager yet, since its config
       is not read) and its health check, so its first publish opens it (`ensureOpen`, one shared
       open) whichever hook uses it first.

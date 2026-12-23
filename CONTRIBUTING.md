@@ -55,8 +55,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   opens at bootstrap when nothing else decides. `PubsubConfig`
   (`PUBSUB_EAGER`, `PUBSUB_LISTENERS`) wins over the `eager` and `listeners` of every
   connection.
-- A connection attached after the host's bootstrap hook (record-39): the pool's `onAdd` tells
-  `pubsubAttachWatch` (`src/attach-watch.ts`), the host registers it with `connections` and its
+- A connection attached after the host's bootstrap hook (record-39): the pool tells its watch
+  (`pubsubs.$leyyo.watch`, `createAttachWatch` of `@leyyo/core`), the host registers it with `connections` and its
   health check at once and runs the rest of bootstrap for it in the background (`_joinLate`:
   config, `subscribers.prepareLate`, `connections.start`, `publishers.declare(container, name)`);
   `connectLate` (`ready`, `verify`) waits for it and refuses the subscribers and publishers whose

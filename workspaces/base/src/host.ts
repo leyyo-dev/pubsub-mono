@@ -16,7 +16,6 @@ import {
   tasks,
   timeLimits,
 } from '@leyyo/core';
-import { pubsubAttachWatch } from './attach-watch.ts';
 import type { PubsubBase } from './base.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubs } from './pool.ts';
@@ -26,6 +25,8 @@ import { pubsubRelay } from './relay.ts';
 
 const log = logger.named('leyyo.pubsub.PubsubHost');
 const DEFAULT_SHUTDOWN_MS = 10_000;
+/** The watch of the pool (`createAttachWatch` of `@leyyo/core`): the connections attached late. */
+const watch = pubsubs.$leyyo.watch;
 
 /**
  * Puts the pub/sub connections into the lifecycle: a connection with a subscriber (or an eager one)
@@ -44,10 +45,6 @@ const DEFAULT_SHUTDOWN_MS = 10_000;
 export class PubsubHost {
   /** Removes the main thread's side of the relay of isolated workers. */
   private _unserve: (() => void) | undefined;
-  /** The starts of the connections attached after `bootstrap`, not waited for yet. */
-  private _late: Promise<unknown>[] = [];
-  /** Whether the start still waits for the late ones (`connectLate` at `verify` has not run). */
-  private _isStarting = true;
 
   /** Starts the host explicitly outside the application lifecycle. */
   async connect(): Promise<void> {
@@ -89,11 +86,8 @@ export class PubsubHost {
     pubsubs.$leyyo.verify();
     const list = pubsubs.list();
     // From here on a connection joins as it is attached (record-39).
-    this._late = [];
-    this._isStarting = true;
-    pubsubAttachWatch.watch((p) => {
-      this._startLate(p);
-    });
+    watch.begin();
+    watch.watch(this._startLate);
     // Read and checked at start, also for a connection that opens later.
     list.forEach((p) => p.$leyyo.options());
     const specs = list.map((p) => this._specOf(p));
@@ -130,49 +124,43 @@ export class PubsubHost {
     if (pubsubRelay.isActive) {
       return;
     }
-    try {
-      while (this._late.length > 0) {
-        const batch = this._late;
-        this._late = [];
-        const failed = (await Promise.allSettled(batch)).find((r) => r.status === 'rejected');
-        if (failed !== undefined) {
-          throw failed.reason;
-        }
-      }
-      if (call?.stage !== 'ready') {
-        this._assertAttached();
-      }
-    } finally {
-      if (call?.stage !== 'ready') {
-        this._isStarting = false;
-      }
+    if (call?.stage === 'ready') {
+      await watch.settle(false);
+      return;
     }
+    try {
+      await watch.settle(false);
+      // The check reads the pool, which attaches a setup left without `.attach()`: such a late
+      // one is waited for below, so its failure stops the start too (pubsub-t268).
+      this._assertAttached();
+    } catch (e) {
+      // The start ends on a failure too; what still opens is waited for, its error not thrown
+      // over the first one.
+      await watch.settle().catch(() => undefined);
+      throw e;
+    }
+    await watch.settle();
   }
 
   /**
    * Brings a connection attached after `bootstrap` into the lifecycle: known to `connections` at
    * once, so its first publish opens it; the rest (`_joinLate`) in the background, waited for by
-   * `connectLate` during the start and logged as an error after it.
+   * `connectLate` during the start and logged as an error after it. A field, so the same function
+   * is watched once however often the host starts.
    */
-  private _startLate(pubsub: PubsubBase): void {
+  private readonly _startLate = (pubsub: PubsubBase): void => {
     const spec = this._specOf(pubsub, false);
     connections.register(spec);
     this._registerChecks([pubsub]);
     // After the code that attached it, as the rest of a setup written right after `.attach()`.
     const starting = Promise.resolve().then(() => this._joinLate(pubsub));
-    if (this._isStarting) {
-      // `connectLate` reads the error; this copy keeps one nobody waits for from being unhandled.
-      starting.catch(() => undefined);
-      this._late.push(starting);
-      return;
-    }
-    starting.catch((e: unknown) => {
+    watch.late(starting, (e) => {
       log.error('A pub/sub connection attached after the start failed', e, {
         connection: pubsub.name,
         driver: pubsub.tech,
       });
     });
-  }
+  };
 
   /**
    * What `bootstrap` does for a connection attached in time, for one attached late, in its order:
@@ -223,8 +211,7 @@ export class PubsubHost {
   async close(call?: HookCall): Promise<void> {
     this._unserve?.();
     this._unserve = undefined;
-    pubsubAttachWatch.unwatch();
-    this._late = [];
+    watch.unwatch();
     connections.stop('pubsub');
     const phaseMs = Math.floor((call?.timeoutMs ?? DEFAULT_SHUTDOWN_MS) / 3);
     const stopping = closing.quietly(() => subscribers.stop(), {

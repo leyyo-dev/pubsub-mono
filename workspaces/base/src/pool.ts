@@ -5,7 +5,6 @@ import {
   messagingCommandTool,
   type DataSourcePool,
 } from '@leyyo/core';
-import { pubsubAttachWatch } from './attach-watch.ts';
 import { PUBSUB_DEFAULT_NAME, type PubsubBase } from './base.ts';
 import { pubsubHooks, type PubsubHook } from './hooks.ts';
 import { PubsubRelayed } from './relayed.ts';
@@ -46,8 +45,6 @@ class PubsubPoolImpl extends DataSourcePoolImpl<PubsubBase, PubsubHook> {
       resetKey: 'leyyo.pubsub.pubsubs',
       onAdd: (connection) => {
         stereotypes.$leyyo.mark(connection, 'pubsub', { sub: connection.tech });
-        // One attached after the host started joins the lifecycle too (record-39).
-        pubsubAttachWatch.added(connection);
       },
       errors: {
         notFound: (name) =>
@@ -87,7 +84,6 @@ class PubsubPoolImpl extends DataSourcePoolImpl<PubsubBase, PubsubHook> {
 
   override $testReset(): void {
     this._relayed.clear();
-    pubsubAttachWatch.unwatch();
     super.$testReset();
   }
 }
