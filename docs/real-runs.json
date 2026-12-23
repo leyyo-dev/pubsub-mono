@@ -1,0 +1,28 @@
+{
+  "runs": [
+    {
+      "package": "@leyyo/pubsub-postgres",
+      "target": "PostgreSQL 16 (postgres:16-alpine)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 18
+    },
+    {
+      "package": "@leyyo/pubsub-redis",
+      "target": "Redis 8 (redis:8)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 32
+    },
+    {
+      "package": "@leyyo/pubsub-nats",
+      "target": "NATS 2 (nats:2)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 21
+    }
+  ]
+}
