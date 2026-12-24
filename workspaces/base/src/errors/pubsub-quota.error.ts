@@ -1,5 +1,6 @@
 import { ErrorDef, TooManyRequestsError } from '@leyyo/core';
 import { FQN } from '../namespace.ts';
+import { PUBSUB_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The pub/sub server throttled a call or a limit of it was reached: no memory left, too many
@@ -7,5 +8,6 @@ import { FQN } from '../namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Pub/sub {{connection}} refused the call: a limit was reached ({{op}})',
+  internalParams: PUBSUB_INTERNAL_PARAMS,
 })
 export class PubsubQuotaError extends TooManyRequestsError {}

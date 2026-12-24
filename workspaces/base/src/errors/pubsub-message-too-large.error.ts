@@ -1,9 +1,11 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
 import { FQN } from '../namespace.ts';
+import { PUBSUB_INTERNAL_PARAMS } from './internal-params.ts';
 
 /** A message is over the size the pub/sub system takes; sending it again does not help. */
 @ErrorDef(FQN, {
   message:
-    'A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{connection}}',
+    'Pub/sub {{connection}} refused a message of {{bytes}} bytes: the limit is {{limitBytes}} bytes',
+  internalParams: PUBSUB_INTERNAL_PARAMS,
 })
 export class PubsubMessageTooLargeError extends ContentTooLargeError {}

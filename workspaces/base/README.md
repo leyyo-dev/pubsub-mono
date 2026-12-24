@@ -829,13 +829,13 @@ of a driver's config (`PUBSUB_{DRIVER}_EAGER`, `PUBSUB_{DRIVER}_LISTENERS`) and 
 
 The error classes the package defines.
 
-| Error                        | Status | Extends                   | Message                                                                                  |
-| ---------------------------- | ------ | ------------------------- | ---------------------------------------------------------------------------------------- |
-| `PubsubAuthenticationError`  | 500    | `BaseError`               | Pub/sub {{connection}} refused the credentials or a grant ({{op}})                       |
-| `PubsubMessageTooLargeError` | 413    | `ContentTooLargeError`    | A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{connection}} |
-| `PubsubQuotaError`           | 429    | `TooManyRequestsError`    | Pub/sub {{connection}} refused the call: a limit was reached ({{op}})                    |
-| `PubsubTimeoutError`         | 504    | `GatewayTimeoutError`     | Pub/sub {{connection}} did not finish the call in time ({{op}})                          |
-| `PubsubUnavailableError`     | 503    | `ServiceUnavailableError` | Pub/sub {{connection}} is unavailable ({{op}})                                           |
+| Error                        | Status | Extends                   | Message                                                                                        |
+| ---------------------------- | ------ | ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `PubsubAuthenticationError`  | 500    | `BaseError`               | Pub/sub {{connection}} refused the credentials or a grant ({{op}})                             |
+| `PubsubMessageTooLargeError` | 413    | `ContentTooLargeError`    | Pub/sub {{connection}} refused a message of {{bytes}} bytes: the limit is {{limitBytes}} bytes |
+| `PubsubQuotaError`           | 429    | `TooManyRequestsError`    | Pub/sub {{connection}} refused the call: a limit was reached ({{op}})                          |
+| `PubsubTimeoutError`         | 504    | `GatewayTimeoutError`     | Pub/sub {{connection}} did not finish the call in time ({{op}})                                |
+| `PubsubUnavailableError`     | 503    | `ServiceUnavailableError` | Pub/sub {{connection}} is unavailable ({{op}})                                                 |
 
 ## Developer error codes
 

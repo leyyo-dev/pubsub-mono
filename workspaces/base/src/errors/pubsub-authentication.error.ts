@@ -1,5 +1,6 @@
 import { BaseError, ErrorDef } from '@leyyo/core';
 import { FQN } from '../namespace.ts';
+import { PUBSUB_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The pub/sub server refused the credentials or a grant the service needs (a channel or a command
@@ -8,5 +9,6 @@ import { FQN } from '../namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Pub/sub {{connection}} refused the credentials or a grant ({{op}})',
+  internalParams: PUBSUB_INTERNAL_PARAMS,
 })
 export class PubsubAuthenticationError extends BaseError {}
