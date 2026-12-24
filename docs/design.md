@@ -191,7 +191,8 @@ errors. The READMEs keep the reference of each package; this file gathers the re
 
 - **Redis**: on `@leyyo/cache-redis`, sharing an attached `CacheRedis` with the same `url` and
   `prefix`. Two connections, one publishes, one listens, since a connection in subscriber mode
-  takes no other commands. One server (or Sentinel) only (2026-11-12): pub/sub does not span the
+  takes no other commands. One server only, without Redis Sentinel, which node-redis's plain client
+  does not follow (2026-11-12, corrected by proposal 2026-12-24, cache-224): pub/sub does not span the
   shards of a Redis Cluster and a proxy does not pass it, so a cluster or proxy connection is a
   developer error when it opens; with the cluster mode gone, patterns work everywhere.
 - **NATS**: core NATS, without JetStream (JetStream and queue groups keep or share out messages,

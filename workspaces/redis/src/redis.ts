@@ -69,7 +69,7 @@ const AUTH_REPLY = /^(NOAUTH|WRONGPASS|NOPERM)\b/;
  * `PubsubRedis.create().configure(PUBSUB_REDIS_CONFIG).attach()` reads `PUBSUB_REDIS_*`,
  * `.configure({ url })` takes the options. It publishes on a `CacheRedis` (an attached one with
  * the same `url` and `prefix` and no `.native(...)`, or one of its own) and listens on a copy of
- * its client. It runs on one Redis server (or Sentinel) only: pub/sub does not span the shards of
+ * its client. It runs on one Redis server only (no Redis Sentinel): pub/sub does not span the shards of
  * a Redis Cluster, and a proxy does not pass it, so either is the developer error
  * `leyyo.cache.redis.not-single-server` when the connection opens. Messages travel as a JSON
  * envelope with their headers.
@@ -129,10 +129,12 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
     if (this._connected !== undefined) {
       return;
     }
-    const { url, prefix } = this.resolved();
+    const { url, prefix, insecure } = this.resolved();
     const user = { area: 'pubsub', name: this.name };
     // Its own connection asks the server what it is before it opens (`@leyyo/cache-redis`).
-    const setup = CacheRedis.create(this.name).configure({ url, prefix }).singleServer(user);
+    const setup = CacheRedis.create(this.name)
+      .configure({ url, prefix, insecure })
+      .singleServer(user);
     const given = this._library.client;
     const own = (given === undefined ? setup : setup.native(given)).$leyyo.build();
     const attached = cache.list().filter((c): c is CacheRedis => c instanceof CacheRedis);
