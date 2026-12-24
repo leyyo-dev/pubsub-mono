@@ -103,6 +103,12 @@ offered it.
 | `PUBSUB_NATS_TOKEN`              | text \| undefined    | (optional) | secret |         |
 | `PUBSUB_NATS_CHANNEL_PREFIX`     | text \| undefined    | (optional) |        |         |
 | `PUBSUB_NATS_IS_BAGGAGE_TRUSTED` | boolean \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_MAX_PENDING`        | integer \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_STOP_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_HANDLER_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_HANDLER_GRACE_MS`   | integer \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_CALL_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
+| `PUBSUB_NATS_MAX_CHANNELS`       | integer \| undefined | (optional) |        |         |
 | `PUBSUB_NATS_EAGER`              | boolean \| undefined | (optional) |        |         |
 | `PUBSUB_NATS_LISTENERS`          | boolean \| undefined | (optional) |        |         |
 | `PUBSUB_NATS_INSECURE_REASON`    | text \| undefined    | (optional) |        |         |

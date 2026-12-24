@@ -829,54 +829,58 @@ of a driver's config (`PUBSUB_{DRIVER}_EAGER`, `PUBSUB_{DRIVER}_LISTENERS`) and 
 
 The error classes the package defines.
 
-| Error                        | Extends                   | Message                                                                                  |
-| ---------------------------- | ------------------------- | ---------------------------------------------------------------------------------------- |
-| `PubsubMessageTooLargeError` | `ContentTooLargeError`    | A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{connection}} |
-| `PubsubUnavailableError`     | `ServiceUnavailableError` | Pub/sub {{connection}} is unavailable ({{op}})                                           |
-| `PubsubQuotaError`           | `TooManyRequestsError`    | Pub/sub {{connection}} refused the call: a limit was reached ({{op}})                    |
-| `PubsubTimeoutError`         | `GatewayTimeoutError`     | Pub/sub {{connection}} did not finish the call in time ({{op}})                          |
-| `PubsubAuthenticationError`  | `BaseError`               | Pub/sub {{connection}} refused the credentials or a grant ({{op}})                       |
+| Error                        | Status | Extends                   | Message                                                                                  |
+| ---------------------------- | ------ | ------------------------- | ---------------------------------------------------------------------------------------- |
+| `PubsubAuthenticationError`  | 500    | `BaseError`               | Pub/sub {{connection}} refused the credentials or a grant ({{op}})                       |
+| `PubsubMessageTooLargeError` | 413    | `ContentTooLargeError`    | A message of {{bytes}} bytes is over the limit of {{limitBytes}} bytes of {{connection}} |
+| `PubsubQuotaError`           | 429    | `TooManyRequestsError`    | Pub/sub {{connection}} refused the call: a limit was reached ({{op}})                    |
+| `PubsubTimeoutError`         | 504    | `GatewayTimeoutError`     | Pub/sub {{connection}} did not finish the call in time ({{op}})                          |
+| `PubsubUnavailableError`     | 503    | `ServiceUnavailableError` | Pub/sub {{connection}} is unavailable ({{op}})                                           |
 
 ## Developer error codes
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                  | Message                                                                                      |
-| ------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `leyyo.pubsub.ambiguous-share`        | Several connections have the parameters of this pub/sub connection                           |
-| `leyyo.core.setup.attached`           | This pubsub setup is already attached; create a new one                                      |
-| `leyyo.pubsub.duplicate-channel`      | ${channel} is handled by both ${cls.name}.${other} and ${cls.name}.${member}                 |
-| `leyyo.pubsub.duplicate-name`         | A pub/sub connection of this name is already attached                                        |
-| `leyyo.pubsub.duplicate-subscriber`   | The lazy subscriber ${fqn} is declared twice                                                 |
-| `leyyo.pubsub.eager-request`          | ${driver} (${this.name}) opens a client per request, so it cannot open at start              |
-| `leyyo.pubsub.invalid-channel`        |                                                                                              |
-| `leyyo.pubsub.invalid-data-version`   | A data version is a positive integer                                                         |
-| `leyyo.pubsub.invalid-name`           | A pub/sub name is kebab-case                                                                 |
-| `leyyo.pubsub.invalid-options`        | ${option} is an integer from ${String(least)} to ${String(most)}                             |
-| `leyyo.pubsub.invalid-prefix`         | A channel prefix is kebab-case                                                               |
-| `leyyo.pubsub.invalid-subscriber`     | Invalid FQN of a lazy subscriber: ${subscriber}                                              |
-| `leyyo.pubsub.lazy-after-start`       | The lazy subscriber ${fqn} is declared after the subscribers were prepared                   |
-| `leyyo.pubsub.lazy-channels-mismatch` | The channels of the lazy subscriber ${fqn} differ from the @OnChannel methods of its class   |
-| `leyyo.pubsub.lazy-declared-twice`    | The lazy subscriber ${fqn} declares ${Object.keys(declared).join(', ')} on its class too     |
-| `leyyo.pubsub.lazy-load-failed`       | The lazy subscriber ${subscriber} could not be loaded                                        |
-| `leyyo.pubsub.lazy-not-a-subscriber`  | The lazy subscriber ${fqn} is not a class of @Subscriber                                     |
-| `leyyo.pubsub.lazy-without-unit`      | The lazy subscriber ${subscriber} is the entry of no unit                                    |
-| `leyyo.pubsub.missing-options`        | A pubsub setup needs .configure(...) before .attach()                                        |
-| `leyyo.pubsub.no-channels`            | A subscriber takes at least a channel                                                        |
-| `leyyo.pubsub.no-emit`                | @Publisher ${cls.name} has no @Emit methods                                                  |
-| `leyyo.pubsub.no-patterns`            | The ${this.tech} driver takes exact channels only                                            |
-| `leyyo.pubsub.not-a-publisher`        | An @Emit method runs only in a @Publisher class                                              |
-| `leyyo.pubsub.not-found`              | No pub/sub connection of this name                                                           |
-| `leyyo.core.setup.repeated-option`    | .${method}() can be called once on a pubsub setup                                            |
-| `leyyo.pubsub.request-inbound`        | The subscriber ${name} takes its messages on ${connection}, which opens a client per request |
-| `leyyo.pubsub.request-inbound`        | ${driver} (${this.name}) opens a client per request, so ${call} cannot listen on it          |
-| `leyyo.pubsub.reserved-header`        | The connection writes this header                                                            |
-| `leyyo.pubsub.unsupported-scope`      | ${driver} (${this.name}) does not run with the connection scope ${scope}                     |
+| Code                                  | Message                                                                                                                                                                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `leyyo.pubsub.ambiguous-share`        | Several connections have the parameters of this pub/sub connection                                                                                                                                                             |
+| `leyyo.pubsub.duplicate-channel`      | \<channel> is handled by both \<cls.name>.\<other> and \<cls.name>.\<member>                                                                                                                                                   |
+| `leyyo.pubsub.duplicate-name`         | A pub/sub connection of this name is already attached                                                                                                                                                                          |
+| `leyyo.pubsub.duplicate-subscriber`   | The lazy subscriber \<fqn> is declared twice / The subscriber \<record.fqn> is marked @Lazy() and declared with subscribers.lazy as well                                                                                       |
+| `leyyo.pubsub.eager-request`          | \<driver> (\<name>) opens a client per request, so it cannot open at start                                                                                                                                                     |
+| `leyyo.pubsub.invalid-channel`        | A channel is \<domain>.\<event-name> in kebab-case; \* stands for one segment / A channel is \<domain>.\<event-name> in kebab-case, without \*                                                                                 |
+| `leyyo.pubsub.invalid-data-version`   | A data version is a positive integer                                                                                                                                                                                           |
+| `leyyo.pubsub.invalid-name`           | A pub/sub name is kebab-case                                                                                                                                                                                                   |
+| `leyyo.pubsub.invalid-options`        | maxHeld is an integer from \<least> to \<most> / \<option> is an integer from \<least> to \<most> / A mode is 'pull' or 'push'                                                                                                 |
+| `leyyo.pubsub.invalid-prefix`         | A channel prefix is kebab-case                                                                                                                                                                                                 |
+| `leyyo.pubsub.invalid-subscriber`     | Invalid FQN of a lazy subscriber: \<subscriber>                                                                                                                                                                                |
+| `leyyo.pubsub.lazy-after-start`       | The lazy subscriber \<fqn> is declared after the subscribers were prepared                                                                                                                                                     |
+| `leyyo.pubsub.lazy-channels-mismatch` | The class of the lazy subscriber \<fqn> handles no \<channel> / The channels of the lazy subscriber \<fqn> differ from the @OnChannel methods of its class / The class of the isolated subscriber \<fqn> handles no \<channel> |
+| `leyyo.pubsub.lazy-declared-twice`    | The lazy subscriber \<fqn> declares \<…> on its class too                                                                                                                                                                      |
+| `leyyo.pubsub.lazy-load-failed`       | The lazy subscriber \<subscriber> could not be loaded                                                                                                                                                                          |
+| `leyyo.pubsub.lazy-not-a-subscriber`  | The lazy subscriber \<fqn> is not a class of @Subscriber / The isolated subscriber \<fqn> is not a class of @Subscriber                                                                                                        |
+| `leyyo.pubsub.lazy-without-unit`      | The lazy subscriber \<subscriber> is the entry of no unit                                                                                                                                                                      |
+| `leyyo.pubsub.missing-options`        | A pubsub setup needs .configure(...) before .attach()                                                                                                                                                                          |
+| `leyyo.pubsub.no-channels`            | A subscriber takes at least a channel / @OnChannel takes at least a channel / subscribers.lazy takes at least a channel / 1 more                                                                                               |
+| `leyyo.pubsub.no-emit`                | @Publisher \<cls.name> has no @Emit methods                                                                                                                                                                                    |
+| `leyyo.pubsub.no-patterns`            | The \<tech> driver takes exact channels only                                                                                                                                                                                   |
+| `leyyo.pubsub.no-push-subscriber`     | No subscriber handles the messages of \<channel>                                                                                                                                                                               |
+| `leyyo.pubsub.not-a-publisher`        | An @Emit method runs only in a @Publisher class                                                                                                                                                                                |
+| `leyyo.pubsub.not-found`              | No pub/sub connection of this name                                                                                                                                                                                             |
+| `leyyo.pubsub.not-open`               | The memory channels exist once the connection is opened                                                                                                                                                                        |
+| `leyyo.pubsub.not-push`               | The subscribers of \<channel> listen through the driver                                                                                                                                                                        |
+| `leyyo.pubsub.request-inbound`        | \<driver> (\<name>) opens a client per request, so \<call> cannot listen on it / The subscriber \<name> takes its messages on \<connection>, which opens a client per request                                                  |
+| `leyyo.pubsub.reserved-header`        | The connection writes this header                                                                                                                                                                                              |
+| `leyyo.pubsub.subscribe-in-worker`    | An isolated worker cannot \<call> on the pub/sub connection \<name>                                                                                                                                                            |
+| `leyyo.pubsub.unsupported-scope`      | \<driver> (\<name>) does not run with the connection scope \<scope>                                                                                                                                                            |
+| `leyyo.pubsub.worker-connection`      | An isolated worker has no client of the pub/sub connection \<name>                                                                                                                                                             |
 
 ## Literals
 
-| Type                    | List                         | Values               |
-| ----------------------- | ---------------------------- | -------------------- |
-| `PubsubConnectionScope` | `PubsubConnectionScopeItems` | `process`, `request` |
+| Type                    | List                         | Values                                  |
+| ----------------------- | ---------------------------- | --------------------------------------- |
+| `DeliveryMode`          | `DeliveryModeItems`          | `pull`, `push`                          |
+| `PubsubConnectionScope` | `PubsubConnectionScopeItems` | `process`, `request`                    |
+| `SubscriberStatus`      | `SubscriberStatusItems`      | `running`, `starting`, `paused`, `down` |
 
 <!-- lists:end -->
