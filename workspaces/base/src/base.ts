@@ -140,6 +140,8 @@ const CALL_TIMEOUT_MS = 120_000;
 /** The waits between the tries of a resume that failed: 1 s doubled up to 30 s, spread by ±20 %. */
 const RESUME_RETRY = { times: 0, delayMs: 1000, maxDelayMs: 30_000, jitter: 0.2 } as const;
 
+/** The most declared channels a connection keeps for a late hook, as the endpoint memory of core. */
+const MAX_DECLARED = 10_000;
 /** The most channels a connection keeps a marker for without `maxChannels`. */
 const MAX_CHANNELS = 1000;
 
@@ -168,13 +170,6 @@ export const PUBSUB_DEFAULT_NAME = 'main';
  * config section to read them from at bootstrap (`SourceSettings` of `@leyyo/core`).
  */
 export type PubsubSettings<O extends object, C extends object> = SourceSettings<O, C>;
-
-/** The publisher side of a channel: the marker of its messages, and whether `declare` named it. */
-interface PubsubWriter {
-  readonly marker: () => void;
-  readonly policy: MessagingPolicy | undefined;
-  isDeclared: boolean;
-}
 
 /**
  * What only the packages of leyyo use of a connection (`nam.1.6`).
@@ -518,8 +513,13 @@ export abstract class PubsubBase<
   /** Set by `close`, cleared by the next open: a closed connection gives no endpoint. */
   private _pubsubIsClosed = false;
   private _pubsubShared: { readonly area: string; readonly name: string } | undefined;
-  /** The publisher sides of the channels published to or declared (`_writerOf`), `maxChannels` of them. */
-  private readonly _pubsubWriters: ChannelCache<PubsubWriter>;
+  /** The publisher sides of the channels published to (`_writerOf`), `maxChannels` of them. */
+  private readonly _pubsubWriters: ChannelCache<() => void>;
+  /**
+   * The channels `declare` named, with their policies, for a hook attached later; apart from the
+   * markers, so writing to many other channels never drops one. At most `MAX_DECLARED`.
+   */
+  private readonly _pubsubDeclared = new Map<string, MessagingPolicy | undefined>();
   /** The open under way, shared by the callers of `connect` meanwhile. */
   private _pubsubOpening: Promise<void> | undefined;
   private _pubsubOpenAbort: AbortController | undefined;
@@ -1057,7 +1057,7 @@ export abstract class PubsubBase<
     const message = this._wire(input);
     await this._run('publish', () => this.send(this._wirePrefix() + channel, message));
     pubsubMetrics.published(this.name, channel);
-    this._writerOf(channel, messagingPolicyTool.policyOf(target)).marker();
+    this._writerOf(channel, messagingPolicyTool.policyOf(target))();
   }
 
   /**
@@ -1071,8 +1071,10 @@ export abstract class PubsubBase<
     this._checkChannel(channel, false);
     messagingPolicyTool.checkDeclared('pubsub', target, 'writer');
     const policy = messagingPolicyTool.policyOf(target);
-    // Kept with the writer of the channel, so a hook attached later still learns of it.
-    this._writerOf(channel, policy).isDeclared = true;
+    // Kept, so a hook attached later still learns of it.
+    if (this._pubsubDeclared.size < MAX_DECLARED || this._pubsubDeclared.has(channel)) {
+      this._pubsubDeclared.set(channel, policy);
+    }
     messagingHookTool.declared(pubsubHooks, this._writerEndpoint(channel, policy));
   }
 
@@ -1682,20 +1684,15 @@ export abstract class PubsubBase<
 
   /**
    * The publisher side of a channel, made on its first publish or by `declare`. A dropped one
-   * (`maxChannels`) is made again on the next publish, and is no longer among the declared ones a
-   * hook attached later reads.
+   * (`maxChannels`) is made again on the next publish.
    */
-  private _writerOf(channel: string, policy: MessagingPolicy | undefined): PubsubWriter {
-    let writer = this._pubsubWriters.get(channel);
-    if (writer === undefined) {
-      writer = {
-        marker: messagingHookTool.observer(pubsubHooks, this._writerEndpoint(channel, policy)),
-        policy,
-        isDeclared: false,
-      };
-      this._pubsubWriters.set(channel, writer);
+  private _writerOf(channel: string, policy: MessagingPolicy | undefined): () => void {
+    let marker = this._pubsubWriters.get(channel);
+    if (marker === undefined) {
+      marker = messagingHookTool.observer(pubsubHooks, this._writerEndpoint(channel, policy));
+      this._pubsubWriters.set(channel, marker);
     }
-    return writer;
+    return marker;
   }
 
   /** The endpoints of the living subscribers and of the declared writers; none after a close. */
@@ -1703,10 +1700,9 @@ export abstract class PubsubBase<
     if (this._pubsubIsClosed) {
       return [];
     }
-    const writers = this._pubsubWriters
-      .entries()
-      .filter(([, writer]) => writer.isDeclared)
-      .map(([channel, writer]) => this._writerEndpoint(channel, writer.policy));
+    const writers = [...this._pubsubDeclared].map(([channel, policy]) =>
+      this._writerEndpoint(channel, policy),
+    );
     return [...[...this._running].flatMap((r) => r.endpoints), ...writers];
   }
 

@@ -415,8 +415,8 @@ A hook is attached at three levels (`docs/hooks.md` of leyyo/common-mono, sectio
   `sourceHooks.hook`, `hub.use`) still learns them: the attached connections are read again
   once, their living subscribers and their declared publishers (pubsub-t270, pubsub-t272);
   without a hook they are never read (pubsub-t271). A subscriber that stopped, a publisher that
-  only published (it is told as observed with its next message), a closed connection and a
-  declared channel that left the `maxChannels` writers of its connection are not among them. A
+  only published (it is told as observed with its next message) and a closed connection are not
+  among them. A
   closed connection gives nothing; opened again, it gives the publishers declared before the
   close again (pubsub-t273, with the transport of the hub as the late hook).
 - Hooks run after the work, never awaited by it; a failing hook is logged and dropped (pubsub-t208). Nothing is

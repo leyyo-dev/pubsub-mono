@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.11 (2026-12-24)
+
+a declared writer is kept apart from the bounded writer cache, so a hook attached later always learns it; the late hook runs in the driver suite
+
 ## 2.0.10 (2026-12-19)
 
 pubsub: a deadline per message, a late message is dropped (server-441)

@@ -1,7 +1,16 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { asl, callDeadline, callHandler, DeveloperError, messaging } from '@leyyo/core';
+import {
+  asl,
+  callDeadline,
+  callHandler,
+  DeveloperError,
+  messaging,
+  messagingHookTool,
+  sourceHooks,
+  type MessagingEndpoint,
+} from '@leyyo/core';
 import { PubsubUnavailableError, type PubsubBase, type PubsubMessage } from '@leyyo/pubsub';
 
 /** A connected pub/sub for the suite, with how to clean up afterwards. */
@@ -260,6 +269,77 @@ export function pubsubSuite(_file: number, create: PubsubSuiteFactory, waitMs = 
       testMatch.same(live, ['after']);
       testMatch.same(stopped, []);
       await sub.stop();
+    });
+  });
+
+  describe(`a hook attached late`, () => {
+    test(`[pubsub-t275] a hook attached after the subscribers started learns their channels and the declared ones once, and what is subscribed, read and published from then on`, async () => {
+      const got: string[] = [];
+      const handler = (m: PubsubMessage): Promise<void> => {
+        got.push(m.channel);
+        return Promise.resolve();
+      };
+      const created = channel('late-created');
+      const paid = channel('late-paid');
+      const shipped = channel('late-shipped');
+      const early = await pubsub.subscribe({
+        channels: created,
+        reason: 'bills every order',
+        handler,
+      });
+      pubsub.declare(shipped);
+      try {
+        /** What the hook was told of this connection, each time: `role target`. */
+        const declared: string[] = [];
+        const observed: string[] = [];
+        const events: MessagingEndpoint[] = [];
+        const note = (into: string[]) => (e: MessagingEndpoint) => {
+          if (e.source === pubsub.name) {
+            into.push(`${e.role} ${e.target}`);
+            events.push(e);
+          }
+        };
+        // The endpoints declared before it are read again from the connection.
+        sourceHooks.hook({ endpointDeclared: note(declared), endpointObserved: note(observed) });
+        const before = [`reader ${created}`, `writer ${shipped}`];
+        await testTool.until(() => declared.length >= 2, { timeoutMs: waitMs, intervalMs: 20 });
+        testMatch.same([...declared].sort(), before);
+        testMatch.like(
+          events.find((e) => e.role === 'reader'),
+          {
+            area: 'pubsub',
+            tech: pubsub.tech,
+            mode: 'broadcast',
+            reason: 'bills every order',
+            kind: 'declared',
+          },
+        );
+        testMatch.same(observed, []);
+        const late = await pubsub.subscribe({
+          channels: paid,
+          handler,
+        });
+        try {
+          await pubsub.publish(created, { data: 1 });
+          await pubsub.publish(created, { data: 2 });
+          await pubsub.publish(paid, { data: 3 });
+          await testTool.until(() => got.length === 3, { timeoutMs: waitMs, intervalMs: 20 });
+          await testTool.settle(50);
+        } finally {
+          await late.stop();
+        }
+        // Each once, however often it is used.
+        testMatch.same([...declared].sort(), [...before, `reader ${paid}`].sort());
+        testMatch.same(
+          [...observed].sort(),
+          [`reader ${created}`, `reader ${paid}`, `writer ${created}`, `writer ${paid}`].sort(),
+        );
+        testMatch.same([...got].sort(), [created, created, paid].sort());
+      } finally {
+        sourceHooks.$testReset();
+        messagingHookTool.$testReset();
+        await early.stop();
+      }
     });
   });
 

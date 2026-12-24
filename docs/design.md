@@ -170,10 +170,12 @@ errors. The READMEs keep the reference of each package; this file gathers the re
   of the area comes. It reads what the connections keep anyway, with the inputs `declared` got:
   `$leyyo.endpoints()` of every attached connection (`pubsubs.$leyyo.attached()`, which attaches
   no leftover setup) gives the endpoints of its living subscriptions and its declared writers.
-  - The base kept no declared writer before: `declare` only told the hooks. No second list was
-    added for it: the per-channel cache of writer markers now holds
-    `{ marker, policy, isDeclared }` and `declare` marks the writer of its channel there. It is
-    bounded by `maxChannels`; a declared channel evicted from it is not read again.
+  - The base kept no declared writer before: `declare` only told the hooks. `declare` keeps its channels in a map of its own, apart from the bounded cache of writer
+    markers, so writing to more than `maxChannels` other channels never drops a declared one (until
+    2026-12-24 it was marked in that cache and lost with it). The map keeps at most 10,000, as
+    the endpoint memory of core. (pubsub-t276)
+  - Tested on the real servers too (2026-12-24, common-2069): the case is part of `pubsubSuite`
+    (pubsub-t275), so every driver runs it where its server suite runs.
     `ChannelCache` got `entries()` for it.
   - A closed connection gives nothing (`_pubsubIsClosed`, set by `close`, cleared by the next
     open); opened again it gives its declared writers again, as a broker does (pubsub-t273). The

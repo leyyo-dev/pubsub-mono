@@ -60,7 +60,7 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/pubsub/testing`.
 
 ## Exports
 
-- `pubsubSuite`: the behaviour every pub/sub driver must have; it closes the connection at the end, before `dispose`. It checks that a driver carries the `Deadline` header of a message to its subscribers: one with a deadline ahead is handled with the time left, one past it is not (pubsub-t243, pubsub-t244; `@leyyo/core` 2.0.266 or later).
+- `pubsubSuite`: the behaviour every pub/sub driver must have; it closes the connection at the end, before `dispose`. It checks that a driver carries the `Deadline` header of a message to its subscribers: one with a deadline ahead is handled with the time left, one past it is not (pubsub-t243, pubsub-t244; `@leyyo/core` 2.0.266 or later). A hook attached after the subscribers started learns their channels and the declared ones once, and what is subscribed, read and published from then on (pubsub-t275); the suite attaches it with `sourceHooks.hook` and resets the hooks of every data source (`sourceHooks.$testReset`) after that test, so a file that needs hooks of its own attaches them in its own tests.
 
 Types:
 
