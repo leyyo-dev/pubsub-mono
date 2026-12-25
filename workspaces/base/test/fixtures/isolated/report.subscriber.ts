@@ -1,5 +1,6 @@
 import {
   asl,
+  callSignal,
   callDeadline,
   Fqn,
   type HandlerContext,
@@ -30,7 +31,7 @@ export class IsolatedReportSubscriber {
     if (data === 'missing') {
       throw new NotFoundError({ entity: 'report', id: data });
     }
-    if (data === 'wait') {
+    if (data === 'wait' || data === 'finish') {
       const signal = isolated.signal;
       log.info('message waiting');
       await new Promise<void>((resolve) => {
@@ -42,6 +43,11 @@ export class IsolatedReportSubscriber {
           resolve();
         });
       });
+      if (data === 'finish') {
+        // The rest of the work, after the stop: its calls are not cut.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        log.info('message finished', { isCut: callSignal.signal?.aborted ?? 'none' });
+      }
       log.info('message aborted');
       return;
     }

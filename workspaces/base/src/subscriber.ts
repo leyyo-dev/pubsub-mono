@@ -1093,9 +1093,14 @@ class SubscriberPoolImpl implements SubscriberPool {
       dataVersion: message.dataVersion,
       headers: message.headers,
     };
+    // Only the timeout ends the call; a stop is told to the worker thread, whose
+    // method may finish early, as one that is loaded here (common-t2228).
+    const cut = callSignal.signal;
     await isolated.run(target, channel, [carried], {
       invoker: MESSAGE_INVOKER,
-      signal: message.signal,
+      ...(cut === undefined
+        ? { signal: message.signal }
+        : { signal: cut, stopSignal: message.signal }),
     });
   }
 

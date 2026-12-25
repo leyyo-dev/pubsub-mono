@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.81 (2026-12-25)
+
+an isolated handler is told of a stop and may end its work; only its timeout ends it (core ^2.0.299)
+
 ## 2.0.80 (2026-12-25)
 
 pubsub: replies, reconnects and time limits; outgoing calls end with the message's time
