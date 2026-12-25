@@ -193,13 +193,13 @@ describe('a listening client taken again during a LISTEN', () => {
       listen(options: object): Promise<{ stop(): Promise<void> }>;
     };
     const fresh = {
-      query: (text: string) => {
+      query: ({ text }: { text: string }) => {
         queries.push(`new: ${text}`);
         return Promise.resolve();
       },
     };
     const old = {
-      query: (text: string) => {
+      query: ({ text }: { text: string }) => {
         queries.push(`old: ${text}`);
         // The old client broke meanwhile; another one, taken before the channel was known, listens.
         inner._client = fresh;

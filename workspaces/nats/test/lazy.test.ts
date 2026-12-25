@@ -30,6 +30,14 @@ vi.mock('@nats-io/transport-node', () => {
           return Promise.resolve();
         },
         flush: () => Promise.resolve(),
+        status: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: async () => {
+              await ended;
+              return { done: true, value: undefined };
+            },
+          }),
+        }),
       });
     },
     headers: () => new Map<string, string>(),

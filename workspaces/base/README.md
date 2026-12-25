@@ -133,6 +133,15 @@ await pubsub.publish('caches.entry-changed', { data: { key: 'order:42' } });
     },
   });
   ```
+- **Behaviour change (2026-12-25):** an outgoing call made in a handler without a signal of its own
+  (`@leyyo/http`, and whatever reads `callSignal.signal` or a subscriber's `ctx.signal`) is cut with
+  `HandlerTimeoutError` when `handlerTimeoutMs` is over; before, nothing cut it. A stop does **not**
+  cut it, so a deploy never cuts a payment in flight; a handler that passes `message.signal` itself
+  sees no difference, that one aborts at a stop too. Once a stop no longer waits (`stopTimeoutMs`)
+  the call still runs, until its own time limit or the end of the process; the message does not come
+  again (at most once). Each message has a signal of its own, which nothing aborts once its handler
+  ended. The calls of an `@Isolated()` subscriber end with its worker thread, at a stop too
+  (pubsub-t293, pubsub-t294, pubsub-t295).
 - `publish` refuses a `dataVersion` that is not a positive integer
   (`leyyo.pubsub.invalid-data-version`). A received message without `data-version` is version 1;
   one whose `data-version` is not a positive integer is dropped with a warning and counted as
@@ -164,6 +173,11 @@ its deadline is not handled and dropped`) and counted in `pubsub_messages_expire
   call past it fails with `PubsubTimeoutError` (504) and leaves the connection up (a ping past it
   is `PubsubUnavailableError`); a listener that starts after its call timed out is stopped, and an
   open that ends later still leaves the connection open.
+  **Behaviour change (2026-12-24):** an open that never ends (a server that accepts and stays
+  silent) no longer holds the connection until a restart: a `connect` 50 s after it was given up
+  (after `callTimeoutMs` when that is shorter) aborts it and opens anew. `connect(signal?)` takes
+  the signal of its caller, so an open given up at `CONNECTIONS_OPEN_TIMEOUT_MS` counts too
+  (pubsub-t280, pubsub-t281).
 - The markers of the channels a connection published to are kept for at most `maxChannels`
   channels (1000 by default, 1 to 1000000, `PUBSUB_{DRIVER}_MAX_CHANNELS`); past it the least
   recently used one is dropped, with a warning the first time, and made again on its next publish.
@@ -509,6 +523,9 @@ trusts the baggage.
   without one (the message is `dropped`).
 - The loop of an iterator runs in the caller's context, so its messages get no span of their own.
 - Without a tracer nothing is started and nothing changes.
+
+**Behaviour change (2026-12-25):** the signal given to `running.start` cancels the start only; aborted later, it
+no longer ends a consumer that runs (pubsub-t285).
 
 ## Subscribers and publishers
 

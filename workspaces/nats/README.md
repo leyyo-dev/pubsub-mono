@@ -91,6 +91,10 @@ offered it.
   (`transport-exceptions`).
 - Servers that the cluster announces later (gossip) are not checked; with `tls` they need TLS too.
 
+**Behaviour change (2026-12-25):** while the client reconnects, the connection is down: `isConnected` and
+`isRunning` are `false`, `publish` and `ping` fail at once with `PubsubUnavailableError`, and the health check
+says so (pubsub-t288). Before, NATS kept such messages in its own buffer and everything looked up.
+
 <!-- lists:start -->
 
 ## Environment variables

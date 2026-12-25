@@ -103,6 +103,9 @@ errors. The READMEs keep the reference of each package; this file gathers the re
   subscriber waits `handlerGraceMs` (5 % of the timeout, at least 1 s), then leaves a hung handler
   behind, so one hung handler never blocks its subscriber nor makes it drop every new message once
   `maxPending` is full.
+- The calls a handler makes follow a second signal (`callSignal`, 2026-12-25, the owner's decision):
+  the time limit cuts them, a stop never does, so a deploy does not cut a payment in flight.
+  `message.signal` aborts at a stop too, so it could not be the one.
 - A stop or a close aborts the signal of the running handler and of the messages held with
   `PubsubUnavailableError` (`op: 'stop'`) and waits at most `stopTimeoutMs`; a failure then is
   counted `dropped`. A handler that stops its own subscription, or drains or closes its own
@@ -132,6 +135,9 @@ errors. The READMEs keep the reference of each package; this file gathers the re
   `PubsubAuthenticationError` (500). Each driver maps its library's errors in `errorClassOf`.
 - `callTimeoutMs` (120000, `0` off) bounds every call (`dsr.10.3`); a call past it fails with
   `PubsubTimeoutError` and leaves the connection up, a ping past it is `PubsubUnavailableError`.
+- An open its callers gave up runs on, because a slow server may still answer; a `connect` 50 s
+  later (`callTimeoutMs` when shorter) aborts its signal and opens anew, so a driver ends an
+  aborted open, or at least does not join it (`PubsubPostgres.open`).
 - A driver says what it cannot do (`hasPatterns`), and the base refuses it when it is asked for.
 - The markers of the channels a connection published to are bounded (`maxChannels`, 1000,
   `prd.6.1`).

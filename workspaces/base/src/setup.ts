@@ -160,9 +160,13 @@ export class PubsubSetup<D extends PubsubBase, O extends object, C extends objec
     this._leyyo ??= {
       build: () => {
         this._assertOpen();
-        const pubsub = this._build();
-        pubsubs.$leyyo.untrack(this);
-        return pubsub;
+        // Also when the build fails: the caller has the error, and the pool must not build this
+        // connection of another area again and report it at its next read.
+        try {
+          return this._build();
+        } finally {
+          pubsubs.$leyyo.untrack(this);
+        }
       },
     };
     return this._leyyo;

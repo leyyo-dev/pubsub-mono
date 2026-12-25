@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-25)
+
+pubsub: replies, reconnects and time limits; outgoing calls end with the message's time
+
 ## 2.0.37 (2026-12-24)
 
 READMEs: the lists of environment keys, errors, codes and literals written by leyyo-build lists and checked with the others (broker-11)

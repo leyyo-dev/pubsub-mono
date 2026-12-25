@@ -114,8 +114,12 @@ export class RefusingPubsub extends PubsubMemory {
   /** Opens begun, counted before they wait for `openGate`. */
   opensBegun = 0;
 
-  protected override async open(): Promise<void> {
+  /** The signals of its opens, in order. */
+  readonly openSignals: (AbortSignal | undefined)[] = [];
+
+  protected override async open(signal?: AbortSignal): Promise<void> {
     this.opensBegun++;
+    this.openSignals.push(signal);
     await this.openGate;
     await super.open();
   }

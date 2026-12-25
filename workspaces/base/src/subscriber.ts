@@ -1,4 +1,5 @@
 import {
+  callSignal,
   builtin,
   callDeadline,
   compileHandler,
@@ -1151,7 +1152,12 @@ class SubscriberPoolImpl implements SubscriberPool {
   private async _handle(plan: HandlerPlan, message: PubsubMessage): Promise<void> {
     // The plan joins the event context the connection opened, with its correlation id and
     // messaging fields; the message itself stays in the handler context (ctx.6.2).
+    // Read before the plan makes its own context the source: the time limit of the message.
+    const cut = callSignal.signal;
     const result = await plan.invoke(message.data, (ctx) => {
+      if (cut !== undefined) {
+        ctx.$leyyo.follow(cut);
+      }
       ctx.setLocal(CHANNEL_MESSAGE, message);
     });
     if (!result.ok) {

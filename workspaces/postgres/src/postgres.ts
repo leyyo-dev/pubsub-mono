@@ -40,6 +40,16 @@ type ListenClient = PgPool['connect'] extends { (): Promise<infer C>; (callback:
  */
 export class PubsubPostgresSetup extends PubsubSetup<PubsubPostgres, PubsubPostgresOptions> {}
 
+/** The limit of a statement without `callTimeoutMs`, as the base has it. */
+const CALL_TIMEOUT_MS = 120_000;
+/** The error of pg for a statement past its `query_timeout`; it has no code. */
+const READ_TIMEOUT = 'Query read timeout';
+/**
+ * How often the listening client is asked whether its server still answers, and how long it has:
+ * it only waits, so a server that fell silent (a frozen host, dropped packets) would never show.
+ */
+const LISTENER_CHECK_MS = 30_000;
+const LISTENER_ANSWER_MS = 10_000;
 /** The longest channel name PostgreSQL keeps (NAMEDATALEN - 1); longer ones are cut. */
 const MAX_CHANNEL_BYTES = 63;
 /** A NOTIFY payload is shorter than 8000 bytes. */
@@ -88,7 +98,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   private _isClosing = false;
   private _listenerAbort = new AbortController();
   /** The open under way, so two callers never open twice. */
-  private _opening: Promise<void> | undefined;
+  private _opening: { readonly done: Promise<void>; readonly signal: AbortSignal } | undefined;
   /** The take of a listening client under way: an open and a retake share it, never take two. */
   private _taking: Promise<void> | undefined;
 
@@ -137,18 +147,22 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     if (this._client !== undefined) {
       return Promise.resolve();
     }
-    if (this._opening === undefined) {
+    // One that was aborted (it was given up, its server silent) is not joined.
+    if (this._opening === undefined || this._opening.signal.aborted) {
       if (this._isClosing) {
         this._listenerAbort = new AbortController();
         this._isClosing = false;
       }
       const lifetime = this._listenerAbort.signal;
       const openingSignal = signal === undefined ? lifetime : AbortSignal.any([signal, lifetime]);
-      this._opening = this._open(openingSignal).finally(() => {
-        this._opening = undefined;
+      const done = this._open(openingSignal).finally(() => {
+        if (this._opening?.done === done) {
+          this._opening = undefined;
+        }
       });
+      this._opening = { done, signal: openingSignal };
     }
-    return this._opening;
+    return this._opening.done;
   }
 
   /**
@@ -164,21 +178,44 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
       const database = shared ?? own;
       // A shared connection may not be open yet when this host starts first; opening it again is
       // nothing, and its own host closes it.
-      await database.connect();
-      if (signal.aborted) {
-        if (shared === undefined) {
-          await closing.quietly(() => database.close(), {
-            area: 'pubsub',
-            tech: 'postgres',
-            what: 'opening root',
-          });
-        }
-        signal.throwIfAborted();
-      }
+      await this._connect(database, shared === undefined, signal);
       this._database = database;
       this._isOwned = shared === undefined;
     }
     await this._takeOnce(signal);
+  }
+
+  /**
+   * Opens the database until `signal` aborts: pg waits without a limit for a server that accepts
+   * and stays silent (without `connectTimeoutMs`). An own database is closed then.
+   */
+  private async _connect(
+    database: SqlPostgres,
+    isOwned: boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const aborted = Promise.withResolvers<undefined>();
+    const onAbort = (): void => {
+      aborted.resolve(undefined);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const connecting = database.connect();
+      connecting.catch(() => undefined);
+      await Promise.race([connecting, aborted.promise]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+    if (signal.aborted) {
+      if (isOwned) {
+        await closing.quietly(() => database.close(), {
+          area: 'pubsub',
+          tech: 'postgres',
+          what: 'opening root',
+        });
+      }
+      signal.throwIfAborted();
+    }
   }
 
   /**
@@ -202,6 +239,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
         return;
       }
       this._client = client;
+      this._watch(client);
     })().finally(() => {
       if (this._taking === taking) {
         this._taking = undefined;
@@ -238,7 +276,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   }
 
   protected async sendPing(): Promise<void> {
-    await this._ready().database.native.query('SELECT 1');
+    await this._ready().database.native.query(this._limited('SELECT 1'));
   }
 
   /**
@@ -250,7 +288,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
   protected override errorClassOf(e: unknown): PubsubErrorClass | undefined {
     const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
     if (typeof code !== 'string') {
-      return undefined;
+      return e instanceof Error && e.message === READ_TIMEOUT ? PubsubTimeoutError : undefined;
     }
     return QUOTA_STATES.has(code)
       ? PubsubQuotaError
@@ -274,7 +312,29 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
         limitBytes: MAX_PAYLOAD_BYTES,
       });
     }
-    await this._ready().database.native.query('SELECT pg_notify($1, $2)', [channel, payload]);
+    await this._ready().database.native.query(
+      this._limited('SELECT pg_notify($1, $2)', [channel, payload]),
+    );
+  }
+
+  /**
+   * A statement pg gives up after `callTimeoutMs`: the base stops waiting then, but only pg's own
+   * limit takes a connection that never answers (a half-open socket) out of the pool. Without it
+   * each such call keeps a place of the pool, until none is left.
+   */
+  private _limited(
+    text: string,
+    values: readonly unknown[] = [],
+    longestMs?: number,
+  ): { readonly text: string; readonly values: unknown[]; readonly query_timeout: number } {
+    const limitMs = this.resolved().callTimeoutMs ?? CALL_TIMEOUT_MS;
+    return {
+      text,
+      values: [...values],
+      // `0` is no limit, for the call and for pg.
+      query_timeout:
+        longestMs === undefined || (limitMs > 0 && limitMs < longestMs) ? limitMs : longestMs,
+    };
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
@@ -289,7 +349,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
         const listeners = this._channels.get(channel);
         if (listeners?.delete(options) === true && listeners.size === 0) {
           this._channels.delete(channel);
-          await this._client?.query(`UNLISTEN "${channel}"`);
+          await this._client?.query(this._limited(`UNLISTEN "${channel}"`));
         }
       }
     };
@@ -322,7 +382,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     let client = this._client;
     while (client !== undefined) {
       signal?.throwIfAborted();
-      await client.query(`LISTEN "${channel}"`);
+      await client.query(this._limited(`LISTEN "${channel}"`));
       if (this._client === client) {
         return;
       }
@@ -376,7 +436,7 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
     try {
       signal.throwIfAborted();
       for (const channel of this._channels.keys()) {
-        await client.query(`LISTEN "${channel}"`);
+        await client.query(this._limited(`LISTEN "${channel}"`));
         signal.throwIfAborted();
       }
     } catch (e) {
@@ -386,6 +446,34 @@ export class PubsubPostgres extends PubsubBase<PgPool, PubsubPostgresOptions> {
       signal.removeEventListener('abort', release);
     }
     return client;
+  }
+
+  /**
+   * Asks the listening client every `LISTENER_CHECK_MS` while it listens; one that does not answer
+   * in time is lost, and another one is taken.
+   */
+  private _watch(client: ListenClient): void {
+    let isAsking = false;
+    const timer = setInterval(() => {
+      if (this._client !== client) {
+        clearInterval(timer);
+        return;
+      }
+      if (isAsking) {
+        return;
+      }
+      isAsking = true;
+      client.query(this._limited('SELECT 1', [], LISTENER_ANSWER_MS)).then(
+        () => {
+          isAsking = false;
+        },
+        (e: unknown) => {
+          clearInterval(timer);
+          this._lose(client, e);
+        },
+      );
+    }, LISTENER_CHECK_MS);
+    timer.unref();
   }
 
   /** The listening client broke: drop it and take another one after a while. */

@@ -1,4 +1,4 @@
-import { closing, DeveloperError, logger, type HookSet } from '@leyyo/core';
+import { closing, DeveloperError, logger, timeLimits, type HookSet } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   CacheRedis,
@@ -14,6 +14,7 @@ import {
   PubsubQuotaError,
   PubsubSetup,
   PubsubTimeoutError,
+  PubsubUnavailableError,
   type PubsubHook,
   type PubsubSettings,
   type WireListener,
@@ -52,6 +53,18 @@ interface Connections {
 }
 
 const log = logger.named('leyyo.pubsub.PubsubRedis');
+
+/**
+ * The longest wait for the answer of one command, within `callTimeoutMs`. node-redis bounds only
+ * the wait before a command is written: a half-open socket would hold it until the system gives up.
+ */
+const ANSWER_MS = 5000;
+/**
+ * How often the listening client pings while it is idle, and how long its socket may stay silent
+ * after a ping before it reconnects and subscribes again. `.native({ client })` wins.
+ */
+const LISTENER_PING_MS = 10_000;
+const LISTENER_ANSWER_MS = 10_000;
 
 /**
  * The start of a Redis reply for a limit of the server: no memory left under `maxmemory` (OOM), the
@@ -176,7 +189,7 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
         await redisSingleServer.verify(client, user);
       }
       signal?.throwIfAborted();
-      subscriber = client.duplicate();
+      subscriber = this._listenerOf(client);
       this._watch(subscriber);
       await subscriber.connect();
       signal?.throwIfAborted();
@@ -238,7 +251,7 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
   }
 
   protected async sendPing(): Promise<void> {
-    await this.native.ping();
+    await this._answered('ping', (client) => client.ping());
   }
 
   /**
@@ -262,7 +275,8 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
   }
 
   protected async send(channel: string, message: WireMessage): Promise<void> {
-    await this.native.publish(channel, pubsubEnvelope.pack(message));
+    const text = pubsubEnvelope.pack(message);
+    await this._answered('publish', (client) => client.publish(channel, text));
   }
 
   protected async listen(options: WireListenOptions): Promise<WireListener> {
@@ -316,6 +330,50 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
       // connection opened again) never had these subscriptions.
       isRunning: () => subscriber.isReady && this._connected?.subscriber === subscriber,
     };
+  }
+
+  /**
+   * Runs one command of the publishing client; without an answer in time the server counts as
+   * unavailable. The command may still run there, so a publish tried again may arrive twice.
+   */
+  private async _answered(
+    op: string,
+    command: (client: RedisClient) => Promise<unknown>,
+  ): Promise<void> {
+    const { root } = this._ready();
+    const callTimeoutMs = this.resolved().callTimeoutMs ?? 0;
+    const timeoutMs = callTimeoutMs > 0 ? Math.min(callTimeoutMs, ANSWER_MS) : ANSWER_MS;
+    const answer = command(root.native as RedisClient);
+    if (!(await timeLimits.outlasts(answer, timeoutMs))) {
+      await answer;
+      return;
+    }
+    answer.catch(() => undefined);
+    // The ping of the cache connection has a limit that replaces a client that hangs.
+    root.ping().catch(() => undefined);
+    throw new PubsubUnavailableError({
+      connection: this.name,
+      driver: this.tech,
+      op,
+      reason: 'no-answer',
+      timeoutMs,
+    });
+  }
+
+  /** A copy of the client to listen on, which notices by itself that its server fell silent. */
+  private _listenerOf(client: RedisClient): RedisClient {
+    const options = client.options;
+    const pingInterval = options.pingInterval ?? LISTENER_PING_MS;
+    return client.duplicate({
+      pingInterval,
+      socket: {
+        socketTimeout: pingInterval + LISTENER_ANSWER_MS,
+        // The library's own strategy gives up for good after a socket timeout.
+        reconnectStrategy: (retries: number) =>
+          Math.min(2 ** retries * 50, 2000) + Math.floor(Math.random() * 200),
+        ...options.socket,
+      },
+    });
   }
 
   /** Logs the errors of a client instead of letting them crash the process. */

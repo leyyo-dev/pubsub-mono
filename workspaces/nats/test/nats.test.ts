@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testTool } from '@leyyo/core/testing';
@@ -62,6 +64,66 @@ describe.skipIf(servers === undefined)('nats', () => {
   });
 
   describe('connection', () => {
+    test('[pubsub-t288] while the server is gone a publish fails with PubsubUnavailableError instead of being dropped; it works again once the server is back', async () => {
+      const [host = '', port = '4222'] = (servers ?? '').split(';')[0]?.split(':') ?? [];
+      const sockets = new Set<Socket>();
+      const proxy = createServer((client) => {
+        const upstream = connect(Number(port), host);
+        for (const [from, to] of [
+          [client, upstream],
+          [upstream, client],
+        ] as const) {
+          sockets.add(from);
+          from.on('error', () => undefined).on('close', () => to.destroy());
+          from.pipe(to);
+        }
+      });
+      proxy.listen(0, '127.0.0.1');
+      await once(proxy, 'listening');
+      const address = proxy.address() as AddressInfo;
+      const pubsub = PubsubNats.create('gone')
+        .configure({ servers: [`127.0.0.1:${String(address.port)}`] })
+        .native({ reconnectTimeWait: 100 })
+        .attach();
+      const got: unknown[] = [];
+      try {
+        await pubsub.connect();
+        const original = pubsub.native;
+        await pubsub.subscribe<number>({
+          channels: 'orders.gone',
+          handler: (m) => {
+            got.push(m.data);
+            return Promise.resolve();
+          },
+        });
+        proxy.close();
+        sockets.forEach((s) => s.destroy());
+        await vi.waitFor(() => {
+          assert.equal(pubsub.isConnected, false);
+        });
+        await assert.rejects(pubsub.publish('orders.gone', { data: 1 }), PubsubUnavailableError);
+        await assert.rejects(pubsub.ping(), PubsubUnavailableError);
+        assert.equal(pubsub.subscribers()[0]?.status === 'running', false);
+        proxy.listen(address.port, '127.0.0.1');
+        await vi.waitFor(
+          () => {
+            assert.equal(pubsub.isConnected, true);
+          },
+          { timeout: 5000 },
+        );
+        // The same connection, with its subscriptions.
+        assert.equal(pubsub.native, original);
+        await pubsub.publish('orders.gone', { data: 2 });
+        await vi.waitFor(() => {
+          assert.deepEqual(got, [2]);
+        });
+      } finally {
+        await pubsub.close();
+        proxy.close();
+        sockets.forEach((s) => s.destroy());
+      }
+    }, 15_000);
+
     test('[pubsub-t213] retries after a replacement socket opens but restoring subscriptions fails', async () => {
       const prefix = 'restore' + String(process.pid) + 'x' + String(Date.now());
       const pubsub = PubsubNats.create(prefix)

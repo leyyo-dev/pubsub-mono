@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.80 (2026-12-25)
+
+pubsub: replies, reconnects and time limits; outgoing calls end with the message's time
+
 ## 2.0.78 (2026-12-24)
 
 a declared writer is kept apart from the bounded writer cache, so a hook attached later always learns it; the late hook runs in the driver suite

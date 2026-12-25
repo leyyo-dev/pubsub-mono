@@ -227,6 +227,77 @@ describe('the time limit of a call', () => {
     await pubsub.close();
   });
 
+  test('[pubsub-t285] the signal of a subscribe cancels its setup only: aborted later, the subscriber still gets its messages', async () => {
+    const pubsub = RefusingPubsub.refusing('later-abort').configure({}).attach();
+    await pubsub.connect();
+    const controller = new AbortController();
+    const got: number[] = [];
+    const subscription = await pubsub.subscribe<number>({
+      channels: 'prices.price-changed',
+      signal: controller.signal,
+      handler: (m) => {
+        got.push(m.data);
+        return Promise.resolve();
+      },
+    });
+    controller.abort();
+    await pubsub.publish('prices.price-changed', { data: 1 });
+    await testTool.settle(5);
+    assert.deepEqual(got, [1]);
+    await subscription.stop();
+    await pubsub.close();
+  });
+
+  test('[pubsub-t280] after an open that never ends was given up, by callTimeoutMs or by the signal of the caller, a connect after the time a late open has aborts it and opens anew', async () => {
+    const pubsub = RefusingPubsub.refusing('hung-open').configure({ callTimeoutMs: 20 }).attach();
+    const hung = new Promise<void>(() => undefined);
+    pubsub.openGate = hung;
+    await assert.rejects(pubsub.connect(), PubsubTimeoutError);
+    // Given up by its caller only: the open itself may still end (pubsub-t69).
+    assert.equal(pubsub.openSignals[0]?.aborted, false);
+    await testTool.settle(25);
+    const caller = new AbortController();
+    const second = pubsub.connect(caller.signal);
+    caller.abort();
+    const error = await testTool.rejectionOf(second);
+    assert.ok(error instanceof PubsubUnavailableError);
+    testMatch.like(error.params, { connection: 'hung-open', reason: 'aborted' });
+    const aborted = (): unknown[] => pubsub.openSignals.map((o) => o?.aborted);
+    assert.deepEqual(aborted(), [true, false]);
+    pubsub.openGate = undefined;
+    await testTool.settle(25);
+    await pubsub.connect();
+    assert.equal(pubsub.isConnected, true);
+    assert.equal(pubsub.opensBegun, 3);
+    assert.deepEqual(aborted(), [true, true, false]);
+    await pubsub.close();
+  });
+
+  test('[pubsub-t281] an open the core gave up at its deadline is joined by a try soon after, and aborted by a later one, which opens the connection', async () => {
+    config.load({ sources: [testTool.source({ CONNECTIONS_OPEN_TIMEOUT_MS: '30' })] });
+    const pubsub = RefusingPubsub.refusing('events')
+      .configure({ callTimeoutMs: 200 })
+      .optional()
+      .attach();
+    pubsub.openGate = new Promise<void>(() => undefined);
+    const host = new PubsubHost();
+    await host.connect();
+    await assert.rejects(
+      pubsub.publish('prices.price-changed', { data: 1 }),
+      ServiceUnavailableError,
+    );
+    assert.equal(pubsub.opensBegun, 1);
+    pubsub.openGate = undefined;
+    // What the core calls when it tries the connection again.
+    await assert.rejects(connections.probe(pubsub), PubsubTimeoutError);
+    assert.equal(pubsub.opensBegun, 1);
+    await testTool.settle(20);
+    await connections.probe(pubsub);
+    assert.equal(pubsub.isConnected, true);
+    assert.equal(pubsub.openSignals[0]?.aborted, true);
+    await host.close();
+  });
+
   test('[pubsub-t70] callTimeoutMs 0 turns the limit off; a value out of its range is refused', async () => {
     const pubsub = RefusingPubsub.refusing('unbounded').configure({ callTimeoutMs: 0 }).attach();
     await pubsub.connect();

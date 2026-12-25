@@ -238,7 +238,7 @@ export class PubsubHost {
     return {
       area: 'pubsub',
       name: pubsub.name,
-      open: () => pubsub.connect(),
+      open: (signal) => pubsub.connect(signal),
       probe: () => connections.probe(pubsub),
       restore: () => this._restore(pubsub.name),
       unavailable: () =>

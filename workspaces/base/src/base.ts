@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  callSignal,
   asl,
   callDeadline,
   callHandler,
@@ -136,6 +137,11 @@ const LIMITED_OPTIONS = {
 
 /** The longest a call of the connection takes without `callTimeoutMs`. */
 const CALL_TIMEOUT_MS = 120_000;
+/**
+ * How long an open its callers gave up may still end by itself (a slow server); after it, or after
+ * `callTimeoutMs` when that is shorter, the next `connect` leaves it and opens anew.
+ */
+const LATE_OPEN_MS = 50_000;
 
 /** The waits between the tries of a resume that failed: 1 s doubled up to 30 s, spread by ±20 %. */
 const RESUME_RETRY = { times: 0, delayMs: 1000, maxDelayMs: 30_000, jitter: 0.2 } as const;
@@ -242,6 +248,9 @@ export interface PubsubMessage<D = unknown> {
    * with `PubsubUnavailableError` (`op: 'stop'`) when its subscription stops or the connection
    * closes (not when its own handler stops it). Pass it to the calls the handler makes or check it
    * between steps, and stop when it is aborted.
+   *
+   * The calls the handler makes without a signal follow another one (`callSignal`, `ctx.signal` of
+   * a subscriber): aborted at the timeout, never by a stop.
    */
   readonly signal: AbortSignal;
 }
@@ -523,6 +532,8 @@ export abstract class PubsubBase<
   /** The open under way, shared by the callers of `connect` meanwhile. */
   private _pubsubOpening: Promise<void> | undefined;
   private _pubsubOpenAbort: AbortController | undefined;
+  /** When the first caller gave up the open under way; it may end later or never. */
+  private _pubsubOpenGivenUpAt: number | undefined;
   /** Grows with every close: an open that ends after a close closes again. */
   private _pubsubEpoch = 0;
 
@@ -784,11 +795,16 @@ export abstract class PubsubBase<
    * an eager one, else its first call (a publish) does, after the config is loaded. Does nothing
    * when it is open; concurrent calls share one open. Once open, the hooks are told (`opened`): the connection's own, else
    * those of every data source and of `pubsubs.hook(...)`. It waits at most `callTimeoutMs`; an
-   * open that ends later still leaves the connection open.
+   * open that ends later still leaves the connection open. One that never ends (a server that
+   * accepts and stays silent) is aborted by a `connect` well after it was given up, which opens
+   * anew (`LATE_OPEN_MS`).
+   * @param signal ends the wait of this call only, as the timeout does, with a
+   * `PubsubUnavailableError` (reason `aborted`).
    * @throws {PubsubTimeoutError} When the open takes longer than `callTimeoutMs`.
    */
-  async connect(): Promise<void> {
-    this.resolved();
+  async connect(signal?: AbortSignal): Promise<void> {
+    const { callTimeoutMs = CALL_TIMEOUT_MS } = this.resolved();
+    this._leaveHungOpen(callTimeoutMs);
     const epoch = this._pubsubEpoch;
     const controller = (this._pubsubOpenAbort ??= new AbortController());
     const opening = (this._pubsubOpening ??= Promise.resolve()
@@ -797,12 +813,58 @@ export abstract class PubsubBase<
         return this._pubsubOpen(epoch, controller.signal);
       })
       .finally(() => {
-        this._pubsubOpening = undefined;
-        this._pubsubOpenAbort = undefined;
+        // One left for a newer open clears nothing.
+        if (this._pubsubOpenAbort === controller) {
+          this._forgetOpen();
+        }
       }));
     // Shutdown can cancel the bounded waiter before it attaches to the raw attempt.
     void opening.catch(() => undefined);
-    await this.bounded('connect', () => opening, undefined, controller.signal);
+    const ended =
+      signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]);
+    try {
+      await this.bounded('connect', () => opening, undefined, ended);
+    } catch (e) {
+      if (this._pubsubOpening === opening) {
+        this._pubsubOpenGivenUpAt ??= Date.now();
+      }
+      if (signal?.aborted === true && e === signal.reason) {
+        throw new PubsubUnavailableError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'connect',
+          reason: 'aborted',
+        });
+      }
+      throw e;
+    }
+  }
+
+  /** Aborts and forgets an open that was given up long ago and has not ended. */
+  private _leaveHungOpen(callTimeoutMs: number): void {
+    const lateMs = callTimeoutMs === 0 ? LATE_OPEN_MS : Math.min(callTimeoutMs, LATE_OPEN_MS);
+    if (
+      this._pubsubOpenGivenUpAt === undefined ||
+      Date.now() - this._pubsubOpenGivenUpAt < lateMs
+    ) {
+      return;
+    }
+    const abort = this._pubsubOpenAbort;
+    this._forgetOpen();
+    abort?.abort(
+      new PubsubTimeoutError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'connect',
+        timeoutMs: callTimeoutMs,
+      }),
+    );
+  }
+
+  private _forgetOpen(): void {
+    this._pubsubOpening = undefined;
+    this._pubsubOpenAbort = undefined;
+    this._pubsubOpenGivenUpAt = undefined;
   }
 
   /**
@@ -1401,6 +1463,7 @@ export abstract class PubsubBase<
       );
       return done;
     };
+    let hasStarted = false;
     const running: Running = {
       listener: undefined,
       chain: Promise.resolve(),
@@ -1416,35 +1479,41 @@ export abstract class PubsubBase<
       turn: undefined,
       onEnd,
       stopping: new AbortController(),
-      start: () =>
+      start: async () => {
         // A push subscriber never listens: `deliver` hands its messages in.
-        mode === 'push'
-          ? Promise.resolve(PUSHED)
-          : this._run(
-              'subscribe',
-              (signal) =>
-                this.listen({
-                  signal,
-                  channels: exact.map((c) => this._wirePrefix() + c),
-                  patterns: patterns.map((p) => this._wirePrefix() + p),
-                  onMessage: (wireChannel, wire) => {
-                    if (signal.aborted || !wireChannel.startsWith(this._wirePrefix())) {
-                      return;
-                    }
-                    accept(wireChannel.slice(this._wirePrefix().length), wire).catch(
-                      (e: unknown) => {
-                        log.error('a pub/sub message could not be handled', BaseError.from(e), {
-                          driver: this.tech,
-                          channel: wireChannel,
-                        });
-                      },
-                    );
-                  },
-                }),
-              // A listener that started after its call timed out must not keep listening.
-              (late) => late.stop(),
-              options.signal,
-            ),
+        if (mode === 'push') {
+          return PUSHED;
+        }
+        // The caller's signal cancels the setup only: aborted later (an `AbortSignal.timeout`), it
+        // neither drops messages nor stops a resume (pubsub-t285).
+        let isSetUp = false;
+        const listener = await this._run(
+          'subscribe',
+          (signal) =>
+            this.listen({
+              signal,
+              channels: exact.map((c) => this._wirePrefix() + c),
+              patterns: patterns.map((p) => this._wirePrefix() + p),
+              onMessage: (wireChannel, wire) => {
+                if ((signal.aborted && !isSetUp) || !wireChannel.startsWith(this._wirePrefix())) {
+                  return;
+                }
+                accept(wireChannel.slice(this._wirePrefix().length), wire).catch((e: unknown) => {
+                  log.error('a pub/sub message could not be handled', BaseError.from(e), {
+                    driver: this.tech,
+                    channel: wireChannel,
+                  });
+                });
+              },
+            }),
+          // A listener that started after its call timed out must not keep listening.
+          (late) => late.stop(),
+          hasStarted ? undefined : options.signal,
+        );
+        isSetUp = true;
+        hasStarted = true;
+        return listener;
+      },
     };
     // The hub may pause the subscriber (unsubscribe) and resume it (subscribe again); it starts
     // paused when a pause holds. It is known before it starts, so a pause or a close meanwhile
@@ -1905,7 +1974,11 @@ export abstract class PubsubBase<
           return await this._traced(`process ${channel}`, async () => {
             try {
               return await this._timed(
-                (signal) => handler({ ...message, signal }, subscribed),
+                (signal, cut) => {
+                  // What the handler's calls follow: not the stop of the subscriber (`_timed`).
+                  callSignal.set(cut);
+                  return handler({ ...message, signal }, subscribed);
+                },
                 channel,
                 stopping,
               );
@@ -1972,9 +2045,13 @@ export abstract class PubsubBase<
    * handler ended or `handlerGraceMs` passed; one still running then is logged and left behind.
    * `stopping` aborts the signal too, with its own reason, when the subscriber stops; a handler
    * that ignores it is still waited for up to its time limit.
+   *
+   * `cut` is the signal of the calls the handler makes (`callSignal`): aborted with the same error
+   * at the timeout, never by a stop, so a deploy does not cut a payment in flight. It belongs to
+   * this message alone: once the handler ended nothing aborts it.
    */
   private async _timed<T>(
-    work: (signal: AbortSignal) => Promise<T>,
+    work: (signal: AbortSignal, cut: AbortSignal) => Promise<T>,
     channel: string,
     stopping: AbortSignal,
   ): Promise<T> {
@@ -1982,6 +2059,7 @@ export abstract class PubsubBase<
     const timeoutMs = own.handlerTimeoutMs ?? 60_000;
     const graceMs = own.handlerGraceMs ?? timeLimits.graceOf(timeoutMs);
     const controller = new AbortController();
+    const cut = new AbortController();
     const onStop = (): void => {
       controller.abort(stopping.reason);
     };
@@ -1991,9 +2069,9 @@ export abstract class PubsubBase<
       stopping.addEventListener('abort', onStop, { once: true });
     }
     // A handler that throws at once fails like one that rejects.
-    const running = Promise.resolve().then(() => work(controller.signal));
+    const running = Promise.resolve().then(() => work(controller.signal, cut.signal));
     try {
-      return await this._timedOut(running, controller, channel, timeoutMs, graceMs);
+      return await this._timedOut(running, [controller, cut], channel, timeoutMs, graceMs);
     } finally {
       stopping.removeEventListener('abort', onStop);
     }
@@ -2002,7 +2080,7 @@ export abstract class PubsubBase<
   /** The end of a handler within `handlerTimeoutMs`; past it `HandlerTimeoutError`, after its grace. */
   private async _timedOut<T>(
     running: Promise<T>,
-    controller: AbortController,
+    controllers: readonly AbortController[],
     channel: string,
     timeoutMs: number,
     graceMs: number,
@@ -2012,7 +2090,9 @@ export abstract class PubsubBase<
       return running;
     }
     const error = new HandlerTimeoutError({ timeoutMs });
-    controller.abort(error);
+    for (const controller of controllers) {
+      controller.abort(error);
+    }
     if (await timeLimits.outlasts(running, graceMs)) {
       log.error(
         'a timed-out handler did not end within its grace; the subscriber takes the next message while it runs',

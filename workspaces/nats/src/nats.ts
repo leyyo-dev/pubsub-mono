@@ -92,6 +92,8 @@ const AUTH_NAMES = new Set([
 export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
   private readonly _library: PubsubNatsNative;
   private _connection: NatsConnection | undefined;
+  /** The connection whose server is gone while the client reconnects by itself. */
+  private _offline: NatsConnection | undefined;
 
   /** The replacement socket until its subscriptions have been flushed. */
   private _restoring: NatsConnection | undefined;
@@ -144,9 +146,10 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     return this._ready();
   }
 
-  /** Whether the connection is open. */
+  /** Whether the connection is open and its server there; `false` while the client reconnects. */
   get isConnected(): boolean {
-    return this._connection !== undefined && !this._connection.isClosed();
+    const connection = this._connection;
+    return connection !== undefined && !connection.isClosed() && this._offline !== connection;
   }
 
   /**
@@ -161,6 +164,10 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
     }
     if (this._opening !== undefined) {
       return this._opening;
+    }
+    if (this._connection !== undefined && !this._connection.isClosed()) {
+      // The client reconnects by itself, with its subscriptions; a second one would double them.
+      return Promise.reject(this._gone('connect'));
     }
     if (this._closing.signal.aborted) {
       this._closing = new AbortController();
@@ -202,8 +209,40 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
       signal.throwIfAborted();
     }
     this._connection = connection;
+    void this._follow(connection);
     void connection.closed().then((e) => {
       this._lost(connection, e);
+    });
+  }
+
+  /**
+   * Follows the state of the connection: while its server is gone the client drops what is
+   * published, without an error, so the connection counts as down until it is back.
+   */
+  private async _follow(connection: NatsConnection): Promise<void> {
+    for await (const { type } of connection.status()) {
+      if (this._connection !== connection) {
+        return;
+      }
+      if (type === 'disconnect' && this._offline !== connection) {
+        this._offline = connection;
+        const error = this._gone('connection');
+        log.warn('the server is gone; the client reconnects', error, { pubsub: this.name });
+        connections.find('pubsub', this.name)?.report(error);
+      } else if (type === 'reconnect' && this._offline === connection) {
+        this._offline = undefined;
+        log.info('the server is back', { pubsub: this.name });
+        connections.find('pubsub', this.name)?.report();
+      }
+    }
+  }
+
+  private _gone(op: string): PubsubUnavailableError {
+    return new PubsubUnavailableError({
+      connection: this.name,
+      driver: this.tech,
+      op,
+      reason: 'disconnected',
     });
   }
 
@@ -370,6 +409,9 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
 
   protected async sendPing(): Promise<void> {
     const current = this._ready();
+    if (this._offline === current) {
+      throw this._gone('ping');
+    }
     if (this._restoring === current) {
       throw new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'restore' });
     }
@@ -399,6 +441,9 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
 
   protected send(channel: string, message: WireMessage): Promise<void> {
     const { connection, transport } = this._loaded();
+    if (this._offline === connection) {
+      return Promise.reject(this._gone('publish'));
+    }
     const limitBytes = connection.info?.max_payload;
     const bytes = Buffer.byteLength(message.value);
     if (limitBytes !== undefined && bytes > limitBytes) {
@@ -462,6 +507,7 @@ export class PubsubNats extends PubsubBase<NatsConnection, PubsubNatsOptions> {
           current !== undefined &&
           listening.connection === current &&
           this._restoring !== current &&
+          this._offline !== current &&
           !current.isClosed()
         );
       },
