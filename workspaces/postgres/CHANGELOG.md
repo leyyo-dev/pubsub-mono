@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.43 (2026-12-26)
+
+postgres: the half-open test waits for the listener instead of a fixed time
+
 ## 2.0.42 (2026-12-25)
 
 pubsub: replies, reconnects and time limits; outgoing calls end with the message's time

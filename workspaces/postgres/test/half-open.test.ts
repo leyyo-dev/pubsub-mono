@@ -143,10 +143,11 @@ test('[pubsub-t283] an open to a server that accepts and stays silent is left af
     .attach();
   try {
     await assert.rejects(pubsub.connect(), PubsubTimeoutError);
-    assert.equal(sockets.length, 1);
+    // The open may be given up before this process has seen its connection.
+    await testTool.until(() => sockets.length === 1);
     await testTool.settle(60);
     await assert.rejects(pubsub.connect(), PubsubTimeoutError);
-    assert.equal(sockets.length, 2);
+    await testTool.until(() => sockets.length === 2);
   } finally {
     await pubsub.close(100);
     for (const socket of sockets) {
