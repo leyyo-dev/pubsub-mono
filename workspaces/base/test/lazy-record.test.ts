@@ -75,7 +75,7 @@ const defineSubscriber = (fqn: string, { options, channel }: Declaration): AnyCl
   return ReportSubscriber;
 };
 
-/** The `data` of a subscriber's record, as `leyyo gen` writes it. */
+/** The `data` of a subscriber's record, as `leyyo extract` writes it. */
 const dataOf = ({ options, channel }: Declaration): LazyRecord['data'] => ({
   options,
   methods: [{ member: 'changed', args: [channel] }],
@@ -91,8 +91,8 @@ interface RecordedSubscriber {
 let sequence = 0;
 
 /**
- * Registers the record of a `@Lazy()` subscriber, as `src/leyyo.lazy.gen.ts` does: `recorded` is
- * what `leyyo gen` read from the class, `declared` what the class declares when it is imported
+ * Registers the record of a `@Lazy()` subscriber, as `src/leyyo/gen/lazy.ts` does: `recorded` is
+ * what `leyyo extract` read from the class, `declared` what the class declares when it is imported
  * (they differ for a stale record). Every call gives a new FQN and channel: the catalog and the
  * registry are global.
  */
@@ -165,7 +165,7 @@ describe('a subscriber of @Lazy()', () => {
   test('[pubsub-t181] a stale record warns and fails the messages of a channel its class no longer handles; a class loaded at start is mounted eagerly; a second declaration or a record without a channel stops the start', async () => {
     config.load({ sources: [testTool.source()] });
     const lines = logger.$testCapture();
-    // `leyyo gen` was not run after the channel of the class changed.
+    // `leyyo extract` was not run after the channel of the class changed.
     const stale = recordedSubscriber(
       (channel) => ({ options: {}, channel }),
       () => ({ options: {}, channel: 'reports.other-changed' }),

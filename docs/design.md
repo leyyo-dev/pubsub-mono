@@ -253,7 +253,7 @@ errors. The READMEs keep the reference of each package; this file gathers the re
     dropped (at most once, no retries, no dead letters), and the next message loads again; it
     never stops the subscription.
 17. **A `@Lazy()` subscriber keeps its declaration on its class** (2026-11-27, common-1475): its
-    record, written by `leyyo gen` from the class, is read at start instead of the class, so the
+    record, written by `leyyo extract` from the class, is read at start instead of the class, so the
     subscriber is declared once, where an eager one is, and subscribed like a `subscribers.lazy`
     one. A record that no longer fits its class is a warning, not a failure; a message of a
     channel the class dropped fails (logged, counted `failed`, dropped) instead of passing

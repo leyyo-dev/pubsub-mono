@@ -36,7 +36,7 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-/** The record `leyyo gen` writes for the subscriber; `loads` counts imports on this thread. */
+/** The record `leyyo extract` writes for the subscriber; `loads` counts imports on this thread. */
 const register = (): { loads: number } => {
   const counter = { loads: 0 };
   lazyRecords.register({

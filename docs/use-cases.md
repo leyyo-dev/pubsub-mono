@@ -519,11 +519,11 @@ step.
 **In NestJS.** A Redis or NATS event handler (`@EventPattern` of a controller) cannot be
 declared without its class; `LazyModuleLoader` loads a module only from code that calls it.
 
-**What Leyyo offers.** `@Lazy()` on a `@Subscriber` class. `leyyo gen` reads the class and writes
+**What Leyyo offers.** `@Lazy()` on a `@Subscriber` class. `leyyo extract` reads the class and writes
 its record (the options of `@Subscriber`, and each `@OnChannel` method with its channels) into
-`src/leyyo.lazy.gen.ts`, which `main.ts` imports first. At start the subscriber subscribes from the
+`src/leyyo/gen/lazy.ts`, which `main.ts` imports first. At start the subscriber subscribes from the
 record without importing its file; the class loads on its first message and is compared with its
-record. A stale record (the class changed after `leyyo gen`) is the developer warning
+record. A stale record (the class changed after `leyyo extract`) is the developer warning
 `leyyo.core.lazy.stale.record`, and a message of a recorded channel the class no longer handles
 fails with the channel named, logged and counted, instead of passing unhandled. With
 `LEYYO_LAZY=off`, or a class imported early, the subscriber is mounted eagerly from its class. A
@@ -544,7 +544,7 @@ export class CacheSubscriber {
 
 - One declaration, on the class, for an eager and a lazy subscriber alike.
 - The start still imports nothing of the class; it is subscribed from the start.
-- A forgotten `leyyo gen` shows as a warning and a failed message with the channel named, never as
+- A forgotten `leyyo extract` shows as a warning and a failed message with the channel named, never as
   a message passed silently.
 - Tests load every lazy class at start with one variable.
 

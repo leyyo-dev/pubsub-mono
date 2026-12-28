@@ -1,6 +1,6 @@
 import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { errorTexts } from '@leyyo/core';
+import { errorI18n } from '@leyyo/core';
 import {
   PubsubAuthenticationError,
   PubsubMessageTooLargeError,
@@ -39,7 +39,7 @@ describe('en texts', () => {
     const json = error.toPublicJSON();
     assert.deepEqual(json.params, { bytes: 9000, limitBytes: 8000 });
     assert.equal(json.message, 'Pub/sub refused a message of 9000 bytes: the limit is 8000 bytes');
-    assert.equal(errorTexts.localize(error), json.message);
+    assert.equal(errorI18n.localize(error), json.message);
   });
 
   test('[pubsub-t279] every error class of the package keeps the connection, driver and channel out of an answer', () => {
@@ -54,7 +54,7 @@ describe('en texts', () => {
       const error = new cls(params);
       assert.deepEqual(error.toPublicJSON().params, { op: 'publish' }, cls.name);
       assert.equal(error.params['channel'], 'orders', cls.name);
-      const message = errorTexts.localize(error);
+      const message = errorI18n.localize(error);
       for (const value of ['main', 'postgres', 'orders']) {
         assert.ok(!message.includes(value), `${cls.name}: ${message}`);
       }

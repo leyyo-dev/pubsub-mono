@@ -729,8 +729,8 @@ subscribers.lazy('velo.reports.ReportSubscriber', {
 #### A subscriber marked `@Lazy()`
 
 A class marked `@Lazy()` of `@leyyo/core` keeps its declaration where an eager subscriber has it,
-on the class, and needs no `subscribers.lazy` call and no unit: `leyyo gen` reads the class and
-writes its record into `src/leyyo.lazy.gen.ts`, which `main.ts` imports first. The record holds
+on the class, and needs no `subscribers.lazy` call and no unit: `leyyo extract` reads the class and
+writes its record into `src/leyyo/gen/lazy.ts`, which `main.ts` imports first. The record holds
 what the decorators were given, so the start knows the subscriber without importing its file.
 
 ```ts
@@ -744,7 +744,7 @@ export class CacheSubscriber {
   async changed(data: EntryChangedDto): Promise<void> { ... }
 }
 
-// its record in src/leyyo.lazy.gen.ts (kind 'subscriber'), written by leyyo gen
+// its record in src/leyyo/gen/lazy.ts (kind 'subscriber'), written by leyyo extract
 data: {
   options: {},
   methods: [{ member: 'changed', args: ['caches.entry-changed', 'caches.entry-removed'] }],
@@ -754,29 +754,29 @@ data: {
 - **The record.** Its kind is `subscriber` and its `data` holds `options`, those of
   `@Subscriber` (`{}` without them), and `methods`, one `{ member, args }` per `@OnChannel`
   method with its channels or patterns as written, sorted by method and then by channels.
-  `leyyo gen` writes it from literal values only: channel names, options or policies written
-  inline. A constant or a policy imported from elsewhere is reported by `leyyo gen` and the class
+  `leyyo extract` writes it from literal values only: channel names, options or policies written
+  inline. A constant or a policy imported from elsewhere is reported by `leyyo extract` and the class
   is left out, as is a class without an `@OnChannel` method. Never edit the generated file by
   hand.
 - **Inherited handlers.** The record holds the `@OnChannel` methods of the class and of the classes
   of the package it extends, as the core reads them from the loaded class
   (`lazyRecords.hostDataOf`): a method with `@OnChannel` replaces the base's handler on the same
   member, and an override without the decorator keeps the base's. A change on a base class makes
-  the record stale for `leyyo gen --check`. A base class that is no class of the package (one of a
-  published package) is reported by `leyyo gen`, since its decorators cannot be read from the
+  the record stale for `leyyo extract --check`. A base class that is no class of the package (one of a
+  published package) is reported by `leyyo extract`, since its decorators cannot be read from the
   source, and the class is left out.
 - **At start** the subscriber subscribes from its record (`lazyRecords.of('subscriber')`) on the
   connection of its `@Subscriber`, through the same path as `subscribers.lazy`: a subscription
   per channel, and nothing imported. The class loads on its first message, once, and is logged as
   `lazy subscriber loaded`; a failed load fails that message, as for `subscribers.lazy`.
 - **A stale record.** When the class loads, its declaration is compared with its record
-  (`lazyRecords.verify` of `lazyRecords.hostDataOf`). A record that differs (`leyyo gen` was not
+  (`lazyRecords.verify` of `lazyRecords.hostDataOf`). A record that differs (`leyyo extract` was not
   run after the class changed) is the developer warning `leyyo.core.lazy.stale.record`; the
   subscriber keeps the recorded channels and options until the next start. A message of a
   recorded channel that the class no longer handles fails with
   `leyyo.pubsub.lazy-channels-mismatch` (the `channel` named): it is logged
   (`a pub/sub message could not be handled`), counted `failed` and dropped, never passed
-  unhandled (pubsub-t181). Pub/sub keeps nothing, so such messages are lost until `leyyo gen` and a new start;
+  unhandled (pubsub-t181). Pub/sub keeps nothing, so such messages are lost until `leyyo extract` and a new start;
   a channel the class added is not subscribed until then.
 - **Loaded at start.** With `LEYYO_LAZY=off` (tests), or when other code imported the class before
   the start, the subscriber is mounted as an eager one, from its class (its options and channels),
@@ -789,7 +789,7 @@ data: {
 
 A `@Lazy()` subscriber marked `@Isolated()` of `@leyyo/core` too (common-1682) is never loaded on
 the main thread: every message runs in a `worker_threads` worker of its own that ends after the
-message, so a rare heavy message frees what it imported (pubsub-t199). `leyyo gen` writes `isolated: true` and
+message, so a rare heavy message frees what it imported (pubsub-t199). `leyyo extract` writes `isolated: true` and
 the module's `url` on its record; the main thread subscribes from the record, as for any
 `@Lazy()` subscriber, and hands each message to a worker through the invoker
 `leyyo.pubsub.message`. The worker loads the class, compiles the `@OnChannel` method of the

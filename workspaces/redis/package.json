@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/pubsub-redis",
-  "version": "2.0.42",
+  "version": "2.0.43",
   "description": "The Redis driver of the Leyyo pub/sub, on the node-redis of @leyyo/cache-redis",
   "keywords": [
     "leyyo",
@@ -41,7 +41,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -59,13 +59,13 @@
   "peerDependencies": {
     "@leyyo/cache": "^2.0.49",
     "@leyyo/cache-redis": "^2.0.29",
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/pubsub": "^2.0.58"
   },
   "devDependencies": {
     "@leyyo/cache": "^2.0.49",
     "@leyyo/cache-redis": "^2.0.29",
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/pubsub": "*",
     "@leyyo/pubsub-testing": "*",
     "@leyyo/test": "^2.0.27"
