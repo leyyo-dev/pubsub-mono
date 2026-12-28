@@ -18,6 +18,7 @@ import {
 import { PUBSUB_DEFAULT_NAME, type PublishInput } from './base.ts';
 import { pubsubs } from './pool.ts';
 import { pubsubRelay } from './relay.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** Options of `@Publisher`. */
 export interface PublisherOptions {
@@ -59,17 +60,17 @@ if (!stereotypes.has('publisher')) {
   });
 }
 
-const publisherDef = builtin('leyyo.pubsub.Publisher', () =>
+const publisherDef = builtin(FQN.of('Publisher'), () =>
   defineHost<PublisherOptions | undefined>({
-    fqn: 'leyyo.pubsub.Publisher',
+    fqn: FQN.of('Publisher'),
     context: 'event-publisher',
     stereotype: 'publisher',
   }),
 );
 
-const emitDef = builtin('leyyo.pubsub.Emit', () =>
+const emitDef = builtin(FQN.of('Emit'), () =>
   defineEndpoint<EmitSpec>({
-    fqn: 'leyyo.pubsub.Emit',
+    fqn: FQN.of('Emit'),
     context: 'event-publisher',
     validate: ({ dataVersion }) => {
       if (dataVersion !== undefined && (!Number.isSafeInteger(dataVersion) || dataVersion < 1)) {
@@ -102,7 +103,7 @@ const emitDef = builtin('leyyo.pubsub.Emit', () =>
  * ```
  */
 export const Publisher = publisherDef.factory(
-  (options?: PublisherOptions): UniversalDecorator =>
+  (options?: PublisherOptions): UniversalDecorator<'class'> =>
     (value, context) => {
       publisherDef.decorate(options)(value, context);
       context.addInitializer(function (this: unknown) {

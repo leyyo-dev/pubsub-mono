@@ -1,5 +1,5 @@
 import { ErrorDef, TooManyRequestsError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 import { PUBSUB_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**

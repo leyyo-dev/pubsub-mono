@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 import './literals.ts';
 
 export { PubsubAuthenticationError } from './errors/pubsub-authentication.error.ts';

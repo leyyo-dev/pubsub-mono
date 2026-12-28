@@ -4,7 +4,8 @@ import { defineLiteral } from '@leyyo/core';
 import { DeliveryModeItems } from './delivery-mode.ts';
 import { PubsubConnectionScopeItems } from './pubsub-connection-scope.ts';
 import { SubscriberStatusItems } from './subscriber-status.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-defineLiteral(DeliveryModeItems, 'leyyo.pubsub.DeliveryMode');
-defineLiteral(PubsubConnectionScopeItems, 'leyyo.pubsub.PubsubConnectionScope');
-defineLiteral(SubscriberStatusItems, 'leyyo.pubsub.SubscriberStatus');
+defineLiteral(DeliveryModeItems, FQN.of('DeliveryMode'));
+defineLiteral(PubsubConnectionScopeItems, FQN.of('PubsubConnectionScope'));
+defineLiteral(SubscriberStatusItems, FQN.of('SubscriberStatus'));

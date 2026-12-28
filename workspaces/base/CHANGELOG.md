@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.83 (2026-12-28)
+
+the leyyo files stand in src/leyyo/ and names are FQN.of (fil.2); the system files are the ones every repository shares (tol.3.1); every lint rule of leyyo is on
+
 ## 2.0.82 (2026-12-26)
 
 docs: the calls of an isolated handler are cut by its timeout, never by a stop

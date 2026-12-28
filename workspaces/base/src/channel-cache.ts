@@ -1,6 +1,7 @@
 import { logger } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.pubsub.ChannelCache');
+const log = logger.named(FQN.of('ChannelCache'));
 
 /**
  * What a connection keeps per channel, with a bound (`prd.6.1`): at most `max()` entries, the

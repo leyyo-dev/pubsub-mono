@@ -41,8 +41,9 @@ import {
 import { DeliveryModeItems, type DeliveryMode } from './delivery-mode.ts';
 import { PubsubUnavailableError } from './errors/pubsub-unavailable.error.ts';
 import { pubsubs } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.pubsub.SubscriberPool');
+const log = logger.named(FQN.of('SubscriberPool'));
 
 /** A subscriber method of an optional connection that is down, subscribed once it is back. */
 interface WaitingSubscriber {
@@ -122,7 +123,7 @@ export interface LazySubscriberOptions extends SubscriberOptions {
 }
 
 /** The message a subscriber method handles: `ctx.get(CHANNEL_MESSAGE)` for its channel and headers. */
-export const CHANNEL_MESSAGE = token<PubsubMessage>('leyyo.pubsub.ChannelMessage');
+export const CHANNEL_MESSAGE = token<PubsubMessage>(FQN.of('ChannelMessage'));
 
 declare module '@leyyo/core' {
   interface StereotypeMap {
@@ -139,17 +140,17 @@ if (!stereotypes.has('subscriber')) {
   });
 }
 
-const subscriberDef = builtin('leyyo.pubsub.Subscriber', () =>
+const subscriberDef = builtin(FQN.of('Subscriber'), () =>
   defineHost<SubscriberOptions | undefined>({
-    fqn: 'leyyo.pubsub.Subscriber',
+    fqn: FQN.of('Subscriber'),
     context: 'event',
     stereotype: 'subscriber',
   }),
 );
 
-const onChannelDef = builtin('leyyo.pubsub.OnChannel', () =>
+const onChannelDef = builtin(FQN.of('OnChannel'), () =>
   defineEndpoint<readonly MessagingTarget[]>({
-    fqn: 'leyyo.pubsub.OnChannel',
+    fqn: FQN.of('OnChannel'),
     context: 'event',
     validate: (channels) => {
       if (channels.length === 0) {

@@ -153,7 +153,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `RESERVED_HEADERS`), `_handle` reads it with `callDeadline.fromMessage` in the message's `event`
   context and drops a message past it (`pubsubMetrics.expired`). A driver only carries the
   headers as they are; `pubsubSuite` checks it (`deadlines`).
-- Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
+- Every package registers itself with `packageGuard` in `src/leyyo/guard.ts`, the first import of its
   `index.ts`.
 
 ## Rules shared by the messaging areas

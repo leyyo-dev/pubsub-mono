@@ -1,5 +1,5 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 import { PUBSUB_INTERNAL_PARAMS } from './internal-params.ts';
 
 /** A message is over the size the pub/sub system takes; sending it again does not help. */

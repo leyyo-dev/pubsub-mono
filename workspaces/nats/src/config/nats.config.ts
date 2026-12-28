@@ -7,9 +7,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import type { PubsubOptions } from '@leyyo/pubsub';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PubsubNatsConfig`, its token in `.configure(...)`. */
-export const PUBSUB_NATS_CONFIG = 'leyyo.pubsub.nats.PubsubNatsConfig';
+export const PUBSUB_NATS_CONFIG = FQN.of('PubsubNatsConfig');
 
 /**
  * The options of a NATS pub/sub connection. TLS, credentials files and the timeouts of the

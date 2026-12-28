@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PubsubConfig`. */
-export const PUBSUB_CONFIG = 'leyyo.pubsub.PubsubConfig';
+export const PUBSUB_CONFIG = FQN.of('PubsubConfig');
 
 /**
  * The settings of every pub/sub connection of the process, `PUBSUB_*`: operations force an open or

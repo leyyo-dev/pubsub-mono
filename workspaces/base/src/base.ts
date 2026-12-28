@@ -45,6 +45,7 @@ import { type IterateOptions, type PubsubIterator, PubsubIteratorImpl } from './
 import { pubsubMetrics, type ReceiveResult } from './metrics.ts';
 import { pubsubRelay } from './relay.ts';
 import type { SubscriberStatus } from './subscriber-status.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The options every pub/sub driver's options extend. */
 export interface PubsubOptions {
@@ -383,7 +384,7 @@ export type PubsubErrorClass =
   | typeof PubsubTimeoutError
   | typeof PubsubAuthenticationError;
 
-const log = logger.named('leyyo.pubsub.PubsubBase');
+const log = logger.named(FQN.of('PubsubBase'));
 
 /**
  * The values of options as plain data, to compare them: no class, no `undefined` field and no

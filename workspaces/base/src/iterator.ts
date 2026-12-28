@@ -1,6 +1,7 @@
 import { logger } from '@leyyo/core';
 import type { PubsubMessage, Subscription } from './base.ts';
 import { pubsubMetrics } from './metrics.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** How a subscription read through `pubsub.iterate(...)` is made. */
 export interface IterateOptions {
@@ -42,7 +43,7 @@ interface Held<D> {
   readonly subscribed: string;
 }
 
-const log = logger.named('leyyo.pubsub.PubsubIterator');
+const log = logger.named(FQN.of('PubsubIterator'));
 
 /**
  * The iterator `PubsubBase.iterate` builds: the handler of its subscription holds the messages,

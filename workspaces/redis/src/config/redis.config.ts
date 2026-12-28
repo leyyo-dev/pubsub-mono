@@ -1,9 +1,10 @@
 import { Config, Field, Sealed } from '@leyyo/core';
 import { CacheRedisConfig, type CacheRedisOptions } from '@leyyo/cache-redis';
 import type { PubsubOptions } from '@leyyo/pubsub';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PubsubRedisConfig`, its token in `.configure(...)`. */
-export const PUBSUB_REDIS_CONFIG = 'leyyo.pubsub.redis.PubsubRedisConfig';
+export const PUBSUB_REDIS_CONFIG = FQN.of('PubsubRedisConfig');
 
 /**
  * The options of a Redis pub/sub connection: those of the connection of `@leyyo/cache-redis` it

@@ -1,9 +1,10 @@
 import { Config, Field, Sealed } from '@leyyo/core';
 import type { PubsubOptions } from '@leyyo/pubsub';
 import { SqlPostgresConfig, type SqlPostgresOptions } from '@leyyo/sql-postgres';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PubsubPostgresConfig`, its token in `.configure(...)`. */
-export const PUBSUB_POSTGRES_CONFIG = 'leyyo.pubsub.postgres.PubsubPostgresConfig';
+export const PUBSUB_POSTGRES_CONFIG = FQN.of('PubsubPostgresConfig');
 
 /**
  * The options of a PostgreSQL pub/sub connection: those of the connection of `@leyyo/sql-postgres`
