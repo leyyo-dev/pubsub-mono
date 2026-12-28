@@ -37,6 +37,15 @@ describe('setup without a server', () => {
     await assert.rejects(redis.connect(), ConfigLoadError);
   });
 
+  test('[pubsub-t300] a server that is away fails the connect with the error of the area', async () => {
+    const redis = PubsubRedis.create('away')
+      .configure({ url: NOWHERE })
+      .native({ client: { socket: { reconnectStrategy: false } } })
+      .attach();
+    await assert.rejects(redis.connect(), PubsubUnavailableError);
+    assert.equal(redis.isConnected, false);
+  });
+
   test('[pubsub-t125] closing a connection that never opened does nothing', async () => {
     const redis = PubsubRedis.create('idle').configure({ url: NOWHERE }).attach();
     await assert.doesNotReject(redis.close());

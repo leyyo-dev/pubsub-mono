@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.44 (2026-12-28)
+
+a server that is away fails connect with the error of the area, not of the cache; a failed open of every driver is mapped (pubsub-t300)
+
 ## 2.0.43 (2026-12-28)
 
 leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)

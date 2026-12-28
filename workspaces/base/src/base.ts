@@ -972,7 +972,15 @@ export abstract class PubsubBase<
    * again: a late open must not leave a connection behind.
    */
   private async _pubsubOpen(epoch: number, signal: AbortSignal): Promise<void> {
-    await this.open(signal);
+    try {
+      await this.open(signal);
+    } catch (e) {
+      // An aborted open ends with the reason of its abort, as the caller gave it.
+      if (signal.aborted && e === signal.reason) {
+        throw e;
+      }
+      throw this.mapError(e, 'connect');
+    }
     if (epoch !== this._pubsubEpoch) {
       await this.disconnect();
       throw new PubsubUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' });

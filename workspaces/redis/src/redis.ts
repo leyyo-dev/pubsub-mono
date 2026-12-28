@@ -1,5 +1,5 @@
 import { closing, DeveloperError, logger, timeLimits, type HookSet } from '@leyyo/core';
-import { cache } from '@leyyo/cache';
+import { cache, CacheQuotaError, CacheServerError, CacheUnavailableError } from '@leyyo/cache';
 import {
   CacheRedis,
   redisSingleServer,
@@ -196,7 +196,13 @@ export class PubsubRedis extends PubsubBase<RedisClient, PubsubRedisOptions> {
       this._connected = { root, isOwned: shared === undefined, subscriber };
     } catch (e) {
       await release();
-      throw e;
+      // The connect of `@leyyo/cache-redis` fails with an error of the cache; the error of node-redis
+      // below it is classified as one of the pub/sub area.
+      const isCache =
+        e instanceof CacheUnavailableError ||
+        e instanceof CacheServerError ||
+        e instanceof CacheQuotaError;
+      throw isCache ? (e.$causes[0] ?? e) : e;
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }

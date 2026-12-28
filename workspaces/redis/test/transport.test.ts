@@ -2,6 +2,7 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { cache } from '@leyyo/cache';
 import { CacheRedis } from '@leyyo/cache-redis';
+import { PubsubUnavailableError } from '@leyyo/pubsub';
 import { PubsubRedis } from '@leyyo/pubsub-redis';
 import { testResets } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
@@ -29,7 +30,7 @@ describe('the transport policy of the connection of its own', () => {
     const allowed = PubsubRedis.create('allowed')
       .configure({ url: REMOTE, insecure: { reason: 'the mesh encrypts it' } })
       .attach();
-    await assert.rejects(allowed.connect(), /stopped by the test/);
+    await assert.rejects(allowed.connect(), PubsubUnavailableError);
     assert.equal(connect.mock.calls.length, 1);
   });
 });
