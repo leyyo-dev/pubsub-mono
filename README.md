@@ -38,13 +38,13 @@ own. A message may carry a deadline (`deadline` of `publish`); a subscriber that
 later does not handle it (pubsub-t243, pubsub-t244). Work that must not be lost goes through a broker (leyyo/broker-mono) instead. Each workspace
 versions on its own.
 
-| Workspace | Folder                | Package                  | What it is                                                         |
-| --------- | --------------------- | ------------------------ | ------------------------------------------------------------------ |
-| base      | `workspaces/base`     | `@leyyo/pubsub`          | the pub/sub base and a memory pub/sub                              |
-| testing   | `workspaces/testing`  | `@leyyo/pubsub-testing`  | the shared driver tests, on Vitest; a dev dependency of tests only |
-| redis     | `workspaces/redis`    | `@leyyo/pubsub-redis`    | the Redis driver, on the node-redis of `@leyyo/cache-redis`        |
-| nats      | `workspaces/nats`     | `@leyyo/pubsub-nats`     | the NATS driver (core NATS), through the official client           |
-| postgres  | `workspaces/postgres` | `@leyyo/pubsub-postgres` | LISTEN / NOTIFY on a database of `@leyyo/sql-postgres`             |
+| Workspace                                                                          | Package                                                                          | What it is                                                         |
+| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [base](https://github.com/leyyo-dev/pubsub-mono/tree/main/workspaces/base)         | [`@leyyo/pubsub`](https://www.npmjs.com/package/@leyyo/pubsub)                   | the pub/sub base and a memory pub/sub                              |
+| [testing](https://github.com/leyyo-dev/pubsub-mono/tree/main/workspaces/testing)   | [`@leyyo/pubsub-testing`](https://www.npmjs.com/package/@leyyo/pubsub-testing)   | the shared driver tests, on Vitest; a dev dependency of tests only |
+| [redis](https://github.com/leyyo-dev/pubsub-mono/tree/main/workspaces/redis)       | [`@leyyo/pubsub-redis`](https://www.npmjs.com/package/@leyyo/pubsub-redis)       | the Redis driver, on the node-redis of `@leyyo/cache-redis`        |
+| [nats](https://github.com/leyyo-dev/pubsub-mono/tree/main/workspaces/nats)         | [`@leyyo/pubsub-nats`](https://www.npmjs.com/package/@leyyo/pubsub-nats)         | the NATS driver (core NATS), through the official client           |
+| [postgres](https://github.com/leyyo-dev/pubsub-mono/tree/main/workspaces/postgres) | [`@leyyo/pubsub-postgres`](https://www.npmjs.com/package/@leyyo/pubsub-postgres) | LISTEN / NOTIFY on a database of `@leyyo/sql-postgres`             |
 
 The reasons behind the design of the base and of each driver are in `docs/design.md`.
 
