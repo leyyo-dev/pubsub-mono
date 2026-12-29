@@ -20,6 +20,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_Pub/Sub adapters for publishing messages to topics and subscribing to them._
+
 🟩 leyyo
 🟩 monorepo
 
