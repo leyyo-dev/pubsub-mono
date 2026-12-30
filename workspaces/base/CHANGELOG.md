@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.86 (2026-12-30)
+
+test: the hub tests run against MemoryHub of @leyyo/common-testing
+
 ## 2.0.85 (2026-12-28)
 
 a server that is away fails connect with the error of the area, not of the cache; a failed open of every driver is mapped (pubsub-t300)

@@ -10,6 +10,7 @@ import {
   type MessagingHook,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
+import { MemoryHub } from '@leyyo/common-testing';
 import { pubsubs, type PubsubBase } from '@leyyo/pubsub';
 import { PubsubMemory } from '@leyyo/pubsub/testing';
 
@@ -164,8 +165,8 @@ describe('endpoints read again for a late hook (leyyo/common-mono docs/hooks.md,
       channels: 'orders.order-paid',
       handler: () => Promise.resolve(),
     });
-    const central = testTool.transport();
-    hub.use(central);
+    const central = MemoryHub.create();
+    hub.use(central.transport());
     await testTool.flush();
     testMatch.same(
       central.sent
